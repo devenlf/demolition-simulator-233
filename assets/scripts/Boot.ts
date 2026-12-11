@@ -2,6 +2,7 @@
 // 现在是第一个可玩切片：路边小平房、键鼠走动、羊角锤砸墙；左上角是帧率 / 重建耗时。
 import { _decorator, BufferAsset, Component, MeshRenderer, Node, ResolutionPolicy, Texture2D, primitives, resources, utils, view } from 'cc'
 import { World } from './render/World'
+import { previewParams, runPreview } from './render/Preview'
 import { RenderAssets } from './render/WallView'
 import { flatMaterial } from './render/meshes'
 import { Game } from './Game'
@@ -38,6 +39,8 @@ export class Boot extends Component {
   private logicMs = 0
 
   async start() {
+    const pv = previewParams()   // 渲染预览（?preview=street / level&no=77 / train / models）：不跑主循环
+    if (pv) { runPreview(new World(this.node), pv); return }
     view.setDesignResolutionSize(1280, 590, ResolutionPolicy.SHOW_ALL)
     this.world = new World(this.node)
     const canvas = typeof document !== 'undefined' ? document.querySelector('canvas') : null
