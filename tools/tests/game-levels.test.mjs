@@ -6,8 +6,9 @@ import { loadGame, flush, lcg } from './_game.mjs'
 import { findFaceCell, hitCell, aimAt } from './_bot.mjs'
 
 const T = await loadGame()
-const { State, Contract, UiGlue, district, CONTRACTS } = T.M
+const { State, Contract, UiGlue, district, CONTRACTS, interiorList } = T.M
 const perf = []
+let furnished = 0
 
 async function fresh(opts = {}) {
   const g = T.newGame(opts)
@@ -56,7 +57,18 @@ for (const id of ['lv22', 'lv44', 'lv66']) {
   assert.equal(main.state, 'active', id + ' 主楼激活成格子楼')
   for (let i = 0; i < 120; i++) { T.run(g, 1 / 60); logic.push(g.updateMs) }
   logic.sort((a, b) => a - b)
-  perf.push(`${id}「${def.name}」${slots.length} 栋：每帧逻辑 中位 ${logic[logic.length >> 1].toFixed(2)} ms · 最慢 ${logic[logic.length - 1].toFixed(1)} ms · 按栋激活单步最慢 ${district.stats().maxStepMs.toFixed(1)} ms`)
+  // 原版 4b7df89：大地块的合同主楼激活时也摆家具（每栋最多 48 件，都在这栋楼的占地里）
+  //（一单可能有几栋合同主楼，走过去时旁边的也会激活：按栋数）
+  const furn = interiorList().filter(p => p.alive)
+  const mains = slots.filter(s => s.wall && s.def.main && !s.def.keep && s.def.contract !== false && s.origin.y <= 0.01)
+  const inWall = (p, w) => p.minx >= w.ox - 0.5 && p.maxx <= w.ox + w.nx * w.cell + 0.5 && p.minz >= w.oz - 0.5 && p.maxz <= w.oz + w.nz * w.cell + 0.5
+  for (const s of mains) {
+    const n = furn.filter(p => inWall(p, s.wall)).length
+    assert.ok(n <= 48, `${id} 主楼「${s.label}」家具封顶 48（${n}）`)
+  }
+  for (const p of furn) assert.ok(mains.some(s => inWall(p, s.wall)), `${id} 家具 ${p.name} 在激活的合同主楼里`)
+  furnished += furn.length
+  perf.push(`${id}「${def.name}」${slots.length} 栋（激活的合同主楼 ${mains.length} 栋摆家具 ${furn.length} 件）：每帧逻辑 中位 ${logic[logic.length >> 1].toFixed(2)} ms · 最慢 ${logic[logic.length - 1].toFixed(1)} ms · 按栋激活单步最慢 ${district.stats().maxStepMs.toFixed(1)} ms`)
   // 用挖掘机砸主楼一楼
   g.debugApi().equipForce('excavator')
   const w = main.wall
@@ -185,5 +197,6 @@ console.log('  分段起爆 ✓')
   console.log(`  定向倒塌（${Contract.toppled}）✓`)
 }
 
+assert.ok(furnished > 0, '三单里至少有一栋主楼摆了家具')
 console.log('game-levels：' + perf.join('\n  '))
 console.log('game-levels：第三 / 四 / 五章、夜班、分段起爆、定向爆破、定向倒塌 全部通过')

@@ -18,7 +18,7 @@ import { district, DistrictHost, DistrictWall } from '../game/district'
 import { LEVEL_BY_NO, LevelInfo, levelSiteInZone, levelSiteLoad, levelSiteLoaded, levelSitePlaceProps, levelSiteSlots, levelSiteUnload } from '../game/level-site'
 import { BOUNDS as STREET_BOUNDS, GRINDER_POS, GRINDER_YAW, PLAYER_START, SHED_POS, streetBuild, streetProps } from '../game/street'
 import { propsClear, propsDamage, propsDamageSphere, propsInit, propsList, propsRaycast, propsRemove, propsSetGround, propsSpawn, propsUpdate, PropInst, setPropsOnBreak, setPropsOnClear } from '../game/props'
-import { furnish, interiorReset, interiorSetGround, interiorUpdate } from '../game/interior'
+import { furnish, furnishSlotSteps, interiorReset, interiorSetGround, interiorUpdate } from '../game/interior'
 import { SeqTarget, sequenceCheck, sequenceDescribe, sequenceTargets } from '../game/sequence'
 import '../game/train-yard' // 注册 train_yard（≈ require("Game.TrainYard")）
 import { State } from '../game/state'
@@ -421,12 +421,13 @@ export class MainGame {
     return best
   }
 
-  /** 主楼摆室内废弃道具（换楼、重盖之后）≈ furnishMain */
+  /** 主楼摆室内废弃道具（换楼、重盖之后）≈ furnishMain；小卖部的保险柜位置留空（原版 4b7df89：opts.avoid = Site.def.safes） */
   furnishMain() {
     interiorReset()
     const m = this.site.main
     if (m && m.skin) {
-      const n = furnish(m as any, m.skin.name)
+      const safes = this.site.def && this.site.def.safes ? (this.site.def.safes as number[][]) : undefined
+      const n = furnish(m as any, m.skin.name, { avoid: safes })
       this.log(`[Interior] ${m.skin.name} 摆了 ${n} 件室内道具`)
     }
   }
@@ -446,9 +447,17 @@ export class MainGame {
     this.applyLighting(false)
     // 按栋激活
     this.district.init(this.districtHost(), this.walls as unknown as DistrictWall[])
-    this.district.onActivate = (s, w) => {
+    // 大地块的楼变成格子楼：合同主楼先摆家具（分帧，跑在按栋激活的后台任务里），再摆开箱（箱子避开家具）≈ 原版 4b7df89 main.lua
+    const self = this
+    this.district.onActivate = function* (s, w) {
       const wall = w as unknown as Wall
-      Crates.onSlotActive(s.id, this.spotGrid(wall), wall.hasStairs === true)
+      try {
+        const n = yield* furnishSlotSteps(s as any, wall as any, new Synty.YieldBatch())
+        if (n > 0) self.log(`[Interior] 大地块 ${s.label || wall.skin?.name || s.model} 摆了 ${n} 件室内道具`)
+      } catch (err) {
+        self.log('[Interior] 大地块摆家具出错：' + String(err))
+      }
+      Crates.onSlotActive(s.id, self.spotGrid(wall), wall.hasStairs === true)
     }
     // 粉碎机
     this.grinder.build(GRINDER_POS, GRINDER_YAW)

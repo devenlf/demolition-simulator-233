@@ -13,7 +13,7 @@ export async function loadGame() {
     'assets/scripts/game/props', 'assets/scripts/game/ads', 'assets/scripts/main/views', 'assets/scripts/main/prefs',
     'assets/scripts/game/contract', 'assets/scripts/game/run', 'assets/scripts/game/crates', 'assets/scripts/game/training',
     'assets/scripts/game/buffs', 'assets/scripts/game/upkeep', 'assets/scripts/game/flow', 'assets/scripts/game/debris', 'assets/scripts/game/collapse',
-    'assets/scripts/game/district', 'assets/scripts/game/achieve', 'assets/scripts/game/train-yard',
+    'assets/scripts/game/district', 'assets/scripts/game/achieve', 'assets/scripts/game/train-yard', 'assets/scripts/game/interior',
   ])
   const store = new Map()
   const storage = {
