@@ -61,7 +61,9 @@ function Node:SetDeepEnabled(e) self.enabled = e end
 function Node:SetScale(s) self.scale = s end
 function Node:GetChildren() return self.children end
 FakeNode = newNode
-Material = { new = function() return {} end }
+-- 材质桩：原版 2026-12-11 新加的 LightWall.lua（光墙）建材质时调 SetTechnique / SetShaderParameter 等，这里一律空实现
+local MatMT = { __index = function() return function() end end }
+Material = { new = function() return setmetatable({}, MatMT) end }
 Model = { new = function() return {} end }
 Variant = function(v) return v end
 TRIANGLE_LIST = 0

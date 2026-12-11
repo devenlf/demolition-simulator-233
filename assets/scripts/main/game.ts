@@ -553,6 +553,13 @@ export class MainGame {
         w.addWall(wall, { deferMesh: true })
         return wall as unknown as DistrictWall
       },
+      // 分帧版（≈ 原版 Yield.tick 让出点）：解析楼型、建墙每攒一批活让出一次，守住每帧 4 ms；墙建完才交给渲染层
+      loadVariantSteps: (m, vv) => Synty.loadVariantSteps(m, vv),
+      newWallSteps: function* (bp) {
+        const wall = yield* Wall.build(bp)
+        w.addWall(wall, { deferMesh: true })
+        return wall as unknown as DistrictWall
+      },
       applyChunk: (wall, _ch, mesh) => { if (mesh) w.applyChunk(wall as unknown as Wall, mesh as any) },
       setWallEnabled: (wall, on) => w.setWallVisible(wall as unknown as Wall, on),
       destroyWall: wall => w.removeWall(wall as unknown as Wall),
