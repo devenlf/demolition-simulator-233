@@ -197,6 +197,22 @@ export function trackAdSupport(supported: boolean) {
   trackEvent('ad', 'ad_support', supported ? 'yes' : 'no')
 }
 
+/** 出错时在哪一段：首页出来以前算启动（boot），之后算游戏中（play） */
+export function fatalStage(): 'boot' | 'play' {
+  return S.marks.has('game_ready') ? 'play' : 'boot'
+}
+
+/**
+ * 游戏没法继续、弹了「重新加载」（迁移验收 P4：上报 flow/fatal/<类型>_<阶段>）：每次运行只报一次。
+ * kind：oom 内存不够 / gl_lost WebGL 被收回 / js 脚本出错；value = 打开页面到出错的秒数。不报错误原文。
+ */
+export function trackFatal(kind: 'oom' | 'gl_lost' | 'js') {
+  if (S.marks.has('fatal')) return
+  S.marks.add('fatal')
+  const sincePage = typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : clock() - S.startAt
+  trackEvent('flow', 'fatal', `${kind}_${fatalStage()}`, seconds(sincePage))
+}
+
 /** 加载里程碑：engine / assets / sfx / scene / home（ms = 从启动算起）；home 同时记 game_ready */
 function trackLoad(stage: string, ms: number | undefined) {
   const st = LOAD_STAGES.indexOf(stage) >= 0 ? stage : 'other'

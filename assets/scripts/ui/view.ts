@@ -352,6 +352,8 @@ export interface BriefView {
   supply?: { text: string; remain?: number | null; total?: number | null; done?: boolean; adFree?: boolean } | null
   /** 今日首单补给（不看视频，开工自动到账）金额，>0 时按钮上方写一行 */
   daily?: number
+  /** 233 版：当前环境不支持激励视频（合同书上不写「广告免费领」之类的说法） */
+  noAds?: boolean
 }
 
 // ============================================================================ 验收单（Hud.ShowResult）

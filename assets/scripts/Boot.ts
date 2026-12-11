@@ -4,7 +4,9 @@
 // 每帧：键鼠 / 触控面板 → 主循环 update → 拼界面数据（main/ui-glue.ts）→ DomUi.update。
 // 调试口 globalThis.__chailou（自动试玩 tools/browser/play.mjs 用）：game、ui、world、keys、ready，加上 main/game.ts debugApi()
 // （≈ 原版 GameDebug 的一部分）。加 ?perf=1 打开性能面板（每帧逻辑耗时、帧率）；?pad=1 电脑上用手机按键。
-import { _decorator, BufferAsset, Component, MeshRenderer, Node, ResolutionPolicy, Texture2D, game, primitives, resources, utils, view } from 'cc'
+// 233 版稳定性（迁移验收 P4，照农场 233 版 Boot / Engine）：手机渲染分辨率最多 1.5 倍设备像素；启动失败、连续出错（30 帧且 2 秒以上）、
+// WebGL 上下文丢失 → 停帧、静音、弹「重新加载」（ui/FatalScreen.ts）、上报 flow/fatal/<类型>_<阶段>；单帧出错只记日志。
+import { _decorator, BufferAsset, Component, MeshRenderer, Node, ResolutionPolicy, Texture2D, director, game, primitives, resources, screen, sys, utils, view } from 'cc'
 import { World } from './render/World'
 import { previewParams, runPreview } from './render/Preview'
 import { RenderAssets } from './render/WallView'
@@ -23,6 +25,26 @@ import { DomUi } from './ui/DomUi'
 import type { UiCallbacks } from './ui/view'
 import { initPlatform, PlatformApi } from './PlatformGlue'
 import { Sfx } from './Sfx'
+import { fatalStage, trackFatal } from './Analytics'
+import { showFatalScreen } from './ui/FatalScreen'
+
+/** 连续这么多帧、且持续这么久都出错，就判定游戏没法继续（迁移验收 P4） */
+const FATAL_FRAMES = 30
+const FATAL_MS = 2000
+type FatalKind = 'oom' | 'gl_lost' | 'js'
+const FATAL_TEXT: Record<FatalKind, string> = {
+  oom: '手机内存不够用了。请关掉其他应用后点「重新加载」；还不行就退出 233 乐园再进。',
+  gl_lost: '画面被系统中断了。请点「重新加载」；还不行就退出 233 乐园再进。',
+  js: '游戏遇到了问题。请点「重新加载」；还不行就退出 233 乐园再进。',
+}
+/** 出错原因归类（只看类型，不上报原文） */
+function classifyFailure(e: unknown): FatalKind {
+  const msg = String((e as any)?.message ?? e ?? '')
+  if (/out of memory|allocation failed|Array buffer allocation|Invalid array length|Maximum call stack/i.test(msg)) return 'oom'
+  if (/context lost|CONTEXT_LOST/i.test(msg)) return 'gl_lost'
+  return 'js'
+}
+const clockMs = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now())
 
 const json = (s: string | null): unknown => { try { return s ? JSON.parse(s) : null } catch { return null } }
 
@@ -47,10 +69,26 @@ export class Boot extends Component {
   private platform!: PlatformApi
   private inp = newInputFrame()
   private input: GameInput = newGameInput()
+  /** 出错兜底已经弹出来：不再跑帧 */
+  private halted = false
+  private badFrames = 0
+  private badSince = 0
+  private loggedErrors = 0
+  private lastUpdateAt = 0
+  private lateErrors = 0
 
   async start() {
     const pv = previewParams()   // 渲染预览（?preview=street / level&no=77 / train / models）：不跑主循环
     if (pv) { runPreview(new World(this.node), pv); return }
+    this.installGuards()
+    try {
+      await this.startGame()
+    } catch (e) {
+      this.fail(e) // 启动失败：flow/fatal/<类型>_boot
+    }
+  }
+
+  private async startGame() {
     view.setDesignResolutionSize(1280, 590, ResolutionPolicy.SHOW_ALL)
     // ---------------------------------------------------------------- 平台层（≈ PlatformGlue.ts 文件头的接线步骤）
     const platform = initPlatform()
@@ -158,7 +196,7 @@ export class Boot extends Component {
     platform.logEvent('load', { stage: 'home' })
     if (urlFlag('perf')) g.togglePerf()
     ;(globalThis as any).__chailou = {
-      ...g.debugApi(), boot: this, world: this.world, keys: this.keys, ui, glue, platform, ready: true,
+      ...g.debugApi(), boot: this, world: this.world, keys: this.keys, ui, glue, platform, sfx, ready: true,
     }
   }
 
@@ -211,17 +249,120 @@ export class Boot extends Component {
   }
 
   update(dt: number) {
+    this.lastUpdateAt = clockMs()
+    this.lateErrors = 0
+    this.keepRenderSize()
     const g = this.game
-    if (!g || !this.glue || !this.ui) return
-    // 激励视频是启动后异步探测的：每帧同步一次（不支持时看视频按钮全不出）
-    AdService.provider = this.platform.hasAds() ? this.platform.adProvider : null
-    g.update(dt, this.readInput(), toolbarIdsSafe())
-    const v = this.glue.build((x, y, z) => this.world.worldToScreen(x, y, z))
-    this.ui.update(v, dt)
+    if (this.halted || !g || !this.glue || !this.ui) return
+    try {
+      // 激励视频是启动后异步探测的：每帧同步一次（不支持时看视频按钮全不出）
+      AdService.provider = this.platform.hasAds() ? this.platform.adProvider : null
+      g.update(dt, this.readInput(), toolbarIdsSafe())
+      const v = this.glue.build((x, y, z) => this.world.worldToScreen(x, y, z))
+      this.ui.update(v, dt)
+      this.badFrames = 0
+    } catch (e) {
+      this.frameError(e)
+    }
   }
 
   onDestroy() {
     // ≈ Stop()：存中途存档和进度
     if (this.game) this.game.onHide()
+  }
+
+  // ================================================================== 233 版：低内存与出错兜底（迁移验收 P4）
+  /** 渲染分辨率上限：手机 1.5 倍设备像素、电脑 2 倍（同包塘 / 农场 233 版：低端安卓上 2～3 倍画布容易把 WebView 内存撑爆） */
+  private maxRenderDpr(): number {
+    return sys.isMobile || (this.platform ? this.platform.isMobile() : false) ? 1.5 : 2
+  }
+
+  private fitting = false
+  /** Cocos 3.8.8 直接渲染到交换链尺寸：把 root / 画布缩到 min(DPR, 上限) 倍，画布 CSS 照旧铺满（照农场 Boot.fitScreen） */
+  private readonly fitScreen = () => {
+    if (this.fitting) return
+    const ws = screen.windowSize
+    if (!ws || !ws.width || !ws.height) return
+    this.fitting = true
+    try {
+      const dpr = Math.max(1, screen.devicePixelRatio || (typeof window !== 'undefined' ? window.devicePixelRatio : 1) || 1)
+      const scale = Math.min(1, this.maxRenderDpr() / dpr)
+      const renderW = Math.max(2, Math.round(ws.width * scale))
+      const renderH = Math.max(2, Math.round(ws.height * scale))
+      const canvas = (game as { canvas?: HTMLCanvasElement | null }).canvas
+      const root = director.root as unknown as { resize?: (w: number, h: number) => void; mainWindow?: { width: number; height: number } } | null
+      if (root?.resize && (root.mainWindow?.width !== renderW || root.mainWindow?.height !== renderH)) root.resize(renderW, renderH)
+      if (canvas) {
+        if (canvas.width !== renderW) canvas.width = renderW
+        if (canvas.height !== renderH) canvas.height = renderH
+        canvas.style.width = '100%'
+        canvas.style.height = '100%'
+      }
+    } catch (e) {
+      console.warn('[boot] fitScreen', e)
+    } finally {
+      this.fitting = false
+    }
+  }
+
+  /**
+   * Cocos 自己改画布尺寸（设计分辨率、横竖屏、窗口变化）时会把 canvas.width 设回满分辨率、却不动已经缩小的 root 窗口，
+   * 结果 3D 只画在左下角一块（实测 844×390@3：画布 1688×780、相机 1266×585）。每帧对一下，不一致就重新缩。
+   */
+  private keepRenderSize() {
+    const c = (game as { canvas?: HTMLCanvasElement | null }).canvas
+    const w = (director.root as unknown as { mainWindow?: { width: number; height: number } } | null)?.mainWindow
+    if (c && w && (c.width !== w.width || c.height !== w.height)) this.fitScreen()
+  }
+
+  /** 开机装一次：分辨率上限、WebGL 丢失、全局报错计数、主循环卡死看门狗 */
+  private installGuards() {
+    this.fitScreen()
+    view.on('canvas-resize', this.fitScreen, this)
+    if (typeof window === 'undefined') return
+    window.addEventListener('resize', () => this.fitScreen())
+    const canvas = (game as { canvas?: HTMLCanvasElement | null }).canvas
+    // WebGL 被系统收回：Cocos 不会恢复，只能重新加载
+    canvas?.addEventListener('webglcontextlost', e => {
+      e.preventDefault()
+      this.fail(new Error('WebGL context lost'), 'gl_lost')
+    })
+    // 单个错误只记日志（百度那边由 index.html 的引导脚本记一次 runtime_error）；这里只数一数，给看门狗用
+    window.addEventListener('error', () => { this.lateErrors++ })
+    window.addEventListener('unhandledrejection', () => { this.lateErrors++ })
+    // 引擎主循环自己抛错停掉时 update 不再来：页面在前台、2 秒以上没有帧、期间有报错 → 当作卡死
+    window.setInterval(() => {
+      if (this.halted || !this.game || this.lastUpdateAt === 0) return
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      if (clockMs() - this.lastUpdateAt >= FATAL_MS + 1000 && this.lateErrors > 0) this.fail(new Error('main loop stopped'))
+    }, 1000)
+  }
+
+  /** 这一帧出错：只记日志；连续 30 帧且 2 秒以上都出错才弹兜底 */
+  private frameError(e: unknown) {
+    if (++this.loggedErrors <= 20) console.error('[frame]', e)
+    const t = clockMs()
+    if (this.badFrames++ === 0) this.badSince = t
+    if (this.badFrames >= FATAL_FRAMES && t - this.badSince >= FATAL_MS) this.fail(e)
+  }
+
+  /** 游戏没法继续：停帧、静音、存一下（画面丢了时逻辑还好好的）、弹「重新加载」、上报 flow/fatal/<类型>_<阶段> */
+  fail(err: unknown, kind?: FatalKind) {
+    if (this.halted) return
+    this.halted = true
+    const k = kind ?? classifyFailure(err)
+    const stage = fatalStage()
+    console.error(`[fatal] ${k}-${stage}`, err)
+    if (k === 'gl_lost' && this.game) { try { this.game.onHide() } catch { /* 存不了就算了 */ } }
+    try {
+      if (this.platform) this.platform.fatal(k)
+      else trackFatal(k)
+    } catch { /* 统计失败不影响兜底 */ }
+    try { game.pause() } catch { /* 停不了也要弹 */ }
+    showFatalScreen({
+      title: stage === 'play' ? '游戏出错了' : '游戏加载失败',
+      text: FATAL_TEXT[k],
+      code: `${k}-${stage}`,
+    })
   }
 }

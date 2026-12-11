@@ -9,6 +9,7 @@
 /local/
 /build/*
 !/build/233/
+/build/233/*.zip
 /profiles/
 /native/engine/android/**/*/assets
 

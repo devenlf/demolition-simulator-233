@@ -1,3 +1,10 @@
+// 233 激励视频（window.MetaH5Ad，规则见 .233-agent/skills/iaa/SKILL.md 与迁移验收标准 P3）：
+//   - SDK 由 index.html 的 <script id="233-reward-sdk"> 从官方 CDN 加载（不打进包）；加载失败 / isAdSupport 不是 code 0 + data 1 → disabledAds，
+//     游戏里所有看视频入口和引导文案都隐藏（game/ads.ts canShow / adWording）。
+//   - 只有 code === 0 && adType === 1 && data.status === 4 才算看完（status 0 播放成功、3 点击都只是过程）。
+//   - status 1 关闭 / 2 跳过后再等 1.5 秒接迟到的 status 4；播放开始后最长等 10 分钟；同一时间只放一个（第二个直接 failed，PlatformGlue 回 busy）。
+//   - 发奖、扣次数在 game/ads.ts（只在成功时记次数）；播放期间静音在 PlatformGlue。
+// 测试：tools/tests/rewarded-sdk.test.mjs（假 SDK 逐个回调分支）、tools/browser/scenarios/ads.mjs（构建产物 + 本地 Mock）。
 import { DOUYIN_REWARDED_AD_UNIT_ID, IS_DOUYIN } from './platform'
 
 // 拆楼 233 版的 7 个激励视频点位（和 TapTap 版 AdService.PLACEMENTS 一致，id 照原版）
@@ -185,74 +192,4 @@ function showVideo(sdk: MetaH5Ad) {
   })
   r.promise.then(() => { if (grace !== undefined) clearTimeout(grace) })
   return r
-}
-
-const CHEST_TIERS = [
-  [0, 10],
-  [1, 20],
-  [5, 50],
-  [10, 100],
-  [16, 200],
-] as const
-
-
-
-export interface AdRewardRequest {
-  requestId: string
-  rewardCode: AdPlacement
-  quantity: number
-}
-
-function generateRequestId(): string {
-  const bytes = new Uint8Array(16)
-  const cryptoApi = (typeof window !== 'undefined' && (window as any).crypto) || (globalThis as any).crypto
-  if (cryptoApi?.getRandomValues) cryptoApi.getRandomValues(bytes)
-  else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256) // 小游戏没有 crypto
-  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
-}
-
-/** 发奖请求的数量合法性（防止存档被改出离谱的奖励）：拆楼每个点位一次只发 1 份，超时救援固定 120 秒 */
-function validateAdRewardQuantity(rewardCode: AdPlacement, quantity: number) {
-  if (ACTIVE_PLACEMENTS.indexOf(rewardCode) < 0 || !Number.isSafeInteger(quantity) || quantity <= 0) {
-    throw Error('Invalid ad reward request')
-  }
-  if (rewardCode === 'overtime' && quantity !== 120) throw Error('Invalid overtime seconds')
-  if (rewardCode !== 'overtime' && quantity !== 1) throw Error('Invalid ad reward quantity')
-}
-
-export function newAdRewardRequest(rewardCode: AdPlacement, quantity: number): AdRewardRequest {
-  validateAdRewardQuantity(rewardCode, quantity)
-  return { requestId: generateRequestId(), rewardCode, quantity }
-}
-
-export interface DurableAdState {
-  lastAdReward?: AdRewardRequest
-  grantedAdIds?: string[]
-}
-
-export function hasGrantedAdReward(snapshot: DurableAdState, requestId: string) {
-  if (snapshot.lastAdReward?.requestId === requestId) return true
-  return Array.isArray(snapshot.grantedAdIds) && snapshot.grantedAdIds.indexOf(requestId) >= 0
-}
-
-export function persistAdReward<T extends DurableAdState>(
-  snapshot: T,
-  request: AdRewardRequest,
-  applyReward: (draft: T) => void,
-  write: (next: T) => void,
-): T {
-  if (!request || typeof request.requestId !== 'string' || !/^[a-f0-9]{32}$/.test(request.requestId)) {
-    throw Error('Invalid ad reward request')
-  }
-  validateAdRewardQuantity(request.rewardCode, request.quantity)
-  if (hasGrantedAdReward(snapshot, request.requestId)) return snapshot
-
-  const draft = JSON.parse(JSON.stringify(snapshot)) as T
-  applyReward(draft)
-  const history = Array.isArray(draft.grantedAdIds) ? draft.grantedAdIds.slice(-31) : []
-  history.push(request.requestId)
-  draft.lastAdReward = { ...request }
-  draft.grantedAdIds = history
-  write(draft)
-  return draft
 }

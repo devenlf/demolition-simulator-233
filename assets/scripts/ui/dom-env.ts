@@ -167,7 +167,7 @@ export function getMiniDom(): MiniDom | null {
       },
     })
   }
-  g.__minidom = mini // 测试脚本用（tools/browser/minidom-shots.mjs）
+  g.__minidom = mini // 调试用（在控制台查 minidom 树）
   {
     // 与 Cocos 网页模板 style.css 的 body 样式一致（DomUi 依赖 body 的 text-align:center 等继承值）
     const body = mini.doc.body.style

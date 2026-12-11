@@ -204,21 +204,26 @@ export class UiGlue {
     const g = this.g
     const go = (p: Promise<unknown> | void) => { if (p && typeof (p as any).catch === 'function') (p as Promise<unknown>).catch(e => g.log('[ui] ' + String(e))) }
     const hideResult = () => { g.popups.close('result'); g.popups.close('overtime'); g.adWeaponFx.clear(); AdOffers.resetContract() }
+    // 首页按钮埋点 ≈ Home.lua logClick：按钮名照原版（tile id board / shop / achieve、settings、training、daily_crate、main_<模式>），
+    // 原版「排行榜」tile 的 rank 在 233 版是「成绩」，记 records
+    const click = (button: string) => AdService.logEvent('home_click', { button })
     return {
       onUiClick: () => g.sfx('ui_click'),
       // ---- 首页（≈ Home.Build）
       onHomeMain: (mode, id) => {
+        click('main_' + mode)
         if (mode === 'continue') { g.popups.close('home'); g.popups.resumePlay(); return }
         if (mode === 'start') { go(g.requestStart(CONTRACT_ORDER[0])); return }
         if (id) go(g.requestStart(id))
       },
-      onHomeTraining: () => go(g.onHomeTraining()),
-      onHomeBoard: () => g.openBoard(),
-      onHomeCatalog: () => g.openCatalog(),
-      onHomeAchieve: () => g.openAchieve(),
-      onHomeRecords: () => g.openRecords(null),
-      onHomeSettings: () => g.openSettings(),
+      onHomeTraining: () => { click('training'); go(g.onHomeTraining()) },
+      onHomeBoard: () => { click('board'); g.openBoard() },
+      onHomeCatalog: () => { click('shop'); g.openCatalog() },
+      onHomeAchieve: () => { click('achieve'); g.openAchieve() },
+      onHomeRecords: () => { click('records'); g.openRecords(null) },
+      onHomeSettings: () => { click('settings'); g.openSettings() },
       onHomeDaily: () => {
+        click('daily_crate')
         // 今日首单补给牌 = 点主按钮
         const hv = V.homeView(g.ui.daily)
         if (hv.mainMode === 'continue') { g.popups.close('home'); g.popups.resumePlay() } else go(g.requestStart(hv.contractId || CONTRACT_ORDER[0]))

@@ -13,7 +13,7 @@ const cp = require('node:child_process');
 const readline = require('node:readline/promises');
 const http = require('node:http');
 
-const VERSION = '0.2.23';
+const VERSION = '0.2.24';
 let BASE = 'https://developer-api.mgsapi.online', AGENT_BASE = 'https://wstatic-01-ali.233leyuan.com/common/skills/creator';
 let AUTH_URL = 'https://portal.ark.online/#/ai-auth', WORKS_URL = 'https://portal.ark.online/#/publish/works';
 let IAP_SKILL_URL = 'https://wstatic-01-ali.233leyuan.com/common/skills/iap/skill.md', IAA_SKILL_URL = 'https://wstatic-01-ali.233leyuan.com/common/skills/iaa/skill.md';
