@@ -1,83 +1,92 @@
-# 大海捞针：清草计划（233 乐园 H5 移植版）
+# 拆楼模拟器：从砸墙开始（233 乐园 H5 版）
 
-基于 Cocos Creator `3.8.8` 构建的 233 乐园 H5 专属移植工程（免开发者认证创作者通道 `packageType = 1024`）。
+TapTap Maker 原版（`../TapTap/maker工程`，UrhoX + Lua，只读）在 Cocos Creator **3.8.8** 里用 TypeScript 整个重写的 233 乐园 H5 版：
+3D 用 Cocos，界面是 DOM。横屏，免开发者认证创作者通道（`packageType = 1024`）。玩法、数值、文案以原版为准。
+进度、原版问题记录和未验证项见 [`docs/port/PLAN.md`](docs/port/PLAN.md)；迁移规范和验收标准见 `$W/Maker迁移233-完整方案与验收标准.md`。
 
-## 已实装内容
+## 目录
 
-- **三种独立存档模式**：新手教程（`barn_test`）、经典仓库（`barn_main` 十亿根干草）、爆爽模式（`barn_boom` 火柴开局 + 补给解锁）。
-- **六阶主工具与草堆补给箱**：徒手 → 火柴 → 打火机 → 喷灯 → 火焰喷射器 → 焚烧器；草堆与二层走廊埋藏补给木箱，击碎可获金币及 30 秒限时强化（烈焰狂热、双倍金币、疾风冲刺二段跳）。
-- **233 H5 激励视频广告（`window.MetaH5Ad`）**：
-  - `coin-support`：工具商店按清草进度阶梯领取 `10 / 20 / 50 / 100 / 200` 金币支援
-  - `boom-supply`：爆爽模式三步依次解锁火焰喷射器、全程双倍金币、终极焚烧器套装
-  - `boom-firepower`：爆爽模式满配后激活 30 秒狂暴火力（120 秒冷却）
-  - `escape-supply`：脱离草场分步补给
-  - `endless-revive`：无尽挑战续时
-  - `disaster-aid`：分钟救灾支援
-  - 严格仅在 `code === 0 && adType === 1 && data.status === 4` 时原子落盘发奖，维护 32 位 `requestId` 幂等记录。
-- **233 平台适配**：横屏安全区退让（左右 ≥47 CSS px、底部 ≥21 CSS px）、`viewport-fit=cover`、Android Chrome/WebView 80 与 iOS Safari 15 兼容转译。
+| 位置 | 内容 |
+|---|---|
+| `assets/scripts/Boot.ts` | Cocos 组件入口：平台层 → 加载页 → 资源 → 3D 场景 → 主循环 → 首页；低内存（渲染 ≤1.5 倍设备像素）与出错兜底 |
+| `assets/scripts/game/` | 纯逻辑（不 import `cc`，node 里能测）：格子墙、城市包、生成楼、大地块、合同、每单经济、开箱、训练场、成绩称号、中途存档、激励视频规则（`ads.ts`） |
+| `assets/scripts/game/data/` | 从原版 Lua 导出的数据表（`npm run export-lua`），不手抄 |
+| `assets/scripts/main/` | 主循环（≈ 原版 `main.lua`）：`game.ts`、弹窗、界面拼装 `ui-glue.ts` / `views.ts`、偏好 |
+| `assets/scripts/render/` | 3D 渲染（`World.ts` 实现 `world-api.ts`）：墙体分块网格、碎渣、塌落、模型、灯光雾 |
+| `assets/scripts/ui/` | 界面（DOM）：`DomUi.ts` 总入口（含 233 安全区）、HUD、首页、合同书 / 验收单、各面板、触控面板、`FatalScreen.ts` 出错兜底 |
+| `assets/scripts/Ads.ts` `Iap.ts` `Analytics.ts` `PlatformGlue.ts` | 233 平台层：激励视频、永久免广告卡、百度统计、存储 / 前后台 / 震动 |
+| `assets/resources/` | 城市包模型（`synty/*.bin`）、贴图集（512）、音效、材质效果 |
+| `static-ui/` `static-fonts/` | 界面图标；MiSans Regular / Bold + Twemoji 子集字体（`tools/fonts.mjs` 生成），构建时拷进包 |
+| `tools/` | 构建、打包、测试、验收脚本（见下） |
+| `ref/template/` `tools/parity/` | 从骨架带来的触控面板参考实现；原版 Lua 对拍用的桩 |
+| `publish.json` `store-assets/` | 上架资料与素材（主会话维护；`store-assets/` 不进包） |
 
-## 百度统计与流失排查
+## 命令
 
-统计代码 ID 为 `68e2b499270de2c40bdc036265d8d687`，后台站点 ID 为 `23740083`。构建时异步加载百度脚本，页面开始加载便记录 `lifecycle/document_start`，引擎启动、资源就绪、首次进入首页与局内行为继续由 `Analytics.ts` 记录。启动脚本仅按错误类型记录一次异常，不上传错误全文、账号 UID 或订单号。
+```sh
+npm test                                   # 全部纯逻辑测试（tools/tests/*.test.mjs，含原版对拍、整局、激励视频 SDK 回调）
+npx tsc --noEmit                           # 类型检查（全部）
+npm run check:logic                        # 纯逻辑类型检查（tsconfig.logic.json）
+npx tsc --noEmit -p tsconfig.ui.json       # 界面类型检查
 
-数据分析优先查看以下路径，并按模式/关卡拆分：
-
-| 分析主题 | 观察路径 | 需要注意 |
-| --- | --- | --- |
-| 启动卡点 | 页面开始 → 引擎启动 → 资源就绪 → 首页 | 配合脚本加载、运行异常和加载耗时；断网可能同时造成事件丢失 |
-| 新手卡点 | 新手开局 → 首次移动/清草 → 每步提示与完成 → 教学通关 | 区分新局、续局和打开已通关存档 |
-| 关卡卡点 | 开局 → 清草 10/25/50/75% → 金针暴露/拾取 → 通关 | 按关卡比较进度和耗时；续局已达到的里程碑不重复补报 |
-| 退出与停留 | 主动回主页、重开、失败、前后台切换、活跃时长检查点 | 切后台不等于流失；广告/支付切回也会产生前后台事件 |
-| 激励奖励 | 点击 → 调用 SDK → 视频完成 → 奖励保存成功 | SDK 调用不代表广告真实曝光；区分取消、失败、冷却、次数与存储拒绝 |
-| 永久免广告卡 | 入口曝光/点击 → 购买弹窗 → 请求 → 支付结果 | 未知结果与本地保存失败单列，不冒充支付失败或重复付款 |
-
-关键里程碑每局去重，首次/回访只表示本设备浏览器的本地访问记录。打开历史通关、失败存档分别记录 `run_open_completed`、`run_open_failed`，不作为新通关、新失败或中途退出；拒绝重复奖励收据记录 `ad_flow/reject_duplicate`。广告奖励与收据在同一份关卡存档中保存，保存失败会回滚奖励，也不会记录发奖成功。
-
-事件次数和唯一事件访客数不能直接相减得出严格的顺序漏斗流失率；精确漏斗需有权限的分析产品按同一访客、步骤顺序与时间窗口计算。建议新版发布后按完整自然日比较，结合样本量确认严重卡点；没有历史埋点的步骤不能回溯。
-
-2026-12-02 后台核验：当前账号无分析云权限，基础「事件分析」报告亦显示无权限；基础转化设置不再支持新增 trackEvent 目标。实际线上域名是 `h5.metaapp.cn`，登记站点为 `dahailaozhen.233leyuan.com`，页面转化保存被域名校验拦截，跨域设置提示本账号无权限。本轮未保存成功任何后台漏斗/面板，用户已明确暂停这部分配置，保留代码埋点。若未来恢复后台配置，管理员需先补齐事件分析权限，并为实际游戏域名完成站点或跨域配置，再创建以下真实页面路径（不要将埋点里程碑伪装成页面浏览量）：
-
-- 新手教学：`/home` → `/playing/barn_test` → `/result/barn_test`。
-- 经典谷仓：`/home` → `/playing/barn_main` → `/result/barn_main`。
-- 爆爽模式：`/home` → `/playing/barn_boom` → `/result/barn_boom`。
-
-仅统计相应游戏站点下的实际生产域名；本地预览与开发调试流量应在查看正式数据时排除。页面漏斗反映页面访问路径，已通关存档重开结果页等情况仍需配合事件判断。
-
-## 本地验证与构建
-
-当前源码的永久免广告卡售价 ¥2.9，含超载蓝焰 · 焚烧器。超载蓝焰单购售价 ¥1.9。`publish.json` 的 `revenueTypes` 为 `[1, 2]`。接入内购前的旧上传回执保留在 `.233-agent/history/last-build-before-iap-20261202.json`。需用 Cocos Creator 3.8.8 构建最新源码，验证最终 ZIP，向用户展示提交预览并获得明确确认后才可上传。由 `upload-build` 写回新包信息后才能提交，不要手工恢复旧包 URL。
-
-2026-12-02 本轮候选包：`build/233/game-20261202-155548.zip`，3,136,597 字节，MD5 `7f5d554e1f64856130ea02fe5fd8b333`。已上传并用于创建 `1.0.4` 草稿。已在 233 创作者平台核对草稿绑定的包地址和营收方式（内购、广告），并于 2026-12-02 17:41 提审，平台显示审核中。完整 `npm test`、`npm run check` 与 `git diff --check` 通过；Cocos 3.8.8 重建、233 `bundle-check`、三脚本注入、包体卫生及 Chrome 80 / Safari 15 静态兼容复核通过。最终 ZIP 预览验证了首页、新手开局、商店、暂停与保存回主页、普通浏览器购买降级；568×320 与 852×393 横屏下主要控件正常，购买说明可在弹窗内滚动查看。独立游戏页控制台未记录 JS 错误；嵌入式预览壳曾出现一条未定位来源的 MutationObserver 异常，独立游戏页未复现。百度 `hm.gif` 上报已在浏览器网络面板确认成功。原生支付和广告仍需 233 乐园 Android/iOS 真机复核。
-
-2026-12-06 本轮 `1.0.7`：补回原版找针引导（清到 99% 或金针露出后顶部给方向与距离、屏幕标出金针、拿针后指回展示台；进度只在草全部清空时显示 100%），稻草人围攻改为原版 54 个草束并显示破坏进度，修复爆爽模式放针后偶尔不出结算。`tools/test.mjs` 新增全关卡端到端通关验证（除逃脱/灾害外每关两个种子跑完露出→拾取→放回→结算，逃脱带针出场，灾害完整修复流程）。候选包 `build/233/game-20261206-002842.zip`，3,176,752 字节，MD5 `51114d1f91512dcda6f3b26ef7e229db`；`npm run check`、`npm test`、`bundle-check`、Chrome 80 / Safari 15 静态语法扫描、三脚本注入与 852×393 横屏灵动岛屏幕检查通过。`game/submit` 返回 `20011` 后经用户确认 `game/create/version` 创建 `1.0.7`，创作者平台「这次更新了什么」已自动同步，2026-12-06 00:37 在作品页提审，平台显示审核中。
-
-2026-12-06 本轮 `1.0.8`：首页「排行榜」改为「成绩」（11 个模式的最快通关、通关次数、最近 20 次战绩，旧排行榜与已通关存档首次启动时导入），新增 70 个称号的称号墙（图标 + 称号，解锁高亮、未解锁灰色，点开看详情并佩戴）。速度称号门槛用 `tools/calibrate-speed.mjs` 模拟玩家每模式 10 个种子校准（经典谷仓中位 35:30、农村经典 55:27、爆爽谷仓 2:21、农村爆爽 19:32），只认未用金币支援的通关；`clear_time` 事件按分钟段记录真实通关用时，待事件分析权限开通后复核门槛。候选包 `build/233/game-20261206-195230.zip`，3,192,642 字节，MD5 `5e1078f0db27d30102af77978533ae0d`；`npm run check`、`npm test`（7 组）、`bundle-check`、Chrome 80 / Safari 15 语法扫描、三脚本注入与 852×393 横屏检查通过。`game/submit` 返回 `20011` 后经用户确认 `game/create/version` 创建 `1.0.8`，下载核对平台绑定包 MD5 一致，2026-12-06 20:02 在作品页提审，平台显示审核中。
-
-2026-12-09 本轮 `1.0.9`–`1.0.12`（无尽海草塔连续迭代）：`1.0.9` 合入暴风掘金季与无尽海草塔；`1.0.10` 飓风吸草器换成按 TapTap 原版重做的涡轮模型（`VacuumModel.ts`），海草塔支持 6 把武器全部拥有并随时切换；`1.0.11` 金币装备升级改为每层一组三选一；`1.0.12` 成长系统改版——每层通关只选一轮三选一（武器、技能、属性单池加权随机，Boss 关保底一张高品质卡），金币改为充能条（Lv 所需 100×1.35^(lv-1)，每级火力 +4%、移速 +1.5% 封顶 30%，开局 Lv2，旧存档金币读档时换算），每次三选一看视频刷新最多 5 次，每局时间到可看视频续时 1 分钟、最多 5 次，移除装备升级面板与 `rogue-double` / `rogue-upgrade-refresh` 广告位。两轮 code review 的修复（选卡动画期间锁定整页、切武器不重置冷却、抖音广告同步抛错不再卡死后续广告等）一并合入。`1.0.12` 候选包 `build/233/game-20261209-073901.zip`，3,326,925 字节，MD5 `64f01ceb4a04945253eb6ab1b46600e4`；`npm run check`、`npm test`（9 组）、`bundle-check`、Chrome 80 / Safari 15 语法扫描、三脚本注入与 852×393 横屏检查通过，下载核对平台绑定包 MD5 一致。2026-12-09 07:34 首次提审后按新规则撤回，07:40 重新提审，平台显示审核中。
-
-2026-12-10 本轮 `1.0.16`（只改 233 版）：无尽海草塔的火种补给视频不再分打火机 / 喷灯 / 喷火神器三步，火柴、打火机、喷灯任一阶段看 1 次视频直接拿到喷火神器「终极焚烧器」（`RogueBuild.unlockFireWeapon`，激励视频 `rogue-fire-supply` 的 quantity 固定为 4）；免广告卡点一下直接领；视频不可用时仍可用金币买打火机 / 喷灯过渡。升级面板、HUD 入口与新手提示文案同步。候选包 `build/233/game-20261210-174305.zip`，3,331,083 字节，MD5 `bd543db2b5f1147cd4571befdc13113e`；`npm run check`、`npm test`（9 组）、`bundle-check`、Chrome 80 / Safari 15 语法扫描（10 个 JS 全部达标）、脚本注入与 1.0.15 一致，无头浏览器在 852×393 / 568×320 实测一次视频即从火柴换成终极焚烧器（截图 `build/1016-ui-shots/`），下载核对平台绑定包 MD5 一致。`game/create/version` 创建 `1.0.16`，2026-12-10 17:49 在作品页提审，平台显示审核中。
-
-2026-12-10 本轮 `1.0.17`（233 与 TapTap 同步改）：无尽海草塔第 1～3 层宝箱不再开出神装，也不累计保底，第 4 层起才可能开出（`ROGUE_GOD_MIN_FLOOR = 4`，`RogueBuild.rollGodDrop`）；整备面板神器页提示改为「第 4 层起宝箱有机会开出神装，看视频即可永久解锁」。候选包 `build/233/game-20261210-191248.zip`，3,331,131 字节，MD5 `634c406ecde6b2423c9b156aaf0bc8e2`；`npm run check`、`npm test`（9 组）、`bundle-check`、解包后 esbuild Chrome 80 / Safari 15 语法复核（10 个 JS 全部达标）通过，下载核对平台绑定包（`82f95b8d…sbp.zip`）MD5 一致。1.0.16 已上线，`game/submit` 返回 `20011` 后 `game/create/version` 创建 `1.0.17`，2026-12-10 19:20 在作品页提审，平台显示审核中。
-
-2026-12-10 本轮 `1.0.18`（233 与 TapTap 同步改）：无尽海草塔升级面板去掉全局涨价计数，改为每一项按自己的等级单独计价，所有升级统一每级 ×1.5（`ROGUE_PRICE_GROWTH`）：神器 150 / 225 / 340 / 505 / 760，超武进化 1140；属性 / 技能 `round5(30 × 稀有度倍率 × 1.5^等级)`（史诗 ×1.3、传说 ×1.6、点石成金 ×3.2）；无限突破 `round5(400 × 1.5^卡等级)`；点石成金 Lv3 / Lv6 仍打 9 / 8 折。免费升级券（每层视频、Boss 通关）仍可用在神器上（`ROGUE_TICKETS_ON_WEAPONS = true`）。面板按钮显示每一项自己的价格，HUD「升级」入口显示最便宜一项（按构筑签名缓存，不每帧遍历面板）；Boss 层提示改为「过关送 1 次免费升级」。候选包 `build/233/game-20261210-213043.zip`，3,332,224 字节，MD5 `a6d4aa71f7b43d8b9ca238e481c4ca7d`；`npm run check`、`npm test`（9 组）、`bundle-check`、解包后 esbuild Chrome 80 / Safari 15 语法复核（10 个 JS 全部达标）、脚本注入与 1.0.17 一致，下载核对平台绑定包（`88647023…dqm.zip`）MD5 一致。1.0.17 已上线，`game/submit` 返回 `20011` 后 `game/create/version` 创建 `1.0.18`，2026-12-10 21:39 在作品页提审，平台显示审核中。
-
-```bash
-npm run check
-npm test
-npm run build -- web-mobile
-RELEASE_ZIP="build/233/game-$(date +%Y%m%d-%H%M%S).zip"
-./.233-agent/233 bundle-pack build/web-mobile "$RELEASE_ZIP"
-./.233-agent/233 bundle-check "$RELEASE_ZIP"
-./.233-agent/233 preview "$RELEASE_ZIP" --orientation landscape
+sh tools/locked-build.sh                   # Cocos 构建（串行锁 $W/.locks/cocos-build；别直接 npm run build）
+node tools/compat-check.mjs                # 产物兼容复查：Chrome/WebView 80、iOS 15 语法 / API / CSS，包结构，TapTap 字样
+sh tools/pack.sh                           # 233 check → 构建 → 兼容复查 → bundle-pack → bundle-check，打印包路径 / 字节数 / MD5
+SKIP_BUILD=1 sh tools/pack.sh              # 不重新构建，打现有 build/web-mobile
+PREVIEW=1 sh tools/pack.sh                 # 打完起 233 横屏预览（端口 18591）
+node tools/acceptance/preview233.mjs       # 预览页里跑 10 个参考机型（另开终端；结果 .cache/acceptance/preview233/）
 ```
 
-## 更新当前游戏草稿（需 `*.mgsapi.online` 直连）
+构建产物 `build/web-mobile`；发布包 `build/233/game-<时间>.zip`（不进仓库）。
 
-上传前必须完成浏览器兼容性与横屏预览，展示游戏资料、更新说明、收益类型、最终 ZIP 和素材链接，并取得用户明确确认。以下命令仅在该确认之后执行：
+### 场景测试（构建产物 + 无头 Chrome，迁移验收第 4 章）
 
-```bash
-./.233-agent/233 upload-build "$RELEASE_ZIP" --compatibility-reviewed
-./.233-agent/233 game/submit
-```
+`node tools/browser/run.mjs <脚本> [--gpu] [--size 844x390@3] [--ad complete|cancel|skip|fail|none|slow|late]`，截图和日志在 `.cache/browser/<脚本名>/`。
+233 激励视频 SDK 在网络层换成本地 Mock（只在这个工具里，不进包），其他外网请求一律拦下并计数，百度统计换成只记不发的队列。
 
-若返回 `code=1001`，停止并等待审核；若返回 `code=20011`，取得用户第二次确认后才调用 `game/create/version`，无需重复上传。提交成功只保存创作者平台草稿，仍需用户在「作品」页手动提审，并在 233 乐园 Android/iOS 真机验证内购、广告和屏幕适配。
+| 脚本 | 验收项 | 内容 |
+|---|---|---|
+| `scenarios/ads.mjs` | D1 | 看完发奖、连点只拉起一次、播放中静音、关闭 / 跳过 / 失败不发奖不扣次数、1.5 秒宽限、同时只放一个 |
+| `scenarios/ads.mjs --ad none` | D1 | 不支持激励视频：7 个点位和「看视频」字样全不出，金色箱直接给替代奖励 |
+| `scenarios/persist.mjs` | A3 | 切后台马上存中途存档 → 后台被杀 → 重开「继续施工」进度一致 |
+| `scenarios/fatal.mjs` | E4 | 单帧出错只记日志；持续出错 / WebGL 丢失 / 启动内存不够弹「重新加载」、上报、能恢复 |
+| `scenarios/analytics.mjs` | D4 D5 A4 | 百度上报齐全且无隐私字段；0 外网请求；界面无 TapTap 专有内容 |
+| `scenarios/perf.mjs` | E1 E2 E3 | 启动耗时；首页、第 1 单、#80、#77 的贴图显存、JS 堆、帧率 |
+| `../acceptance/masks.mjs` | C1 C3 C4 | 15 个弹窗蒙层铺满整屏、按钮不出屏不被裁不进安全区（跑 844×390 / 568×320 / 1024×768，`--out .cache/acceptance/masks-<尺寸>`） |
+
+其他：`tools/browser/play.mjs`（自动试玩一圈截图）、`tools/browser/smoke.mjs`（冒烟测速）、`tools/render-preview/`（渲染对照原版截图）、
+`tools/ui-preview/`（界面预览自检）、`tools/parity/`（原版 Lua 对拍）。
+
+端口段：拆楼 18500–18599（play 18501/18502，场景测试 18520，233 预览 18591，渲染预览 18601+）。
+
+## 233 版改动清单（相对 TapTap 原版）
+
+| 改动 | 原因 | 位置 |
+|---|---|---|
+| 排行榜 → 本机「成绩 + 称号墙」（最高合同、每单最快 / 最赚、通关次数、最近战绩，称号按成绩解锁；首页「成绩」有新称号红点） | 233 没有排行榜接口（用户 2026-12-11 定） | `game/records.ts`、`ui/records.ts` |
+| 激励视频 7 个点位走 233 `MetaH5Ad`：只认 `code 0 + adType 1 + status 4`，关闭 / 跳过后 1.5 秒宽限，播放后最长等 10 分钟，同时一个，播放时静音；原版 45 秒超时放宽到 11 分钟 | 233 平台规则（`.233-agent/skills/iaa/SKILL.md`） | `Ads.ts`、`PlatformGlue.ts`、`Boot.ts`（`AdService.timeoutSec`） |
+| 不支持激励视频（不在 233 里、旧 App、SDK 没加载上）时，所有看视频按钮和引导文案都隐藏，金色箱直接给替代奖励 | 迁移验收 P3 / D1 | `game/ads.ts`（`adsSupported`、`adWording`）、`game/crates.ts` 等 |
+| ¥4.9 永久免广告卡（`ad_free_permanent`），只管金色军火箱和开箱加倍；appKey / cpId 没填时入口不出、不加载内购 SDK | 用户 2026-12-11 定 | `Iap.ts`、`game/ads.ts`、`ui/panels.ts`（IapPanel） |
+| 埋点上报端从 `sdk:LogEvent` 换成百度统计（时机照原版；另补加载里程碑、接单 / 放弃 / 超时、前后台、出错兜底）；不传账号、订单、存档、报错原文 | 迁移验收 P3 | `Analytics.ts`、`tools/analytics-bootstrap.mjs`、`tools/build.mjs` |
+| 首页按钮埋点 `home_click`：原版 `rank` 按钮在 233 版记 `records` | 排行榜换成绩 | `main/ui-glue.ts` |
+| 没有云存档：存档、成绩、中途存档只存本机（中途存档主 / 备两份）；切后台 / 关页面马上存 | 233 没有云存档 | `PlatformGlue.ts`、`game/resume.ts`、`Boot.ts` |
+| 偏好每改一项就存（原版关设置时才存） | H5 随时可能被切走 | `main/prefs.ts` |
+| 震动 `sdk:VibrateShort` → `navigator.vibrate`（iOS 不支持时静默） | 没有 TapTap SDK | `PlatformGlue.ts` |
+| 安全区：横屏左右至少 47、底部至少 21 CSS 像素（和系统 `env(safe-area-inset-*)` 取大）；全屏蒙层铺满整个视口；`viewport-fit=cover` | 233 预览检查基准 | `ui/DomUi.ts`、`ui/dom.ts`（`panel`）、`tools/build.mjs` |
+| 字体：官方 MiSans Regular / Bold + Twemoji 子集 | 和原版同一套字体（验收 B5） | `tools/fonts.mjs`、`static-fonts/`、`ui/style.ts` |
+| 低内存：手机渲染 ≤1.5 倍设备像素（并每帧校正画布和渲染窗口一致）、城市包贴图集 512、出错兜底「重新加载」 | 迁移验收 P4（包塘曾因低端机进不去被拒） | `Boot.ts`、`ui/FatalScreen.ts`、`assets/resources/textures` |
+| 产物转译到 Chrome 80 / Safari 15，CSS 不用 flex gap / inset / aspect-ratio | 233 兼容基线 | `tools/build.mjs`、`ui/style.ts`、`tools/compat-check.mjs` |
+| 中途存档里大地块已拆格子编码整体 +1 | TS 下标 0 基（原版 1 基） | `main/game.ts` |
+
+原版没有内购、文字输入（不需要敏感词）、社群 / QQ 群 / 评论引导、兑换码、外链；多语言只有中文。
+
+## 平台参数（待填）
+
+| 参数 | 现状 | 在哪填 |
+|---|---|---|
+| 233 作品号 | 新建作品，还没建（`game/list` 查过没有拆楼）；建好后 `game/bind` | `.233-agent`（CLI 自己管） |
+| 内购 appKey / cpId | 空（免广告卡入口不出）；作品建好后 `233 game/iap-config` 查 | `assets/scripts/Iap.ts` 的 `IAP_APP_KEY` / `IAP_CP_ID` |
+| 百度统计站点 ID | 空（建站 `chailou.233leyuan.com` 进行中） | `tools/build.mjs` 的 `DEFAULT_BAIDU_TONGJI_ID`（或构建时 `BAIDU_TONGJI_ID=`） |
+| `publish.json` | **还是大海捞针的内容**（名称、图标、截图、包地址、简介），提交前必须整份换成拆楼的 | 主会话维护 |
+
+上传、发布、建作品（`upload-build` / `publish` / `game/*`）都要先给用户看提交预览、用户确认后才能跑。
