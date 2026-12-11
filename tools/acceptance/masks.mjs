@@ -182,6 +182,21 @@ export default async function (t) {
   await t.wait(1500)
   await shot('play')
   await checkScreen('局内 HUD')
+  // 触控面板（画在 canvas 上，233 预览的 DOM 报告看不到）：每个按键圆盘离屏幕左右 / 底边多远（CSS 像素）。
+  // 面板自己的安全区是左右 18、底 14（同大海捞针，按键离边近好按），这里只报告，不算失败。
+  const pad = await t.ev(() => {
+    const p = globalThis.__chailou.ui.pad, u = p.unitPx, W = innerWidth, H = innerHeight
+    const out = {}
+    for (const k of ['stick', 'hit', 'loop', 'swap', 'jump']) {
+      const [x, y, r] = p.geom(k)
+      out[k] = { left: Math.round((x - r) * u), right: Math.round(W - (x + r) * u), bottom: Math.round(H - (y + r) * u) }
+    }
+    return out
+  })
+  report.pad = pad
+  const near = Object.entries(pad).filter(([, v]) => v.left < 47 || v.right < 47 || v.bottom < 21)
+  console.log(`[触控按键] 离边（左 / 右 / 底，CSS px）：${Object.entries(pad).map(([k, v]) => `${k} ${v.left}/${v.right}/${v.bottom}`).join('  ')}` +
+    (near.length ? `；进 47 / 21 检查带的：${near.map(([k]) => k).join(' ')}（只报告）` : '；都在 47 / 21 检查带外'))
   await check('pause', () => t.cb('onPause'), back('pause'))
   await check('shop', () => t.cb('onUpgrade'), back('shop'))
   await check('short', () => t.ev(() => {
