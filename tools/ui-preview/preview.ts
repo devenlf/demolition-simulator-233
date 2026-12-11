@@ -529,6 +529,15 @@ const SCENES: Record<string, Scene> = {
       return v
     },
   },
+  title_toast: {
+    view: () => {
+      const v = base(); hudSeg1(v)
+      v.toast = { seq: 1, text: '成就达成「金牌包工头」', color: 'gold', dur: 99 }
+      v.titleToast = { seq: 1, name: '金牌包工头', icon: '⭐' }
+      return v
+    },
+    after: ui => ui.pushTitleToast('快手拆迁', '⏱️'),
+  },
   loading: { bg: 'dark', view: () => ({ ...base(), page: 'loading', loading: { progress: 0.62, text: '正在搬运城市包建筑…' } }) },
 }
 
@@ -586,10 +595,10 @@ if (!name || !SCENES[name]) {
   const sc = SCENES[name]
   background(sc.bg || 'street')
   let view = sc.view()
-  const log = (n: string) => (...a: any[]) => console.log('[cb]', n, ...a)
+  const log = (n: string) => (...a: any[]) => console.log(['[cb]', n, ...a.map(x => (typeof x === 'string' ? x : JSON.stringify(x)))].join(' '))
   const cb: UiCallbacks = new Proxy({} as UiCallbacks, {
     get: (_t, prop: string) => {
-      if (prop === 'onPopupClose') return (p: string) => { console.log('[cb] onPopupClose', p); view.popups = view.popups.filter(x => x !== p) }
+      if (prop === 'onPopupClose') return (p: string) => { console.log('[cb] onPopupClose ' + p); view.popups = view.popups.filter(x => x !== p) }
       if (prop === 'onContractMini') return (m: boolean) => { view.hud.contractMini = m }
       if (prop === 'onSetting') return (k: string, val: any) => {
         const s = view.settings as any
@@ -597,7 +606,7 @@ if (!name || !SCENES[name]) {
         if (k === 'stick') s.floating = val === 'float'
         else s[k] = val
       }
-      if (prop === 'onPadEditEnd') return (saved: boolean, layout: any) => { console.log('[cb] onPadEditEnd', saved); view.pad.editing = false; if (layout) view.pad.layout = layout }
+      if (prop === 'onPadEditEnd') return (saved: boolean, layout: any) => { console.log('[cb] onPadEditEnd ' + saved); view.pad.editing = false; if (layout) view.pad.layout = layout }
       return log(prop)
     },
   })
