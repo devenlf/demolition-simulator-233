@@ -47,7 +47,7 @@ export class HudLayer {
   private readonly coinText: HTMLSpanElement
   private readonly bagText: HTMLSpanElement
   private readonly bagBar: ReturnType<typeof bar>
-  private displayCoins = 0
+  private displayCoins = NaN
   private coinPulse = 0
   private lastPulseSeq: number | undefined
   // 右上
@@ -326,7 +326,7 @@ export class HudLayer {
 
     // ---- 金币滚动计数 + 跳一下
     const diff = v.coins - this.displayCoins
-    if (Math.abs(diff) < 0.5) this.displayCoins = v.coins
+    if (!(Math.abs(diff) >= 0.5)) this.displayCoins = v.coins
     else this.displayCoins += diff * Math.min(1, dt * 8)
     setText(this.coinText, fmt(this.displayCoins))
     if (v.coinPulse !== undefined && v.coinPulse !== this.lastPulseSeq) {

@@ -3,9 +3,14 @@
 // 不用 aspect-ratio / :is()；网格用 grid-gap。
 import { C, pt } from './dom'
 
-/** 切角：左上、右下切（Theme.BEVEL = {10,6}，BEVEL_SM = {7,4}）。外层底色当描边，::before 是填充 */
-const BEVEL_POLY = 'polygon(var(--cx) 0, 100% 0, 100% calc(100% - var(--cy)), calc(100% - var(--cx)) 100%, 0 100%, 0 var(--cy))'
-const BEVEL_IN = 'polygon(calc(var(--cx) - var(--bw) * 0.45) 0, 100% 0, 100% calc(100% - var(--cy) + var(--bw) * 0.45), calc(100% - var(--cx) + var(--bw) * 0.45) 100%, 0 100%, 0 calc(var(--cy) - var(--bw) * 0.45))'
+/** 切角：左上、右下切（Theme.BEVEL = {10,6}，BEVEL_SM = {7,4}）。::before 是填充（外轮廓），::after 是描边环
+ *  （同一外轮廓 + 往里缩 --bw 的内轮廓，evenodd 挖空）。填充半透明时也不会透出描边色。 */
+const OUTER = 'var(--cx) 0, 100% 0, 100% calc(100% - var(--cy)), calc(100% - var(--cx)) 100%, 0 100%, 0 var(--cy), var(--cx) 0'
+const INNER = 'calc(var(--cx) + var(--bw) * 0.4) var(--bw), calc(100% - var(--bw)) var(--bw), calc(100% - var(--bw)) calc(100% - var(--cy) - var(--bw) * 0.4), ' +
+  'calc(100% - var(--cx) - var(--bw) * 0.4) calc(100% - var(--bw)), var(--bw) calc(100% - var(--bw)), var(--bw) calc(var(--cy) + var(--bw) * 0.4), ' +
+  'calc(var(--cx) + var(--bw) * 0.4) var(--bw)'
+const BEVEL_POLY = `polygon(${OUTER})`
+const BEVEL_RING = `polygon(evenodd, ${OUTER}, ${INNER}, var(--cx) 0)`
 
 const STROKE = 'rgba(14,14,16,0.9)'
 /** 原版 textStroke = { width = 2, color = stroke } */
@@ -59,10 +64,10 @@ ${gaps()}
 .scroll::-webkit-scrollbar-track{background:transparent;}
 
 /* ---------------- 切角 */
-.bv{position:relative;isolation:isolate;--cx:10px;--cy:6px;--bw:1.5px;--bd:${C.edge};--bg:${C.card};background:var(--bd);
-  -webkit-clip-path:${BEVEL_POLY};clip-path:${BEVEL_POLY};}
-.bv::before{content:"";position:absolute;left:var(--bw);top:var(--bw);right:var(--bw);bottom:var(--bw);background:var(--bg);z-index:-1;
-  -webkit-clip-path:${BEVEL_IN};clip-path:${BEVEL_IN};}
+.bv{position:relative;isolation:isolate;--cx:10px;--cy:6px;--bw:1.5px;--bd:${C.edge};--bg:${C.card};}
+.bv::before,.bv::after{content:"";position:absolute;left:0;top:0;right:0;bottom:0;z-index:-1;pointer-events:none;}
+.bv::before{background:var(--bg);-webkit-clip-path:${BEVEL_POLY};clip-path:${BEVEL_POLY};}
+.bv::after{background:var(--bd);-webkit-clip-path:${BEVEL_RING};clip-path:${BEVEL_RING};}
 .bvs{--cx:7px;--cy:4px;}
 .bv.ia:active::before{filter:brightness(0.82);}
 
@@ -93,8 +98,9 @@ ${gaps()}
 .pbar{background:rgba(20,22,26,0.86);border-radius:2px;overflow:hidden;flex-shrink:0;position:relative;}
 .pbar-f{height:100%;width:0;transition:width 0.2s ease-out;}
 .pb-error{background:#d64030;}
-.pb-success{background:${C.ad};}
-.pb-warning{background:${C.orange};}
+/* 原版 UI.ProgressBar 的 success / warning 在截图里都是浅蓝（合同条收起到线、成就总进度） */
+.pb-success{background:#5ab8ee;}
+.pb-warning{background:#5ab8ee;}
 .pb-info{background:#5ab8ee;}
 .pb-yellow{background:${C.yellow};}
 .statbar{height:22px;}
@@ -247,7 +253,7 @@ ${gaps()}
 .p-txt{font-size:${pt(13)};white-space:pre-line;line-height:1.45;}
 .p-kv{width:50%;padding:1px 0;align-items:flex-start;}
 .p-kv>*+*{margin-left:6px;}
-.p-k{width:64px;flex-shrink:0;font-size:${pt(12)};color:#806a52;line-height:1.5;}
+.p-k{width:64px;flex-shrink:0;font-size:${pt(12)};color:#806a52;line-height:1.5;white-space:nowrap;letter-spacing:-0.5px;}
 .p-v{flex:1 1 0;min-width:0;font-size:${pt(13)};line-height:1.4;}
 .p-chips{display:flex;flex-wrap:wrap;margin:0 -6px -5px 0;}
 .p-chip{width:128px;height:36px;padding:0 5px;margin:0 6px 5px 0;border-radius:3px;background:#ece0c4;border:1px solid #bea06e;flex-shrink:0;}

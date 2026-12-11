@@ -176,7 +176,7 @@ export class ShopPanel {
         this.seg = Math.max(0, Math.min(segs.length - 1, v.seg ?? 0))
         this.segTabs.select('seg' + this.seg)
         this.tab = 'tools'
-        this.sel = null
+        this.sel = v.select ?? null
       } else {
         this.tab = v.tab === 'up' ? 'up' : 'tools'
         this.tabs.select(this.tab)
@@ -601,7 +601,7 @@ export class PausePanel {
     this.name.style.cssText += `font-size:${pt(16)};color:${C.yellow};`
     hazard(4, 8, right)
     this.info = div('', right)
-    this.info.style.cssText += `font-size:${pt(13)};line-height:1.5;white-space:pre-line;`
+    this.info.style.cssText += `font-size:${pt(13)};line-height:2.2;white-space:pre-line;`
     div('spacer', right)
     const cr = div('row gx8', right)
     div('set-note', cr, '本单资金')
