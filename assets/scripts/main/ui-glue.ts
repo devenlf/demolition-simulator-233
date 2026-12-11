@@ -119,7 +119,7 @@ export class UiGlue {
 
     // ---------------------------------------------------------------- 首页（数据变了才重拼）
     if (v.page === 'home') {
-      const sig = [Contract_sig(), State.totalStars(), State.tutorialDone, Records.version, JSON.stringify(g.ui.daily)].join('|')
+      const sig = [Contract_sig(), State.totalStars(), State.tutorialDone, State.tutorialAsked, State.unlockAll, Records.version, JSON.stringify(g.ui.daily)].join('|')
       if (!this.homeCache || this.homeCache.sig !== sig) this.homeCache = { sig, v: V.homeView(g.ui.daily) }
       v.home = this.homeCache.v
       const iap = this.opts.iap ? this.opts.iap() : null
@@ -224,6 +224,7 @@ export class UiGlue {
         const hv = V.homeView(g.ui.daily)
         if (hv.mainMode === 'continue') { g.popups.close('home'); g.popups.resumePlay() } else go(g.requestStart(hv.contractId || CONTRACT_ORDER[0]))
       },
+      onHomeTutorialAnswer: yes => go(g.answerTutorial(yes)),
       // ---- 局内 HUD（≈ Hud.Init 的 cb）
       onToolClick: id => g.equip(id),
       onToolBuy: id => { g.tryBuyFromBar(id) },

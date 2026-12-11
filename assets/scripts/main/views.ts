@@ -330,6 +330,15 @@ export function isFirstTime(): boolean {
 }
 
 /**
+ * 该不该问「要不要开始新手教程」≈ Home.lua 第 297 行 Home.ShouldAskTutorial（原版 bf6a7dc 新加）：
+ * 新玩家（一单没验收、训练没做完）、首页主按钮不是「继续施工」、还没问过、没开「测试全开」。
+ * 原版在 Home.Open 时按这个决定弹不弹、回答 / 关首页时藏；这里每次拼首页数据都算一遍（回答后 tutorialAsked 变真，自然就藏了）。
+ */
+export function shouldAskTutorial(mainMode: HomeView['mainMode']): boolean {
+  return isFirstTime() && mainMode !== 'continue' && !State.tutorialAsked && !State.unlockAll
+}
+
+/**
  * 首页 ≈ Home.lua 第 223 行 Home.Refresh：
  *   有活在干（Contract.Working() 且有 def）→ continue「继续施工」：「#4 老公寓 · 拆除 37%」（训练场「新手训练场 · 接着练」）；
  *   第一次进游戏 → start「开始拆楼」：「第 1 单 · 路边小平房」；否则 → next「接下一单」：「#15 旧机关大院 · 价款 20,000」。
@@ -360,6 +369,7 @@ export function homeView(daily: { title: string; sub: string } | null): HomeView
   return {
     mainMode, mainSub, contractId, rank, totalStars: State.totalStars(), completed: State.completedCount(),
     trainingFresh: !State.tutorialDone, daily: daily || null, dots: { records: Records.unseenCount() > 0 },
+    askTutorial: shouldAskTutorial(mainMode),
   }
 }
 

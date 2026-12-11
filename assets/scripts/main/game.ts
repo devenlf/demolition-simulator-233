@@ -1886,6 +1886,18 @@ export class MainGame {
     await this.requestStart('training')
   }
 
+  /**
+   * 回答首页「要不要开始新手教程」≈ Home.AnswerTutorial（原版 bf6a7dc）：两个按钮都记成问过（存档）、记一笔点击；
+   * 要 → 和点「新手教程」一样进训练场（Home.PressTraining），不要 → 留在首页
+   */
+  async answerTutorial(yes: boolean) {
+    State.tutorialAsked = true
+    State.dirty = true
+    State.save()
+    this.event('home_click', { button: yes ? 'tutorial_ask_yes' : 'tutorial_ask_no' })
+    if (yes) await this.onHomeTraining()
+  }
+
   // ================================================================== 弹窗（≈ Hud.ShowBrief / ShowResult / ShowOvertime、Board / Home / Pause / Shop / Settings …）
   showBrief() {
     this.ui.briefSeq++
