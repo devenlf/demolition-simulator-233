@@ -70,7 +70,7 @@ export const POOL_BIG: [string, number][] = [['speed', 2], ['power', 3], ['noloa
 // ============================================================================ 确定性随机
 /** Park–Miller（和 Interior 一样），返回 [0,1) */
 export function rng(seed: number): () => number {
-  let s = seed % 2147483647
+  let s = ((seed % 2147483647) + 2147483647) % 2147483647 // Lua 的 % 是向下取整的模（负数也得正）
   if (s <= 0) s += 2147483646
   return () => {
     s = (s * 48271) % 2147483647 // s < 2^31，乘积 < 2^47，double 精确
