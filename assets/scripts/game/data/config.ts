@@ -1886,11 +1886,13 @@ export const CONFIG: any = {
     }
   },
   "Load": {
-    "bumpStoreys": 2,
-    "maxStoreys": 4,
+    "bumpStoreys": 1.5,
+    "maxStoreys": 5,
     "minStoreys": 0.5,
-    "perStorey": 0.6,
-    "storeyCells": 13
+    "perStorey": 0.9,
+    "storeyCells": 13,
+    "vehicleFloor": 0.6,
+    "vehiclePer": 0.15
   },
   "MaterialOrder": ["wood","glass","brick","plaster","safe","cement","sheet","concrete","rc","steel"],
   "Materials": {
@@ -2114,6 +2116,27 @@ export const CONFIG: any = {
     "max": 10,
     "pullPer": 0.1,
     "rangePer": 0.05
+  },
+  "ToolPowerOrder": ["fist","hammer","crowbar","sledge","drill","jackhammer","cutter","shears","excavator","longarm","ball","ad_pulse","ad_rocket","ad_plasma","dynamite","vac_basic","vac_mid","vac_pro"],
+  "ToolPowerRank": {
+    "ad_plasma": 14,
+    "ad_pulse": 12,
+    "ad_rocket": 13,
+    "ball": 11,
+    "crowbar": 3,
+    "cutter": 7,
+    "drill": 5,
+    "dynamite": 15,
+    "excavator": 9,
+    "fist": 1,
+    "hammer": 2,
+    "jackhammer": 6,
+    "longarm": 10,
+    "shears": 8,
+    "sledge": 4,
+    "vac_basic": 16,
+    "vac_mid": 17,
+    "vac_pro": 18
   },
   "Tools": [
     {
@@ -2482,7 +2505,7 @@ export const CONFIG: any = {
     {
       "cooldown": 0.08,
       "damage": 9,
-      "desc": "高频蓝电脉冲连发，手持也能破承重（减伤封顶 30%），按住横扫整面墙",
+      "desc": "高频蓝电脉冲连发，手持也能破承重（减伤封顶 40%），按住横扫整面墙",
       "grade": 4,
       "hitstop": 0,
       "id": "ad_pulse",
