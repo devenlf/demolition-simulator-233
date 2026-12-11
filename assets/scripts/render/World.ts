@@ -1,9 +1,21 @@
 // 3D 场景（≈ 原版 main.lua CreateScene / applyLighting 的渲染部分）：实现 world-api.ts 的 GameWorld。
 // 逻辑都在 game/ 里（原版坐标）；这里只负责「照逻辑的状态摆东西」，坐标换算统一 z 取反（coords.ts）。
 //   相机、天色 / 雾 / 光照（light.ts 烘进顶点色；夜班压暗 + 头灯走材质）
-//   格子楼（WallView：分块转好按 2×2×2 拼组）、塌落整块（CollapseView）、碎渣（DebrisView，每帧合批）
+//   格子楼（WallView：分块转好按 4×4×4 拼组）、塌落整块（CollapseView）、碎渣（DebrisView，每帧合批）
 //   场景清单 / 城市包摆放 / 整栋外壳（SceneView：静态的按 64 米格子合成大网格）
 //   程序模型（ModelView：节点树 1:1，网格按混合方式合并）、特效实例（FxView：每层每帧合批）
+//
+// 主循环怎么用（顺序和原版一样即可）：
+//   1. await world.preload({ bld, decor, proxy })：建楼 / 摆装饰之前把要用的城市包二进制读好（scene-build.ts 的 sceneAssetNames(spec)
+//      给出一份清单要的 decor / proxy；按栋激活的楼型要 bld + proxy）。World 自己管表并 Synty.setLoader，
+//      别处再 setLoader 会把它顶掉（旧 Boot 里那份 bins / setLoader 可以删）；每次 preload 会重新挂上。
+//   2. world.loadScene(streetBuild(), 'street') / loadScene(levelSiteLoad(no).scene, 'level')；换单 unloadScene(tag)。
+//   3. world.setNight(level.special === 'night')：只换色调、雾和头灯，先后都行。
+//   4. 按栋激活：district.init(makeDistrictHost(world), walls)（render/district-host.ts），代理、分帧建楼、冻结都接好了。
+//   5. 街边道具：props.ts 的 placeProp → placeSynty({ kind: 'decor', model, x, y, z, yaw, scale, group: 'props' })，
+//      晃动 / 碎片移动 → placeModel(h, pos, quat)，碎片 → placeSynty({ …, piece })；换单 removeGroup('props')。
+//   6. 手持工具：addModel(viewModelRoot, 'camera')，每帧 poseViewModel 之后 updateModel(h, root)。
+//   7. 特效：每帧 drawFx('vacuum', fx.all()) / drawFx('adfx', [...])；最后 sync(dt)。
 import { BufferAsset, Camera, Color, Mesh, MeshRenderer, Node, Scene, director, game, renderer } from 'cc'
 import type { Wall, ChunkMesh } from '../game/wall'
 import type { CollapseSystem } from '../game/collapse'
