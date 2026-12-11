@@ -15,8 +15,12 @@ import { transform } from 'esbuild'
 import { baiduBootstrap } from './analytics-bootstrap.mjs'
 
 const TITLE = '拆楼模拟器：从砸墙开始'
-const BAIDU_TONGJI_ID = (process.env.BAIDU_TONGJI_ID ?? '').trim()
+// 百度统计站点（chailou.233leyuan.com）的 32 位统计代码 ID（tongji.baidu.com「获取代码」里 hm.js? 后面那串）。
+// 建站后填这里（迁移验收 P3「百度统计」）；环境变量 BAIDU_TONGJI_ID 优先（设成空串 = 这次构建不接统计）。
+const DEFAULT_BAIDU_TONGJI_ID = ''
+const BAIDU_TONGJI_ID = (process.env.BAIDU_TONGJI_ID ?? DEFAULT_BAIDU_TONGJI_ID).trim()
 const BAIDU_TAG = BAIDU_TONGJI_ID ? `<script id="baidu-tongji-sdk">${baiduBootstrap(BAIDU_TONGJI_ID)}</script>` : ''
+console.log(BAIDU_TONGJI_ID ? `[build] 百度统计：站点 ${BAIDU_TONGJI_ID.slice(0, 6)}…` : '[build] 百度统计：没配置站点 ID，这次构建不接（游戏里统计调用全部静默）')
 const root = fileURLToPath(new URL('../', import.meta.url))
 const iapSource = await readFile(join(root, 'assets/scripts/Iap.ts'), 'utf8')
 const iapConst = name => {
