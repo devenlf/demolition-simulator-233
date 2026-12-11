@@ -16,6 +16,7 @@ async function enter() {
   const view = () => glue.build((x, y, z) => g.world.worldToScreen(x, y, z))
   cb.onHomeTraining()
   await settle()
+  assert.ok(T.events.some(([e, p]) => e === 'home_click' && p.button === 'training'), '首页按钮埋点 home_click（原版 Home.PressTraining → logClick("training")）')
   assert.equal(Contract.def.id, 'training')
   assert.equal(Contract.state, 'work', '训练场直接开工，不弹合同书')
   assert.deepEqual(g.popups.list(), [])
