@@ -10,7 +10,8 @@
     "test": "node tools/run-tests.mjs",
     "build": "node tools/build.mjs",
     "check": "tsc --noEmit",
-    "export-lua": "lua tools/export-lua.lua ../TapTap/maker工程 assets/scripts/game/data"
+    "export-lua": "lua tools/export-lua.lua ../TapTap/maker工程 assets/scripts/game/data",
+    "check:logic": "tsc --noEmit -p tsconfig.logic.json"
   },
   "devDependencies": {
     "esbuild": "^0.25.12",

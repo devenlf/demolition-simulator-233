@@ -63,3 +63,17 @@ assets/scripts/
 ## 4. 进度记录
 
 - 2026-12-11：建工程目录 `拆楼模拟器/233`（从大海捞针 233 拷骨架：minidom、MiniDomLayer、TouchPadCanvas、Ads、Analytics、Iap、Sfx、platform、build 工具、.233-agent），删掉干草专用代码。
+
+## 5. 写代码的约定（并行开发都按这个来）
+
+- 纯逻辑放 `assets/scripts/game/`，**不 import 'cc'**，node 里能跑；渲染放 `World.ts`，界面放 `ui/`。
+- 模块和原版一一对应，函数名照原版改成小驼峰（`Wall:ApplyDamage` → `wall.applyDamage`），字段名照原版；
+  原版 1 基下标（格子 `1 + x + nx*(y+ny*z)`）在 TS 里改成 0 基（`x + nx*(y+ny*z)`），在文件头注明。
+- 数值、文案一律从 `game/data/*`（原版导出）取，不手抄；原版里写死在代码里的常数照抄并注明出处行。
+- 热点代码用 TypedArray、不在每帧里新建对象。
+- 测试：`tools/tests/<模块>.test.mjs`（`load()` 打包 TS，`runLua()` 跑原版对拍），`npm test` 全跑；类型检查 `npm run check:logic`。
+- 原版逻辑有 bug 也先照搬，单独记到第 6 节，不顺手改。
+
+## 6. 原版问题记录（照搬，待用户决定）
+
+（暂无）
