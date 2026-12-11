@@ -75,8 +75,15 @@ export async function runPreview(world: World, params: Record<string, string>) {
   const ticks: Tick[] = []
   let elapsed = 0
   let last = performance.now()
-  // 帧计时（perf 用）
+  // 帧计时（perf 用）：frameTimes = 两帧间隔（受刷新率封顶）；busyTimes = 一帧里引擎真正在忙的时间（更新 + 提交绘制，不含等 GPU / 等刷新）
   const frameTimes: number[] = []
+  const busyTimes: number[] = []
+  let busy0 = 0
+  director.on(Director.EVENT_BEFORE_UPDATE, () => { busy0 = performance.now() })
+  director.on(Director.EVENT_AFTER_DRAW, () => {
+    busyTimes.push(performance.now() - busy0)
+    if (busyTimes.length > 600) busyTimes.shift()
+  })
   director.on(Director.EVENT_AFTER_UPDATE, () => {
     const now = performance.now()
     const dt = Math.min(0.1, (now - last) / 1000)
@@ -100,10 +107,14 @@ export async function runPreview(world: World, params: Record<string, string>) {
     },
     async perf(frames = 120) {
       frameTimes.length = 0
+      busyTimes.length = 0
       while (frameTimes.length < frames) await new Promise(r => setTimeout(r, 50))
       const a = frameTimes.slice(5).sort((x, y) => x - y)
+      const b = busyTimes.slice(5).sort((x, y) => x - y)
       const avg = a.reduce((s, v) => s + v, 0) / a.length
-      return { avgMs: +avg.toFixed(2), p95Ms: +a[Math.floor(a.length * 0.95)].toFixed(2), fps: +(1000 / avg).toFixed(1), ...world.stats() }
+      const busy = b.reduce((s, v) => s + v, 0) / Math.max(1, b.length)
+      return { avgMs: +avg.toFixed(2), p95Ms: +a[Math.floor(a.length * 0.95)].toFixed(2), fps: +(1000 / avg).toFixed(1),
+        busyMs: +busy.toFixed(2), busyP95Ms: +(b[Math.floor(b.length * 0.95)] ?? 0).toFixed(2), ...world.stats() }
     },
     stats: () => world.stats(),
     relight: async () => 0,

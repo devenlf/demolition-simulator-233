@@ -92,6 +92,20 @@ assert.equal(R.linToSrgb(-1), 0)
   assert.deepEqual([...cat[0].indices.slice(6, 9)], [6, 8, 7])
 }
 
+// ---------------------------------------------------------------- 合并重复顶点：三角形一个不少、每个角的位置 / uv 不变，顶点数少一半左右
+{
+  const md = R.decorMesh('SM_Veh_Car_Taxi_01')
+  const w = R.weld(md)
+  assert.equal(w.indexCount, md.indexCount)
+  assert.ok(w.vertexCount < md.vertexCount * 0.75, `合并后 ${w.vertexCount} / ${md.vertexCount}`)
+  for (let i = 0; i < md.indexCount; i += 7) {
+    const a = md.indices[i], b = w.indices[i]
+    for (let k = 0; k < 3; k++) close(md.positions[a * 3 + k], w.positions[b * 3 + k], 1e-6)
+    for (let k = 0; k < 2; k++) close(md.uvs[a * 2 + k], w.uvs[b * 2 + k], 1e-6)
+  }
+  report.push(`合并重复顶点：出租车 ${md.vertexCount} → ${w.vertexCount} 顶点（${md.indexCount / 3} 三角形）`)
+}
+
 // ---------------------------------------------------------------- 场景清单合批：街道 + 第三 / 四 / 五章大地块（含夜班 #77）
 {
   const rows = []

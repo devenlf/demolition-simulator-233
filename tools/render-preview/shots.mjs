@@ -130,7 +130,8 @@ async function shoot(page, s, info) {
   const file = join(out, s.name + '.png')
   await page.screenshot({ path: file })
   report[s.name] = { ...perf, buildMs: info.buildMs, info: info.info }
-  console.log(`${s.name.padEnd(22)} ${String(perf.fps).padStart(5)} fps · ${String(perf.avgMs).padStart(5)} ms · 绘制 ${perf.drawCalls} · 三角形 ${perf.tris} · 墙 ${perf.walls} 栋/${perf.wallDraws} 次 · 场景 ${perf.sceneDraws} 次 · 摆件 ${perf.synty} · 特效 ${perf.fxDraws}`)
+  console.log(`${s.name.padEnd(22)} ${String(perf.fps).padStart(5)} fps · 帧 ${String(perf.avgMs).padStart(5)} ms · 忙 ${String(perf.busyMs).padStart(5)} ms (95% ${perf.busyP95Ms}) · 绘制 ${perf.drawCalls} · 三角形 ${Math.round(perf.tris)} · ` +
+    `墙 ${perf.walls} 栋 ${perf.wallDraws} 份 ${perf.wallVerts} 顶点 · 场景 ${perf.sceneDraws} 份 ${perf.sceneVerts} 顶点 · 摆件 ${perf.synty} · 模型 ${perf.models} · 特效 ${perf.fxDraws}`)
   if (s.orig) await compare(page, resolve(ORIG, s.orig), file, join(out, 'cmp_' + s.name + '.png'))
 }
 
@@ -156,6 +157,29 @@ async function compare(page, origPath, oursPath, outPath) {
   await writeFile(outPath, Buffer.from(data.split(',')[1], 'base64'))
 }
 
+/** 小图拼成一张总览（每行 6 张，带名字） */
+async function sheet(page, list, outPath) {
+  const imgs = []
+  for (const [name, p] of list) imgs.push([name, 'data:image/png;base64,' + (await readFile(p)).toString('base64')])
+  const data = await page.evaluate(async imgs => {
+    const load = src => new Promise(r => { const i = new Image(); i.onload = () => r(i); i.src = src })
+    const cols = 6, w = 320, h = 180
+    const c = document.createElement('canvas')
+    c.width = cols * w; c.height = Math.ceil(imgs.length / cols) * (h + 18)
+    const g = c.getContext('2d')
+    g.fillStyle = '#222'; g.fillRect(0, 0, c.width, c.height)
+    g.font = '13px sans-serif'
+    for (let i = 0; i < imgs.length; i++) {
+      const im = await load(imgs[i][1])
+      const x = (i % cols) * w, y = Math.floor(i / cols) * (h + 18)
+      g.drawImage(im, x, y + 18, w, h)
+      g.fillStyle = '#fff'; g.fillText(imgs[i][0], x + 4, y + 13)
+    }
+    return c.toDataURL('image/png')
+  }, imgs)
+  await writeFile(outPath, Buffer.from(data.split(',')[1], 'base64'))
+}
+
 const want = g => !groups.length || groups.includes(g)
 for (const [g, plan] of Object.entries(PLAN)) {
   if (!want(g)) continue
@@ -168,10 +192,13 @@ for (const [g, plan] of Object.entries(PLAN)) {
     for (const s of shots) await shoot(page, s, info)
     if (run.items) {
       const items = await page.evaluate(() => globalThis.__preview.items)
+      const done = []
       for (const it of items.filter(n => !only || n.includes(only))) {
         await page.evaluate(it => globalThis.__preview.show(it), it)
         await shoot(page, { name: 'model_' + it }, info)
+        done.push(it)
       }
+      if (done.length > 1) await sheet(page, done.map(it => [it, join(out, 'model_' + it + '.png')]), join(out, 'models_sheet.png'))
     }
     const bad = logs.filter(l => /error|Error|错误/.test(l))
     if (bad.length) console.log(bad.slice(0, 10).join('\n'))

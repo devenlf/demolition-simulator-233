@@ -2,7 +2,7 @@
 // 一块转一次（脏了才转），几块拼成一份绘制（WallView 按 2×2×2 块一组拼，少画几次）。
 // 每段的材质规格（groups[].spec：颜色、透明度、粗糙度、金属度）决定怎么烘；外壳（贴图集）只烘光照。
 import { bakeU8, fromCellMat, LightRig, lightRig, ShadeMat, TEX_MAT } from './light'
-import { MAX_VERTS, MergedGeo } from './merge'
+import { MAX_VERTS, MergedGeo, weld } from './merge'
 
 /** 原版网格数据（game/geom.ts 的 MeshData，只用到这些字段） */
 export interface MeshDataLike {
@@ -30,8 +30,10 @@ const DEFAULT_LIT: ShadeMat = { kind: 'lit', r: 1, g: 1, b: 1, a: 1, spec: 0.3, 
 /**
  * 一份原版网格 → ChunkGeo。textured = 外壳（贴图集：顶点色只放光照）。
  * 有 groups[].spec 的按段烘（格子面）；没有的有顶点色就按顶点色当底色。
+ * 外壳每个三角形 3 个独立顶点（平面着色），先合并重复顶点：顶点数降到一半左右（每块 0.1 毫秒上下）。
  */
-export function chunkGeo(md: MeshDataLike, textured: boolean, rig: LightRig = lightRig()): ChunkGeo {
+export function chunkGeo(src: MeshDataLike, textured: boolean, rig: LightRig = lightRig()): ChunkGeo {
+  const md = textured ? (weld(src) as unknown as MeshDataLike) : src
   const nv = md.vertexCount
   const P = md.positions, N = md.normals, C = md.colors, I = md.indices
   const positions = new Float32Array(nv * 3)
