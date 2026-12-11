@@ -1,47 +1,63 @@
-export type AdTrackStage = 'request' | 'complete' | 'dismiss' | 'fail' | 'cancel'
+// 百度统计（window._hmt）埋点。站点 ID 构建时注入：BAIDU_TONGJI_ID=<32 位> npm run build → index.html 里的
+// <script id="baidu-tongji-sdk">（tools/analytics-bootstrap.mjs：先建 _hmt 队列、记 lifecycle/document_start，再异步拉 hm.js）。
+// 没注入（本地预览、还没建站点）时 window._hmt 不存在：这里所有调用静默返回——不建队列、不攒事件、不报错。
+//
+// 只上报聚合用的固定词：页面路径、合同 / 工具 / 点位 id（[A-Za-z0-9_.:-]，截断 40 字）、整数数值。
+// 不上报账号 / uid、订单号、存档内容、错误原文、广告 SDK 的原始回调。
+//
+// 两种入口：
+//   1. logGameEvent(event, params)：给 hooks.logEvent 用。原版 AdService.LogEvent 的事件名（settle、tool_buy、
+//      consumable_spend、ad_offer、ad_click、ad_result、crate_open、crate_reward、training_step …）在这里翻译成
+//      百度的 _trackEvent(category, action, label, value)；另外接几条 233 版主循环补发的事件（load、contract_start、
+//      contract_timeout、contract_abandon、iap_entry_view、iap_open），见 logGameEvent 上面的表。
+//   2. 直接调：trackPage、trackEvent、startSession / markBackground / markForeground / markPageHide、trackAdSupport、
+//      trackIap（PlatformGlue 用）。
 
+// ============================================================================ 底层
 interface HmtQueue {
   push(cmd: unknown[]): unknown
 }
 
-interface HmtWindow extends Window {
-  _hmt?: HmtQueue
-}
-
-let lastTrackedPage = ''
-type VisitKind = 'first' | 'returning' | 'unknown'
-let visitKind: VisitKind = 'unknown'
-const uiViews = new Set<string>()
-
-function getHmtQueue(): HmtQueue | null {
+function hmt(): HmtQueue | null {
   if (typeof window === 'undefined') return null
-  const win = window as HmtWindow
-  if (!win._hmt || typeof win._hmt.push !== 'function') {
-    win._hmt = []
-  }
-  return win._hmt
+  const q = (window as Window & { _hmt?: HmtQueue })._hmt
+  return q && typeof q.push === 'function' ? q : null
 }
 
 function pushHmt(cmd: unknown[]) {
   try {
-    const queue = getHmtQueue()
-    if (!queue) return
-    queue.push(cmd)
+    const q = hmt()
+    if (q) q.push(cmd)
   } catch {
-    // Analytics must never interrupt gameplay.
+    // 统计永远不能打断游戏
   }
 }
 
-export function resetAnalyticsState() {
-  lastTrackedPage = ''
-  visitKind = 'unknown'
-  uiViews.clear()
+/** 页面里接了百度统计没有（构建时注入了 BAIDU_TONGJI_ID） */
+export function analyticsEnabled(): boolean {
+  return hmt() !== null
 }
 
+/** label 清洗：只留 [A-Za-z0-9_.:-]，截断；空了给 other */
+function clean(raw: unknown, max = 40): string {
+  const s = String(raw ?? '').replace(/[^A-Za-z0-9_.:-]/g, '').slice(0, max)
+  return s || 'other'
+}
+
+function int(v: unknown): number | undefined {
+  const n = Number(v)
+  return Number.isFinite(n) ? Math.round(n) : undefined
+}
+
+let lastTrackedPage = ''
+
+/** 虚拟页面：/home、/playing/<合同 id>、/result/<合同 id>、/training …（连续两次同一页只报一次） */
 export function trackPage(path: string) {
   const raw = String(path || '').trim()
   if (!raw) return
-  const normalized = raw.charAt(0) === '/' ? raw : `/${raw}`
+  const parts = raw.split('/').filter(Boolean).map(p => clean(p, 40))
+  if (!parts.length) return
+  const normalized = '/' + parts.join('/')
   if (normalized === lastTrackedPage) return
   lastTrackedPage = normalized
   pushHmt(['_trackPageview', normalized])
@@ -52,354 +68,386 @@ export function trackEvent(category: string, action: string, label?: string, val
   const cmd: unknown[] = ['_trackEvent', category, action]
   if (label !== undefined && label !== '') {
     cmd.push(String(label))
-    if (typeof value === 'number' && Number.isFinite(value)) {
-      cmd.push(Math.round(value))
-    }
+    if (typeof value === 'number' && Number.isFinite(value)) cmd.push(Math.round(value))
   } else if (typeof value === 'number' && Number.isFinite(value)) {
     cmd.push('', Math.round(value))
   }
   pushHmt(cmd)
 }
 
-export function trackAssetsLoaded(durationMs: number) {
-  trackEvent('lifecycle', 'assets_loaded', 'web-mobile', Math.max(0, Math.round(durationMs)))
-}
-
-export function trackAssetsError() {
-  trackEvent('lifecycle', 'assets_error', 'web-mobile')
-}
-
-export function trackLevelStart(levelId: string, resumed: boolean) {
-  trackEvent('gameplay', 'level_start', `${levelId}:${resumed ? 'resume' : 'new'}`)
-}
-
-export function trackNeedleExposed(levelId: string) {
-  trackEvent('gameplay', 'needle_exposed', levelId)
-}
-
-export function trackLevelClear(levelId: string, playTimeSec: number) {
-  trackEvent('gameplay', 'level_clear', levelId, Math.max(0, Math.round(playTimeSec)))
-}
-
-const CLEAR_TIME_BUCKETS = [1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 90]
-
-/** Clear time by minute bucket (+ whether 金币支援 was used) for calibrating speed titles with real players. */
-export function trackClearTime(levelId: string, sec: number, aided: boolean) {
-  const min = Math.max(0, sec) / 60
-  let bucket = `${CLEAR_TIME_BUCKETS[CLEAR_TIME_BUCKETS.length - 1]}m+`
-  for (let i = 0; i < CLEAR_TIME_BUCKETS.length; i++) {
-    if (min < CLEAR_TIME_BUCKETS[i]) {
-      bucket = `${i ? CLEAR_TIME_BUCKETS[i - 1] : 0}-${CLEAR_TIME_BUCKETS[i]}m`
-      break
-    }
-  }
-  trackEvent('gameplay', 'clear_time', `${levelName(levelId)}:${bucket}:${aided ? 'aid' : 'noaid'}`, Math.max(0, Math.round(sec)))
-}
-
-export function trackLevelTimeup(levelId: string) {
-  trackEvent('gameplay', 'level_timeup', levelId)
-}
-
-export function trackEndlessStageClear(clearedStages: number, levelId: string) {
-  trackEvent('gameplay', 'endless_stage_clear', `${clearedStages}:${levelId}`, Math.max(0, Math.round(clearedStages)))
-}
-
-export function trackEndlessFinish(clearedStages: number, totalMs: number) {
-  trackEvent('gameplay', 'endless_finish', `stages_${Math.max(0, Math.round(clearedStages))}`, Math.max(0, Math.round(totalMs / 1000)))
-}
-
-export function trackSkillBuy(skillId: string, levelId: string) {
-  trackEvent('shop', 'skill_buy', `${skillId}@${levelId}`)
-}
-
-export function trackAd(stage: AdTrackStage, placement: string, quantity?: number) {
-  trackEvent('ad', `ad_${stage}`, placement, quantity)
-}
-
-export function trackIap(stage: 'request' | 'success' | 'cancelled' | 'failed' | 'unknown' | 'error' | 'unavailable', productCode: string, priceFen?: number) {
-  trackEvent('iap', `iap_${stage}`, productCode, priceFen)
-}
-
-export function trackAdFreeClaim(placement: string, quantity?: number) {
-  trackEvent('iap', 'ad_free_claim', placement, quantity)
-}
-
-export function trackMechaSkinToggle(enabled: boolean) {
-  trackEvent('gameplay', 'mecha_skin_toggle', enabled ? 'on' : 'off')
-}
-
-export function trackStormVacuumToggle(enabled: boolean) {
-  trackEvent('gameplay', 'storm_vacuum_toggle', enabled ? 'on' : 'off')
-}
-
-export type UiFunnelAction = 'iap_entry_view' | 'iap_entry_click' | 'iap_dialog_view' | 'iap_dialog_close' | 'mode_menu_view' | 'mode_choice'
-export type UiFunnelSource = 'home' | 'scenes' | 'shop' | 'boost' | 'reward' | 'endless' | 'pause' | 'result' | 'other'
-const UI_ACTIONS: readonly UiFunnelAction[] = ['iap_entry_view', 'iap_entry_click', 'iap_dialog_view', 'iap_dialog_close', 'mode_menu_view', 'mode_choice']
-const UI_SOURCES: readonly UiFunnelSource[] = ['home', 'scenes', 'shop', 'boost', 'reward', 'endless', 'pause', 'result', 'other']
-
-// Views are once per source per runtime. Click/close events must be called only
-// from an actual UI transition, never from render() or a per-frame callback.
-export function trackUiFunnel(action: UiFunnelAction, source: UiFunnelSource) {
-  if (UI_ACTIONS.indexOf(action) < 0) return
-  const safeSource = UI_SOURCES.indexOf(source) >= 0 ? source : 'other'
-  const key = `${action}:${safeSource}`
-  if (action.endsWith('_view')) {
-    if (uiViews.has(key)) return
-    uiViews.add(key)
-  }
-  trackEvent('flow_ui', action, `${safeSource}:${visitKind}`)
-}
-
-const LEVEL_NAMES = [
-  'barn_test', 'barn_main', 'barn_boom', 'farm_main', 'farm_boom',
-  'escape_field', 'siege_classic', 'siege_boom', 'disaster_v1', 'straw_monster',
-  'treasure_main', 'treasure_boom', 'daily_challenge', 'rogue_tower',
-  'E01', 'E02', 'E03', 'E04', 'E05', 'E06', 'E07',
-] as const
-const PAGE_NAMES = ['loading', 'error', 'home', 'scenes', 'playing', 'intro', 'pause', 'shop', 'boost', 'reward', 'endless', 'rogue_panel', 'rogue_drop', 'result', 'confirm', 'leaderboard', 'saves']
-const GUIDE_NAMES = ['g_intro', 'g_walk', 'g_clear', 'g_match', 'g_burn', 'g_lighter', 'g_spray', 'g_crate', 'g_pickup', 'g_mouse', 'g_fire', 'g_find', 'g_pick', 'g_return']
-const PLACEMENT_NAMES = ['coin-support', 'boom-supply', 'boom-firepower', 'escape-supply', 'endless-revive', 'disaster-aid', 'mecha-trial', 'storm-trial', 'rogue-fire-supply', 'rogue-god-unlock', 'rogue-free-upgrade', 'rogue-revive']
-const VISIT_KEY = 'needle-haystack.analytics.visited.v1'
+// ============================================================================ 会话：启动、加载里程碑、活跃时长、前后台
+type VisitKind = 'first' | 'returning' | 'unknown'
+const VISIT_KEY = 'chailou233.v1.analytics.visited'
+const ACTIVE_MARKS = [30, 60, 180, 300, 600, 1800]
+const LOAD_STAGES = ['engine', 'assets', 'sfx', 'scene', 'home']
 const seconds = (ms: number) => Math.max(0, Math.round(ms / 1000))
-const levelName = (raw: string) => raw.startsWith('rogue_f') ? 'rogue_tower' : ((LEVEL_NAMES as readonly string[]).indexOf(raw) >= 0 ? raw : 'other')
-const modeName = (raw: string) => {
-  const level = levelName(raw)
-  if (/^E0[1-7]$/.test(level)) return 'endless'
-  if (level === 'rogue_tower') return 'rogue'
-  if (level === 'barn_test') return 'tutorial'
-  if (level === 'escape_field') return 'escape'
-  if (level.startsWith('siege_')) return 'siege'
-  if (level === 'disaster_v1') return 'disaster'
-  if (level === 'straw_monster') return 'monster'
-  if (level.startsWith('treasure_')) return 'treasure'
-  if (level === 'daily_challenge') return 'daily'
-  if (level.endsWith('_boom')) return 'boom'
-  return level === 'other' ? 'other' : 'classic'
+const clock = () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now())
+
+const S = {
+  started: false,
+  visit: 'unknown' as VisitKind,
+  startAt: 0,
+  lastAt: 0,
+  activeMs: 0,
+  segmentMs: 0,
+  hidden: false,
+  hiddenAt: 0,
+  /** 本次运行只报一次的（加载里程碑、活跃时长档位、入口露出） */
+  marks: new Set<string>(),
+  /** 当前合同（contract_start 到 settle / abandon）：id、本单只报一次的（广告露出）、炸药花费累计 */
+  contract: null as null | { id: string; once: Set<string>; spend: Record<string, number> },
+  /** 最近一次打开购买弹窗的来源（buy 的结果带上它） */
+  iapSource: 'other',
 }
 
-export type RewardFlowStage = 'attempt' | 'sdk_called' | 'video_complete' | 'granted' | 'ad_free_granted' | 'cancelled' | 'dismissed' | 'sdk_failed'
-export type RewardRejectReason = 'no_run' | 'busy' | 'tutorial' | 'not_ready' | 'cooldown' | 'limit' | 'unavailable' | 'storage' | 'invalid_request' | 'precondition' | 'stale' | 'duplicate'
-export type PurchaseFlowStage = 'attempt' | 'success' | 'owned' | 'failed' | 'cancelled' | 'unknown' | 'error' | 'storage_error' | 'unavailable' | 'busy'
+export function resetAnalyticsForTest() {
+  lastTrackedPage = ''
+  S.started = false
+  S.visit = 'unknown'
+  S.startAt = S.lastAt = S.activeMs = S.segmentMs = S.hiddenAt = 0
+  S.hidden = false
+  S.marks.clear()
+  S.contract = null
+  S.iapSource = 'other'
+}
 
-// Aggregated events do not identify players or prove churn. VisitKind means
-// this browser/device's local marker, not a 233 account or cross-device cohort.
-export class GameFunnel {
-  private started = false
-  private hidden = false
-  private lastAt = 0
-  private hiddenAt = 0
-  private page = 'loading'
-  private pageMs = 0
-  private activeMs = 0
-  private segmentMs = 0
-  private readonly sessionMarks = new Set<string>()
-  private run: {
-    level: string; mode: string; activeMs: number; state: 'playing' | 'failed' | 'complete'
-    marks: Set<string>; guideDone: Set<string>; guideViews: Set<string>
-  } | null = null
-
-  constructor(private readonly clock: () => number = () => typeof performance !== 'undefined' ? performance.now() : Date.now()) {}
-
-  start(storage: { getItem(key: string): string | null; setItem(key: string, value: string): void }) {
-    if (this.started) return
-    this.started = true
-    this.lastAt = this.clock()
-    try {
-      visitKind = storage.getItem(VISIT_KEY) ? 'returning' : 'first'
+/** 启动（PlatformGlue 建好时调一次）：记 flow/app_start（first / returning 是本机标记，不是账号） */
+export function startSession(storage?: { getItem(key: string): string | null; setItem(key: string, value: string): unknown }) {
+  if (S.started) return
+  S.started = true
+  S.startAt = S.lastAt = clock()
+  try {
+    if (storage) {
+      S.visit = storage.getItem(VISIT_KEY) ? 'returning' : 'first'
       storage.setItem(VISIT_KEY, '1')
-    } catch { visitKind = 'unknown' }
-    trackEvent('flow', 'app_start', visitKind)
+    }
+  } catch {
+    S.visit = 'unknown'
   }
+  trackEvent('flow', 'app_start', S.visit)
+}
 
-  private context() { return `${this.run?.mode || 'menu'}:${visitKind}` }
+function checkpoint() {
+  if (!S.started) return
+  const now = clock()
+  const dt = Math.max(0, now - S.lastAt)
+  S.lastAt = now
+  if (S.hidden) return
+  S.activeMs += dt
+  S.segmentMs += dt
+}
 
-  private checkpoint() {
-    if (!this.started) return
-    const now = this.clock()
-    const elapsed = Math.max(0, now - this.lastAt)
-    this.lastAt = now
-    if (this.hidden) return
-    this.activeMs += elapsed
-    this.segmentMs += elapsed
-    this.pageMs += elapsed
-    if (this.run && this.run.state !== 'complete' && this.page === 'playing') this.run.activeMs += elapsed
+/** 定时调（PlatformGlue 每 10 秒）：活跃时长到 30s / 1m / 3m / 5m / 10m / 30m 各报一次 */
+export function tickSession() {
+  if (!S.started || S.hidden) return
+  checkpoint()
+  for (const sec of ACTIVE_MARKS) {
+    const mark = `active_${sec}s`
+    if (S.activeMs >= sec * 1000 && !S.marks.has(mark)) {
+      S.marks.add(mark)
+      trackEvent('flow', mark, S.visit, sec)
+    }
   }
+}
 
-  private flushPage() {
-    if (this.pageMs >= 500) trackEvent('lifecycle', 'page_stay', this.page, seconds(this.pageMs))
-    this.pageMs = 0
+function context(): string {
+  return `${S.contract ? 'playing' : 'menu'}:${S.visit}`
+}
+
+/** 切后台 */
+export function markBackground() {
+  if (!S.started || S.hidden) return
+  checkpoint()
+  trackEvent('flow', 'background', context(), seconds(S.segmentMs))
+  S.segmentMs = 0
+  S.hidden = true
+  S.hiddenAt = S.lastAt
+}
+
+/** 回前台 */
+export function markForeground() {
+  if (!S.started || !S.hidden) return
+  const now = clock()
+  trackEvent('flow', 'foreground', context(), seconds(now - S.hiddenAt))
+  S.hidden = false
+  S.lastAt = now
+}
+
+/** 页面关掉 / 被回收（pagehide）：报一次本次活跃时长 */
+export function markPageHide() {
+  if (!S.started || S.marks.has('page_leave')) return
+  checkpoint()
+  S.marks.add('page_leave')
+  trackEvent('flow', 'page_leave', context(), seconds(S.activeMs))
+  S.segmentMs = 0
+  S.hidden = true
+  S.hiddenAt = S.lastAt
+}
+
+/** pageshow（bfcache 回来）：允许再报一次 page_leave */
+export function markPageShow() {
+  S.marks.delete('page_leave')
+  markForeground()
+}
+
+/** 激励视频能力（启动探测完报一次）：yes = 在 233 乐园里且支持激励视频 */
+export function trackAdSupport(supported: boolean) {
+  if (S.marks.has('ad_support')) return
+  S.marks.add('ad_support')
+  trackEvent('ad', 'ad_support', supported ? 'yes' : 'no')
+}
+
+/** 加载里程碑：engine / assets / sfx / scene / home（ms = 从启动算起）；home 同时记 game_ready */
+function trackLoad(stage: string, ms: number | undefined) {
+  const st = LOAD_STAGES.indexOf(stage) >= 0 ? stage : 'other'
+  const key = 'load_' + st
+  if (S.marks.has(key)) return
+  S.marks.add(key)
+  // 不给 ms：performance.now() 本身就是从页面开始算的毫秒数
+  const sincePage = typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : clock() - S.startAt
+  const v = Math.max(0, Math.round(ms !== undefined ? ms : sincePage))
+  trackEvent('lifecycle', key, 'web-mobile', v)
+  if (st === 'home' && !S.marks.has('game_ready')) {
+    S.marks.add('game_ready')
+    trackEvent('lifecycle', 'game_ready', S.visit, v)
   }
+}
 
-  tick() {
-    if (!this.started || this.hidden) return
-    this.checkpoint()
-    // These bounded checkpoints survive lost pagehide/unload events. They are
-    // active-session depth, not retention or an individual player's churn date.
-    for (const sec of [30, 60, 180, 300, 600, 1800]) {
-      const mark = `active_${sec}s`
-      if (this.activeMs >= sec * 1000 && !this.sessionMarks.has(mark)) {
-        this.sessionMarks.add(mark)
-        trackEvent('flow', mark, visitKind, sec)
+// ============================================================================ 内购漏斗
+export type IapStage =
+  | 'entry_view' | 'open' | 'close' | 'buy'
+  | 'success' | 'owned' | 'failed' | 'cancelled' | 'unknown' | 'error' | 'storage_error' | 'busy' | 'unavailable'
+const IAP_SOURCES = ['home', 'settings', 'crate', 'boost', 'pause', 'other']
+
+/** 内购漏斗：entry_view（入口露出，每个来源每次运行一次）→ open（打开购买弹窗）→ buy（点购买）→ 结果。label = 来源，success 带价格（分） */
+export function trackIap(stage: IapStage, source?: string, priceFen?: number) {
+  const src = source && IAP_SOURCES.indexOf(source) >= 0 ? source : (stage === 'entry_view' || stage === 'open' ? 'other' : S.iapSource)
+  if (stage === 'entry_view') {
+    const key = 'iap_view:' + src
+    if (S.marks.has(key)) return
+    S.marks.add(key)
+  }
+  if (stage === 'open') S.iapSource = src
+  trackEvent('iap', stage, src, stage === 'success' ? priceFen : undefined)
+}
+
+// ============================================================================ 原版 LogEvent → 百度
+const PLACEMENTS = ['crate_weapon', 'crate_boost', 'overtime', 'free_upgrade', 'free_upkeep', 'start_supply', 'tool_short']
+const placementOf = (p: unknown) => (typeof p === 'string' && PLACEMENTS.indexOf(p) >= 0 ? p : 'other')
+
+/** 广告失败原因归类（不报原文）：cancel 关闭 / 跳过；timeout；nofill 无填充；unavailable 没通道；busy；error SDK 异常；fail 其他 */
+export function adReasonClass(reason: unknown): 'cancel' | 'timeout' | 'nofill' | 'unavailable' | 'busy' | 'error' | 'fail' {
+  const r = String(reason ?? '')
+  if (r === 'closed' || r === 'dismissed' || r === 'cancel' || r === 'cancelled') return 'cancel'
+  if (r === 'timeout') return 'timeout'
+  if (r === 'busy') return 'busy'
+  if (r === 'unavailable' || r === 'unsupported platform' || r === 'embed fetch failed') return 'unavailable'
+  if (r === 'sdk_rejected') return 'error'
+  const m = /^code_(-?\d+)$/.exec(r)
+  if (m) return Number(m[1]) >= 1000 ? 'nofill' : 'fail'
+  return 'fail'
+}
+
+/** 合同用时分段（分钟）：0-1m、1-2m … 60m+ */
+const TIME_BUCKETS = [1, 2, 3, 5, 8, 12, 20, 30, 45, 60]
+export function timeBucket(sec: number): string {
+  const min = Math.max(0, Number(sec) || 0) / 60
+  for (let i = 0; i < TIME_BUCKETS.length; i++) {
+    if (min < TIME_BUCKETS[i]) return `${i ? TIME_BUCKETS[i - 1] : 0}-${TIME_BUCKETS[i]}m`
+  }
+  return `${TIME_BUCKETS[TIME_BUCKETS.length - 1]}m+`
+}
+
+function onceInContract(key: string): boolean {
+  const set = S.contract ? S.contract.once : S.marks
+  if (set.has(key)) return false
+  set.add(key)
+  return true
+}
+
+/** 本单的炸药 / 耗材花费合计在收工或放弃时报一次（原版每包报一次，太碎） */
+function flushSpend() {
+  const c = S.contract
+  if (!c) return
+  for (const kind of Object.keys(c.spend)) {
+    if (c.spend[kind] > 0) trackEvent('economy', `${clean(kind, 16)}_spend`, clean(c.id), c.spend[kind])
+  }
+  c.spend = {}
+}
+
+function beginContract(id: string) {
+  flushSpend()
+  S.contract = { id, once: new Set(), spend: {} }
+}
+
+/**
+ * hooks.logEvent 的实现（≈ 原版 AdService.LogEvent 的上报端换成百度）。
+ *
+ * | 事件（params）                                         | 百度 category / action / label / value                        |
+ * |--------------------------------------------------------|---------------------------------------------------------------|
+ * | settle {contract, stars, timeUsed, replay}             | contract / finish / <id>:met|fail[:replay] / 用时秒            |
+ * |                                                        | contract / finish_stars / <id>:s<星> / 星                      |
+ * |                                                        | contract / finish_time / <id>:<用时分段>（只记达标的）/ 用时秒   |
+ * | contract_start {contract, mode}（233 主循环补发）        | contract / start / <id>:<new|replay|resume|free>              |
+ * | contract_timeout {contract}（233 主循环补发）            | contract / timeout / <id>                                     |
+ * | contract_abandon {contract, sec, reason}（233 主循环补发）| contract / abandon / <id>:<home|switch|restart|other> / 秒     |
+ * | ad_offer {placement, contract, via?}                   | ad / offer / <点位>[:card]（每单每点位一次）                    |
+ * | ad_click {placement, contract}（via=ad_free 的不报）     | ad / request / <点位>                                         |
+ * | ad_result {placement, success, reason, via?}           | ad / complete | ad_free | cancel | fail / <点位>[:<原因归类>]   |
+ * | ad_training_free {placement}                           | ad / training_free / <点位>                                   |
+ * | crate_open {type, contract}                            | crate / open / <箱型>                                          |
+ * | crate_reward {type, reward, via?}                      | crate / reward / <箱型>:<奖励种类>[:<武器>][:card] / 金币数      |
+ * | buff_pick {buff} / trial_use {tool, seconds, cells}    | crate / buff_pick / <道具>；crate / trial_use / <武器> / 秒      |
+ * | tool_buy {id, price, contract, via?}                   | economy / tool_buy / <工具>:<shop|bar|ad_gap> / 价格           |
+ * | tool_level / upgrade_level {id, lv, free?}             | economy / tool_level|upgrade_level / <id>:<paid|free> / 等级    |
+ * | supply_grant {source, amount, contract}                | economy / supply / <ad|daily> / 金额                           |
+ * | consumable_spend {kind, amount, contract}              | 本单累计，收工 / 放弃时 economy / <kind>_spend / <合同> / 合计   |
+ * | training_start / step / skip / exit / done             | training / start|step|skip|exit|done / <站>:<key> …            |
+ * | home_click {button}                                    | ui / home_click / <按钮>                                       |
+ * | load {stage, ms?}（233 主循环补发；ms 不给 = 从页面打开算）| lifecycle / load_<stage> / web-mobile / 毫秒；home 另记 game_ready |
+ * | load_error {stage}（233 主循环补发）                     | lifecycle / load_error / <stage>                               |
+ * | iap_entry_view / iap_open / iap_close {source}         | iap / entry_view|open|close / <来源>                           |
+ * | 其他事件名（小写字母数字下划线）                          | game / <事件名>                                                |
+ */
+export function logGameEvent(event: string, params: Record<string, unknown> = {}) {
+  try {
+    const p = params || {}
+    switch (event) {
+      // ------------------------------------------------------------ 合同
+      case 'contract_start': {
+        const id = clean(p.contract)
+        beginContract(id)
+        const mode = ['new', 'replay', 'resume', 'free', 'training'].indexOf(String(p.mode)) >= 0 ? String(p.mode) : 'new'
+        trackEvent('contract', 'start', `${id}:${mode}`)
+        return
       }
+      case 'settle': {
+        const id = clean(p.contract)
+        const stars = Math.max(0, Math.min(3, int(p.stars) ?? 0))
+        const met = stars > 0
+        const sec = Math.max(0, int(p.timeUsed) ?? 0)
+        trackEvent('contract', 'finish', `${id}:${met ? 'met' : 'fail'}${p.replay === true ? ':replay' : ''}`, sec)
+        trackEvent('contract', 'finish_stars', `${id}:s${stars}`, stars)
+        if (met) trackEvent('contract', 'finish_time', `${id}:${timeBucket(sec)}`, sec)
+        flushSpend()
+        S.contract = null
+        return
+      }
+      case 'contract_timeout':
+        trackEvent('contract', 'timeout', clean(p.contract))
+        return
+      case 'contract_abandon': {
+        const id = clean(p.contract)
+        const reason = ['home', 'switch', 'restart'].indexOf(String(p.reason)) >= 0 ? String(p.reason) : 'other'
+        trackEvent('contract', 'abandon', `${id}:${reason}`, int(p.sec))
+        flushSpend()
+        S.contract = null
+        return
+      }
+      // ------------------------------------------------------------ 激励视频
+      case 'ad_offer': {
+        const pl = placementOf(p.placement)
+        const label = pl + (p.via === 'ad_free' ? ':card' : '')
+        if (onceInContract('offer:' + label)) trackEvent('ad', 'offer', label)
+        return
+      }
+      case 'ad_click':
+        if (p.via !== 'ad_free') trackEvent('ad', 'request', placementOf(p.placement))
+        return
+      case 'ad_result': {
+        const pl = placementOf(p.placement)
+        if (p.success === true) {
+          trackEvent('ad', p.via === 'ad_free' ? 'ad_free' : 'complete', pl)
+        } else {
+          const cls = adReasonClass(p.reason)
+          if (cls === 'cancel') trackEvent('ad', 'cancel', pl)
+          else trackEvent('ad', 'fail', `${pl}:${cls}`)
+        }
+        return
+      }
+      case 'ad_training_free':
+        trackEvent('ad', 'training_free', placementOf(p.placement))
+        return
+      // ------------------------------------------------------------ 开箱
+      case 'crate_open':
+        trackEvent('crate', 'open', clean(p.type, 16))
+        return
+      case 'crate_reward': {
+        // reward：coins:120 / buff:speed:30 / coins:50 buff:x2:20 / trial:<武器> / declined:<武器> / expired:<武器> /
+        //         fallback:<原因> / boost_time:<道具> / boost_coins:<金币>
+        const reward = String(p.reward ?? '').trim()
+        const head = reward.split(/\s+/)[0] || ''
+        const [kind, arg] = head.split(':')
+        let label = `${clean(p.type, 16)}:${clean(kind, 16)}`
+        let value: number | undefined
+        if (kind === 'trial' || kind === 'declined' || kind === 'expired' || kind === 'boost_time') label += ':' + clean(arg, 20)
+        else if (kind === 'fallback') label += ':' + clean(adReasonClass(arg), 12)
+        else if (kind === 'coins' || kind === 'boost_coins') value = int(arg)
+        else if (kind === 'buff') label += ':' + clean(arg, 20)
+        if (/\sbuff:/.test(reward)) label += ':buff'
+        if (p.via === 'ad_free') label += ':card'
+        trackEvent('crate', 'reward', label, value)
+        return
+      }
+      case 'buff_pick':
+        trackEvent('crate', 'buff_pick', clean(p.buff, 20))
+        return
+      case 'trial_use':
+        trackEvent('crate', 'trial_use', clean(p.tool, 20), int(p.seconds))
+        return
+      // ------------------------------------------------------------ 经济
+      case 'tool_buy': {
+        const via = p.via === 'bar' || p.via === 'ad_gap' ? p.via : 'shop'
+        trackEvent('economy', 'tool_buy', `${clean(p.id, 24)}:${via}`, int(p.price))
+        return
+      }
+      case 'tool_level':
+      case 'upgrade_level':
+        trackEvent('economy', event, `${clean(p.id, 24)}:${p.free === true ? 'free' : 'paid'}`, int(p.lv))
+        return
+      case 'supply_grant':
+        trackEvent('economy', 'supply', p.source === 'ad' || p.source === 'daily' ? String(p.source) : 'other', int(p.amount))
+        return
+      case 'consumable_spend': {
+        const kind = clean(p.kind, 16)
+        const amount = Math.max(0, int(p.amount) ?? 0)
+        if (S.contract) S.contract.spend[kind] = (S.contract.spend[kind] || 0) + amount
+        else trackEvent('economy', `${kind}_spend`, clean(p.contract), amount)
+        return
+      }
+      // ------------------------------------------------------------ 新手训练场
+      case 'training_start':
+        trackEvent('training', 'start', 'training')
+        return
+      case 'training_step':
+      case 'training_skip':
+        trackEvent('training', event === 'training_step' ? 'step' : 'skip', `${int(p.step) ?? 0}:${clean(p.key, 16)}`)
+        return
+      case 'training_exit':
+        trackEvent('training', 'exit', String(int(p.step) ?? 0))
+        return
+      case 'training_done':
+        trackEvent('training', 'done', `skipped_${Math.max(0, int(p.skipped) ?? 0)}`, int(p.subsidy))
+        return
+      // ------------------------------------------------------------ 界面 / 加载 / 内购入口
+      case 'home_click':
+        trackEvent('ui', 'home_click', clean(p.button, 20))
+        return
+      case 'load':
+        trackLoad(String(p.stage), int(p.ms))
+        return
+      case 'load_error':
+        trackEvent('lifecycle', 'load_error', LOAD_STAGES.indexOf(String(p.stage)) >= 0 ? String(p.stage) : 'other')
+        return
+      case 'iap_entry_view':
+      case 'iap_open':
+      case 'iap_close':
+        trackIap(event.slice(4) as IapStage, typeof p.source === 'string' ? p.source : undefined)
+        return
+      default:
+        if (/^[a-z][a-z0-9_]{0,31}$/.test(event)) trackEvent('game', event)
     }
-  }
-
-  pageChanged(page: string) {
-    if (!this.started) return
-    const next = PAGE_NAMES.indexOf(page) >= 0 ? page : 'other'
-    if (next !== this.page) {
-      this.checkpoint()
-      this.flushPage()
-      this.page = next
-    }
-    if (next === 'home' && !this.sessionMarks.has('home_view')) {
-      this.sessionMarks.add('home_view')
-      trackEvent('flow', 'home_view', visitKind, seconds(this.activeMs))
-    }
-  }
-
-  assetsReady(durationMs: number) {
-    if (!this.started || this.sessionMarks.has('assets_ready')) return
-    this.sessionMarks.add('assets_ready')
-    trackEvent('flow', 'assets_ready', visitKind, seconds(durationMs))
-  }
-
-  chooseMode(levelId: string) {
-    if (this.started) trackEvent('flow', 'mode_select', `${modeName(levelId)}:${visitKind}`)
-  }
-
-  beginRun(levelId: string, resumed: boolean, initialPercent = 0, completedGuide: Iterable<string> = [], initialState: 'playing' | 'result' | 'timeup' = 'playing') {
-    if (!this.started) return
-    this.leaveRun('replaced')
-    this.checkpoint()
-    const marks = new Set<string>()
-    // Resuming a 60%-cleared save is not a new 10/25/50% progression conversion.
-    for (const threshold of [10, 25, 50, 75]) if (resumed && initialPercent >= threshold) marks.add(`progress_${threshold}`)
-    this.run = {
-      level: levelName(levelId), mode: modeName(levelId), activeMs: 0,
-      state: initialState === 'result' ? 'complete' : initialState === 'timeup' ? 'failed' : 'playing', marks,
-      guideDone: new Set(completedGuide), guideViews: new Set(),
-    }
-    trackEvent('flow', initialState === 'result' ? 'run_open_completed' : initialState === 'timeup' ? 'run_open_failed' : resumed ? 'run_start_resume' : 'run_start_new', this.context())
-  }
-
-  milestone(action: 'first_move' | 'first_action' | 'needle_exposed' | 'needle_picked') {
-    if (!this.started || !this.run || this.run.marks.has(action)) return
-    this.checkpoint()
-    this.run.marks.add(action)
-    trackEvent('gameplay_detail', action, this.run.level, seconds(this.run.activeMs))
-  }
-
-  progress(percent: number) {
-    if (!this.started || !this.run || !Number.isFinite(percent)) return
-    for (const threshold of [10, 25, 50, 75]) {
-      const mark = `progress_${threshold}`
-      if (percent < threshold || this.run.marks.has(mark)) continue
-      this.checkpoint()
-      this.run.marks.add(mark)
-      trackEvent('gameplay_detail', mark, this.run.level, seconds(this.run.activeMs))
-    }
-  }
-
-  guide(completed: Iterable<string>, currentId?: string) {
-    if (!this.started || !this.run || this.run.level !== 'barn_test') return
-    this.checkpoint()
-    for (const id of completed) {
-      if (GUIDE_NAMES.indexOf(id) < 0 || this.run.guideDone.has(id)) continue
-      this.run.guideDone.add(id)
-      trackEvent('tutorial', 'step_complete', id, seconds(this.run.activeMs))
-    }
-    if (currentId && GUIDE_NAMES.indexOf(currentId) >= 0 && !this.run.guideViews.has(currentId)) {
-      this.run.guideViews.add(currentId)
-      trackEvent('tutorial', 'step_view', currentId, seconds(this.run.activeMs))
-    }
-  }
-
-  outcome(kind: 'complete' | 'failed') {
-    if (!this.started || !this.run || this.run.marks.has(`outcome_${kind}`)) return
-    this.checkpoint()
-    this.run.marks.add(`outcome_${kind}`)
-    this.run.state = kind === 'complete' ? 'complete' : 'failed'
-    trackEvent('flow', `run_${kind}`, this.context(), seconds(this.run.activeMs))
-    trackEvent('gameplay_detail', `run_${kind}`, this.run.level, seconds(this.run.activeMs))
-  }
-
-  leaveRun(reason: 'home' | 'restart' | 'replaced' | 'endless_finish') {
-    if (!this.started || !this.run) return
-    this.checkpoint()
-    if (this.run.state !== 'complete') {
-      trackEvent('flow', this.run.state === 'failed' ? 'run_exit_failed' : 'run_exit', this.context(), seconds(this.run.activeMs))
-      trackEvent('gameplay_detail', `exit_${reason}`, this.run.level, seconds(this.run.activeMs))
-    }
-    this.run = null
-  }
-
-  shopRejected(reason: 'insufficient_coins' | 'prerequisite') {
-    if (!this.started || !this.run) return
-    const mark = `shop_${reason}`
-    if (this.run.marks.has(mark)) return
-    this.run.marks.add(mark)
-    trackEvent('gameplay_detail', mark, this.run.level)
-  }
-
-  private interaction(category: string, action: string, label: string, value?: number) {
-    const marks = this.run?.marks || this.sessionMarks
-    const key = `interaction:${category}:${action}:${label}`
-    if (marks.has(key)) return
-    // Each fixed action/placement or action/source is reported once per run.
-    // Do not cap the shared stream: it could retain an attempt and drop its
-    // successful terminal event, creating a false funnel failure.
-    marks.add(key)
-    trackEvent(category, action, label, value)
-  }
-
-  reward(stage: RewardFlowStage, placement: string, elapsedMs?: number) {
-    if (!this.started || PLACEMENT_NAMES.indexOf(placement) < 0) return
-    this.interaction('ad_flow', stage, placement, elapsedMs === undefined ? undefined : seconds(elapsedMs))
-  }
-
-  rewardRejected(reason: RewardRejectReason, placement: string) {
-    if (!this.started || PLACEMENT_NAMES.indexOf(placement) < 0) return
-    this.interaction('ad_flow', `reject_${reason}`, placement)
-  }
-
-  purchase(stage: PurchaseFlowStage, source: string, elapsedMs?: number) {
-    if (!this.started) return
-    const label = UI_SOURCES.indexOf(source as UiFunnelSource) >= 0 ? source : 'other'
-    this.interaction('iap_flow', stage, label, elapsedMs === undefined ? undefined : seconds(elapsedMs))
-  }
-
-  background() {
-    if (!this.started || this.hidden) return
-    this.checkpoint()
-    this.flushPage()
-    trackEvent('flow', 'background', this.context(), seconds(this.segmentMs))
-    this.segmentMs = 0
-    this.hidden = true
-    this.hiddenAt = this.lastAt
-  }
-
-  foreground() {
-    if (!this.started || !this.hidden) return
-    const now = this.clock()
-    trackEvent('flow', 'foreground', this.context(), seconds(now - this.hiddenAt))
-    this.hidden = false
-    this.lastAt = now
-  }
-
-  pageHide() {
-    if (!this.started || this.sessionMarks.has('page_leave')) return
-    this.checkpoint()
-    this.flushPage()
-    this.sessionMarks.add('page_leave')
-    trackEvent('flow', 'page_leave', this.context(), seconds(this.activeMs))
-    this.segmentMs = 0
-    this.hidden = true
-    this.hiddenAt = this.lastAt
-  }
-
-  pageShow() {
-    this.sessionMarks.delete('page_leave')
-    this.foreground()
+  } catch {
+    // 统计永远不能打断游戏
   }
 }

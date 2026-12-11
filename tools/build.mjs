@@ -4,6 +4,8 @@
 //   npm run build
 //   COCOS_REAL_ROOT="$(pwd -P)" npm run build        # Agent 后台环境：经系统启动器（open）跑 Cocos
 //   BAIDU_TONGJI_ID=<32 位统计代码 ID> npm run build   # 百度统计站点；空字符串 = 不接
+// 内购 SDK（mta-h5-api.js）只在 assets/scripts/Iap.ts 的 IAP_APP_KEY / IAP_CP_ID 都填了时才注入：
+//   没配置时游戏不显示内购入口、不调 SDK，页面也就不去拉这个脚本（233 iap 接入说明：没有完整标识不写占位、不接支付）。
 import { spawnSync } from 'node:child_process'
 import { copyFile, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join, relative, resolve } from 'node:path'
@@ -15,6 +17,14 @@ const TITLE = '拆楼模拟器：从砸墙开始'
 const BAIDU_TONGJI_ID = (process.env.BAIDU_TONGJI_ID ?? '').trim()
 const BAIDU_TAG = BAIDU_TONGJI_ID ? `<script id="baidu-tongji-sdk">${baiduBootstrap(BAIDU_TONGJI_ID)}</script>` : ''
 const root = fileURLToPath(new URL('../', import.meta.url))
+const iapSource = await readFile(join(root, 'assets/scripts/Iap.ts'), 'utf8')
+const iapConst = name => {
+  const m = new RegExp(`export const ${name}\\s*=\\s*'([^']*)'`).exec(iapSource)
+  if (!m) throw new Error(`Iap.ts 里找不到 ${name}`)
+  return m[1].trim()
+}
+const IAP_ON = iapConst('IAP_APP_KEY') !== '' && iapConst('IAP_CP_ID') !== ''
+console.log(IAP_ON ? '[build] 内购已配置：注入 233 内购 SDK' : '[build] 内购没配置 appKey / cpId：不注入内购 SDK（内购入口不显示）')
 const executable = process.env.COCOS_CREATOR ?? '/Applications/Cocos/Creator/3.8.8/CocosCreator.app/Contents/MacOS/CocosCreator'
 const sceneUuid = JSON.parse(await readFile(join(root, 'assets/scene/Main.scene.meta'), 'utf8')).uuid
 const platform = 'web-mobile'
@@ -98,7 +108,7 @@ const additions = [
   '<style id="233-safe-style">html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#1d2126;}</style>',
   ...(BAIDU_TAG ? [BAIDU_TAG] : []),
   '<script id="233-reward-sdk" async src="https://cdn.233xyx.com/h5ad/metah5ad_v1.min.js"></script>',
-  '<script id="233-iap-sdk" type="module" src="https://wstatic-01-ali.233leyuan.com/common/h5API/mta-h5-api.js"></script>',
+  ...(IAP_ON ? ['<script id="233-iap-sdk" type="module" src="https://wstatic-01-ali.233leyuan.com/common/h5API/mta-h5-api.js"></script>'] : []),
 ].filter(tag => !html.includes(tag.match(/id="([^"]+)"/)[0]))
 if (additions.length) html = html.replace('</head>', `  ${additions.join('\n  ')}\n</head>`)
 await writeFile(entry, html)
