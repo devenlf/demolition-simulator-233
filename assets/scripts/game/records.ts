@@ -242,16 +242,16 @@ export const TITLE_DEFS: TitleDef[] = [
   },
   // 装备
   { id: 'G01', cat: 'gear', icon: '🔫', name: '神装初体验', desc: '用上一件神装（金色箱试用或买下都算）', rarity: 'common', progress: c => [Math.min(1, toolsUsed(GOD_TOOLS)(c)[0]), 1], unit: 'none' },
-  { id: 'G02', cat: 'gear', icon: '🚀', name: '神装收藏家', desc: '超频脉冲破壁钻、重型爆破火箭筒、超载蓝焰拆楼炮都用过', rarity: 'epic', progress: toolsUsed(GOD_TOOLS) },
-  { id: 'G03', cat: 'gear', icon: '🦾', name: '重型机械师', desc: '挖掘机、长臂拆楼机、铁球吊车都用过', rarity: 'rare', progress: toolsUsed(HEAVY_TOOLS) },
+  { id: 'G02', cat: 'gear', icon: '🚀', name: '神装收藏家', desc: '超频脉冲破壁钻、重型爆破火箭筒、超载蓝焰拆楼炮都用过（买下或金色箱试用）', rarity: 'epic', progress: toolsUsed(GOD_TOOLS) },
+  { id: 'G03', cat: 'gear', icon: '🦾', name: '重型机械师', desc: '挖掘机、长臂拆楼机、铁球吊车都买下（或试用）过', rarity: 'rare', progress: toolsUsed(HEAVY_TOOLS) },
   { id: 'G04', cat: 'gear', icon: '⬆️', name: '满级大师', desc: '一件工具升到满级', rarity: 'rare', progress: flag('maxLevel'), unit: 'none' },
   { id: 'G05', cat: 'gear', icon: '🛡️', name: '全副武装', desc: '一单里把本段的工具全部买下', rarity: 'epic', progress: flag('fullKit'), unit: 'none' },
   // 趣味
   { id: 'F01', cat: 'fun', icon: '🎓', name: '新兵结业', desc: '完成新手训练场', rarity: 'common', progress: c => [c.tutorialDone ? 1 : 0, 1], unit: 'none' },
-  { id: 'F02', cat: 'fun', icon: '🌙', name: '夜猫子', desc: '凌晨 0–5 点收工', rarity: 'rare', hidden: true, hint: '月亮还没下班，工地还亮着灯', progress: flag('night'), unit: 'none' },
+  { id: 'F02', cat: 'fun', icon: '🌙', name: '夜猫子', desc: '凌晨 0–5 点达标收工', rarity: 'rare', hidden: true, hint: '月亮还没下班，工地还亮着灯', progress: flag('night'), unit: 'none' },
   { id: 'F03', cat: 'fun', icon: '😵', name: '眼冒金星', desc: '累计被砸晕 30 次', rarity: 'rare', hidden: true, hint: '安全帽戴好了吗', progress: stat('stuns', 30) },
   { id: 'F04', cat: 'fun', icon: '📅', name: '工地常客', desc: '累计 7 天来干活', rarity: 'common', progress: c => [c.rec.days.length, 7] },
-  { id: 'F05', cat: 'fun', icon: '🏅', name: '称号收藏家', desc: '解锁 30 个称号', rarity: 'epic', progress: c => [unlockedExcept(c, ['F05', 'F06']), 30] },
+  { id: 'F05', cat: 'fun', icon: '📛', name: '称号收藏家', desc: '解锁 30 个称号', rarity: 'epic', progress: c => [unlockedExcept(c, ['F05', 'F06']), 30] },
   { id: 'F06', cat: 'fun', icon: '👷', name: '拆楼模拟器本楼', desc: '解锁其余全部称号', rarity: 'legend', progress: c => [unlockedExcept(c, ['F06']), TITLE_COUNT_OTHERS] },
 ]
 
