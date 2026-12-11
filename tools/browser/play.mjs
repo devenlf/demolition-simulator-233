@@ -49,6 +49,7 @@ await page.setViewport({ width: +cw, height: +ch, deviceScaleFactor: +(cdpr || 1
 const logs = []
 page.on('console', m => logs.push(`[${m.type()}] ${m.text()}`))
 page.on("pageerror", e => logs.push(`[pageerror] ${e.message}\n${(e.stack || "").split("\n").slice(0, 6).join("\n")}`))
+page.on('response', r => { if (r.status() >= 400) logs.push(`[http ${r.status()}] ${r.url()}`) })
 await page.setRequestInterception(true)
 page.on('request', r => (/233xyx|233leyuan|baidu|mgsapi/.test(r.url()) ? r.abort() : r.continue()))
 const sleep = ms => new Promise(r => setTimeout(r, ms))
@@ -161,10 +162,14 @@ await sleep(4000)
 await shot('13_level')
 const perf = await ev(() => {
   const c = globalThis.__chailou, g = c.game
-  return { maxLogic: +g.perf.maxLogic.toFixed(2), active: c.district.activeCells(), step: +c.district.stats().maxStepMs.toFixed(2), slots: c.district.slots().map(s => s.state).join(',') }
+  const st = c.district.stats()
+  const logic = g.perf.logic.slice().sort((a, b) => a - b)
+  return { 最近120帧逻辑中位ms: +(logic[logic.length >> 1] || 0).toFixed(2), 本局最慢一帧逻辑ms: +g.perf.maxLogic.toFixed(2), 活跃格子: c.district.activeCells(),
+    按栋激活单步最慢ms: +st.maxStepMs.toFixed(2), 各步最慢ms: Object.fromEntries(Object.entries(st.stepMs).map(([k, v]) => [k, +v.toFixed(1)])),
+    各栋: c.district.slots().map(s => s.state).join(',') }
 })
 console.log('性能', JSON.stringify(perf))
-const errs = logs.filter(l => /pageerror|\[error\]/i.test(l))
+const errs = logs.filter(l => /pageerror|\[error\]|\[http/i.test(l))
 console.log(errs.slice(0, 20).join('\n') || '无报错')
 console.log('截图目录', out)
 await browser.close()
