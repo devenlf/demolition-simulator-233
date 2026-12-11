@@ -57,12 +57,16 @@ for (const lv of LEVELS.list) {
 }
 
 const t0 = performance.now()
+let slow = { ms: 0, tag: '' }
 const ts = jobs.map(j => {
+  const t1 = performance.now()
   const made = genMake(j.p, j.no * 100 + j.i)
   const d = made.g.finish(genKey(j.p, j.no * 100 + j.i))
+  const ms = performance.now() - t1
+  if (ms > slow.ms) slow = { ms, tag: `#${j.no} ${j.p.gen}「${j.p.label}」${made.g.nx}×${made.g.ny}×${made.g.nz}` }
   return stats(made, d)
 })
-const tsMs = performance.now() - t0
+const tsMs = performance.now() - t0 - 0
 
 const names = JSON.stringify(Core.SW_NAMES).replace('[', '{').replace(/]$/, '}')
 const tl = performance.now()
@@ -114,7 +118,7 @@ for (let i = 0; i < jobs.length; i++) {
   cells += a.nx * a.ny * a.nz
 }
 console.log(`gen 对拍：${jobs.length} 块全部一致（${Object.entries(kinds).map(([k, v]) => k + '×' + v).join(' ')}；格子共 ${(cells / 1e6).toFixed(1)} M）`)
-console.log(`  耗时：TS ${tsMs.toFixed(0)} ms，原版 Lua ${luaMs.toFixed(0)} ms`)
+console.log(`  耗时（生成 + 打包 + 统计）：TS ${tsMs.toFixed(0)} ms，原版 Lua ${luaMs.toFixed(0)} ms；TS 最慢一栋 ${slow.ms.toFixed(1)} ms（${slow.tag}）`)
 
 // 缓存：同参数同种子拿到同一份
 const j0 = jobs[0]
