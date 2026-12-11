@@ -7,9 +7,9 @@
 // 坐标沿用原版 UrhoX 左手系（见 meshkit.ts 文件头）。
 import { Geometry, ModelNode, Q4T, Quat, V3T, Vec3, euler, fromTo, node, part, v3 } from './meshkit'
 import { additive, color } from './mat-spec'
-import { FxInst, newInst, ringGeometry, setPos, setRot, setScale } from './fx-common'
+import { newInst, ringGeometry, setPos, setRot, setScale } from './fx-common'
 
-const { sin, min, max, PI: pi } = Math
+const { sin, max, PI: pi } = Math
 
 /** 特效材质（原版 AdWeaponFx.Init 的 mats_；叠加发光 + 弹体 PBR） */
 export const AD_MATS = {
