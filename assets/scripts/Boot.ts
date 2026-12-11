@@ -196,7 +196,7 @@ export class Boot extends Component {
     platform.logEvent('load', { stage: 'home' })
     if (urlFlag('perf')) g.togglePerf()
     ;(globalThis as any).__chailou = {
-      ...g.debugApi(), boot: this, world: this.world, keys: this.keys, ui, glue, platform, ready: true,
+      ...g.debugApi(), boot: this, world: this.world, keys: this.keys, ui, glue, platform, sfx, ready: true,
     }
   }
 
@@ -251,6 +251,7 @@ export class Boot extends Component {
   update(dt: number) {
     this.lastUpdateAt = clockMs()
     this.lateErrors = 0
+    this.keepRenderSize()
     const g = this.game
     if (this.halted || !g || !this.glue || !this.ui) return
     try {
@@ -302,6 +303,16 @@ export class Boot extends Component {
     } finally {
       this.fitting = false
     }
+  }
+
+  /**
+   * Cocos 自己改画布尺寸（设计分辨率、横竖屏、窗口变化）时会把 canvas.width 设回满分辨率、却不动已经缩小的 root 窗口，
+   * 结果 3D 只画在左下角一块（实测 844×390@3：画布 1688×780、相机 1266×585）。每帧对一下，不一致就重新缩。
+   */
+  private keepRenderSize() {
+    const c = (game as { canvas?: HTMLCanvasElement | null }).canvas
+    const w = (director.root as unknown as { mainWindow?: { width: number; height: number } } | null)?.mainWindow
+    if (c && w && (c.width !== w.width || c.height !== w.height)) this.fitScreen()
   }
 
   /** 开机装一次：分辨率上限、WebGL 丢失、全局报错计数、主循环卡死看门狗 */
