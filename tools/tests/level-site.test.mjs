@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict'
 import { load } from './_bundle.mjs'
 import { runLua } from '../parity/run-lua.mjs'
+import { same, luaTable, normScene as norm, stripParent } from './_levels.mjs'
 
 const M = await load(['assets/scripts/game/level-site', 'assets/scripts/game/district', 'assets/scripts/game/districts'])
 const { levelSiteLoad, levelSitePlaceProps, levelSiteNeighborStats, levelSiteInZone, levelSiteUnload, LEVEL_LIST, District, town28, variantsShowcase, levelSitePlain } = M
@@ -13,36 +14,6 @@ const { levelSiteLoad, levelSitePlaceProps, levelSiteNeighborStats, levelSiteInZ
 // 已拆平的合同记录（测持久地图的空地 / 邻地代理分支）
 const CLEARED = { lv41: { stars: 2 }, lv42: true, lv43: { stars: 0 }, lv61: { stars: 1 }, lv65: true, lv70: { stars: 3 } }
 const nos = LEVEL_LIST.map(l => l.no)
-
-// 数值比较：两边都按同样的顺序算，应该逐位相等；有出入时报出路径
-function same(a, b, path) {
-  if ((a === null || a === undefined) && (b === null || b === undefined)) return
-  if (typeof a === 'number' && typeof b === 'number') {
-    if (a !== b) throw new assert.AssertionError({ message: `${path}: ${a} != ${b}`, actual: a, expected: b })
-    return
-  }
-  if (Array.isArray(b) && a && typeof a === 'object' && !Array.isArray(a) && Object.keys(a).length === 0 && b.length === 0) return
-  if (Array.isArray(a) && b && typeof b === 'object' && !Array.isArray(b) && Object.keys(b).length === 0 && a.length === 0) return
-  if (a && b && typeof a === 'object' && typeof b === 'object') {
-    if (Array.isArray(a) !== Array.isArray(b)) throw new Error(`${path}: 类型不同 ${JSON.stringify(a).slice(0, 200)} / ${JSON.stringify(b).slice(0, 200)}`)
-    const keys = new Set([...Object.keys(a), ...Object.keys(b)])
-    for (const k of keys) same(a[k], b[k], `${path}.${k}`)
-    return
-  }
-  if (a !== b) throw new assert.AssertionError({ message: `${path}: ${JSON.stringify(a)} != ${JSON.stringify(b)}`, actual: a, expected: b })
-}
-
-/** TS 场景清单 → 和 Lua 记录同形（去掉 group、空长方体） */
-function norm(scene) {
-  const okBox = b => b[3] > b[0] && b[4] > b[1] && b[5] > b[2]
-  return {
-    parts: scene.parts.map(p => ({ model: p.model, pos: p.pos, size: p.size, mat: p.mat, castShadows: p.castShadows })),
-    batches: scene.batches.map(b => ({ name: b.name, groups: b.groups.map(g => ({ boxes: g.boxes.filter(okBox), mat: g.mat })) })),
-    decor: scene.decor.map(d => ({ model: d.model, x: d.x, y: d.y, z: d.z, yaw: d.yaw, scale: d.scale, castShadows: d.castShadows })),
-    proxies: scene.proxies.map(p => ({ model: p.model, x: p.x, z: p.z, rot: p.rot, mirror: p.mirror, pal: p.pal, castShadows: p.castShadows })),
-    colliders: scene.colliders.map(c => ({ minx: c.minx, minz: c.minz, maxx: c.maxx, maxz: c.maxz, tag: c.tag })),
-  }
-}
 
 function slotDefs(list) {
   return list.map(b => b.gen
@@ -121,16 +92,11 @@ print(json(out))
 `)
 const luaMs = performance.now() - tl
 
-function luaTable(v) {
-  if (Array.isArray(v)) return '{' + v.map(luaTable).join(',') + '}'
-  if (v && typeof v === 'object') return '{' + Object.entries(v).map(([k, x]) => `[${JSON.stringify(k)}]=${luaTable(x)}`).join(',') + '}'
-  return JSON.stringify(v)
-}
-
 assert.equal(lua.length, ts.length)
 let nParts = 0, nDecor = 0, nProxy = 0, nBoxes = 0, nSlots = 0, nProps = 0
 for (let i = 0; i < ts.length; i++) {
   const a = ts[i], b = lua[i]
+  stripParent(b.scene)
   const tag = `#${a.no}`
   same(a.list, b.list, `${tag} 楼列表`)
   same(a.start, b.start, `${tag} 出生点`)

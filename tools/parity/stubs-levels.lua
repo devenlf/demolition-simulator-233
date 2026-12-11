@@ -66,7 +66,10 @@ Model = { new = function() return {} end }
 Variant = function(v) return v end
 TRIANGLE_LIST = 0
 TU_DIFFUSE = 0
-Quaternion = function(a, b, c, d) return { a = a, b = b, c = c, d = d } end
+-- 四元数只在被砸晃动 / 碎片朝向里用到，结果不参与对拍：乘法返回左边那个
+local QMT = {}
+QMT.__mul = function(a) return a end
+Quaternion = function(a, b, c, d) return setmetatable({ a = a, b = b, c = c, d = d }, QMT) end
 
 function FakeScene() return newNode("Scene", nil) end
 
@@ -84,7 +87,7 @@ function Mat.Part(parent, model, pos, scale, mat, rot)
     local sm = n:CreateComponent("StaticModel")
     sm.material = mat
     sm.castShadows = true
-    LOG.parts[#LOG.parts + 1] = { model = model, pos = { pos.x, pos.y, pos.z }, size = { scale.x, scale.y, scale.z }, mat = mat, sm = sm, rot = rot }
+    LOG.parts[#LOG.parts + 1] = { model = model, pos = { pos.x, pos.y, pos.z }, size = { scale.x, scale.y, scale.z }, mat = mat, sm = sm, rot = rot, parent = parent.name }
     return n
 end
 package.loaded["Game.Mat"] = Mat
@@ -163,7 +166,7 @@ end
 function DumpScene()
     local s = { parts = {}, batches = {}, decor = {}, proxies = {}, colliders = {} }
     for _, p in ipairs(LOG.parts) do
-        s.parts[#s.parts + 1] = { model = p.model, pos = p.pos, size = p.size, mat = p.mat, castShadows = p.sm.castShadows }
+        s.parts[#s.parts + 1] = { model = p.model, pos = p.pos, size = p.size, mat = p.mat, castShadows = p.sm.castShadows, parent = p.parent }
     end
     for _, b in ipairs(LOG.batches) do
         local groups = {}
