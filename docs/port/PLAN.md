@@ -57,10 +57,15 @@ assets/scripts/
 | P2 | 格子墙核心 + 渲染：一栋城市包小平房能砸、能塌、碎渣能吸、粉碎机卖钱（性能基线：手机浏览器帧率） | |
 | P3 | 第一章 10 单 + 第二章 10 单全部玩法：工具 / 耗材 / 每单一局经济 / 合同书验收单 / 开箱道具 / 金色箱 / 炸药 / 水塔倒塌 / 精准拆除 / 训练场 | |
 | P4 | 第三至五章 60 单：生成器、大地块、按栋激活、连廊 / 分段起爆 / 夜班等特殊单 | |
-| P5 | 233 平台：激励视频 7 点位、存档（本机）、成绩（按决定）、百度统计、安全区、低内存 | |
-| P6 | 对照验收（截图、对拍、全单通关脚本）、打包、预览、提交预览给用户确认 | |
+| P5 | 233 平台：激励视频 7 点位、存档（本机）、成绩（按决定）、百度统计、安全区、低内存 | 代码与本地验收完成（port/plat，见第 7 节）；百度站点 ID、appKey / cpId 待填，真机待验 |
+| P6 | 对照验收（截图、对拍、全单通关脚本）、打包、预览、提交预览给用户确认 | 打包 / 233 预览 / 界面验收脚本已有（port/plat）；原版画面对照、提交预览未做 |
 
 ## 4. 进度记录
+
+- 2026-12-11 夜：233 平台细节（port/plat，按《Maker 迁移 233 完整方案与验收标准》）：233 工具链 0.2.24 + 串行构建锁；MiSans + Twemoji 子集字体；
+  低内存与出错兜底（DPR≤1.5、FatalScreen、flow/fatal 上报）；贴图集 512；不支持激励视频时引导文案也隐藏；修 3D 只画在左下角（画布被 Cocos 改回满分辨率）；
+  补首页按钮埋点 home_click；Ads.ts 清掉大海捞针残留；场景测试（ads / persist / fatal / analytics / perf）、masks（蒙层 + 按钮）、
+  preview233（10 个参考机型）、compat-check（兼容复查）、pack.sh（打包）、run-all.sh。结果见第 7 节。
 
 - 2026-12-11：楼和地块纯逻辑（port/levels）：gen/*、gen、buildings、train-yard、districts、district、level-site、street、props、interior、hazard-tape、sequence、scene-spec、decor；对拍 gen 181 块逐格、60 单场景 / 楼列表 / 街边道具、29 个合同蓝图、13 栋室内摆放、按栋激活状态机、起爆顺序全一致。
 - 2026-12-11：主循环（port/main）：main.lua 整个移植到 `assets/scripts/main/game.ts`（+ site / blast / grinder / props-glue / hud-state / popups / ui-glue / views / prefs），
@@ -110,3 +115,35 @@ assets/scripts/
 - 偏好（音量、画质…）原版只在关设置时存一次；233 版每改一项就存（H5 随时可能被切走）。
 - 第 1 单首页主按钮「开始拆楼」直接接第 1 单，不经过合同板（原版如此）。
 
+
+## 7. 233 平台验收（port/plat，2026-12-11 夜）
+
+产物：`build/233/game-20261211-234810.zip`，6,828,227 字节，MD5 `c276d8dfd25610b8129152e82027d07b`，`bundle-check`：`bundle=ok`（327 个文件，无 sourcemap / 源码 / Mock / 中文路径）。
+没配百度站点 ID、appKey / cpId 时构建的（统计静默、免广告卡入口不出）。
+
+| 项 | 结果 | 证据 |
+|---|---|---|
+| D1 激励视频 | 通过（本地 Mock） | `tools/tests/rewarded-sdk.test.mjs` 20 个回调分支；`scenarios/ads.mjs`（支持 / `--ad none`） |
+| A3 存档 | 通过 | `scenarios/persist.mjs`：切后台马上写中途存档，渲染进程崩掉后重开「继续施工」，格子 / 金币 / 工期一致 |
+| E4 出错兜底 | 通过 | `scenarios/fatal.mjs`：单帧出错不弹；每帧出错 2 秒、WebGL 丢失、启动内存不够弹「重新加载」并上报，能恢复 |
+| D4 统计 | 本地通过，真实请求没测 | `scenarios/analytics.mjs`：34 条命令 21 种事件，无隐私字段；站点 ID 没填，hm.js / hm.gif 真实请求待建站后在 233 预览里看 |
+| D5 / A4 | 通过 | 0 个外网 / TapTap 请求；7 个界面和包内文案（`compat-check`）没有排行榜 / 兑换码 / 社群 / QQ 群 / TapTap |
+| C1 / C3 / C4 | 通过 | `tools/acceptance/masks.mjs` 844×390 / 568×320 / 1024×768：15 个弹窗蒙层铺满（四角四边亮度比 0.27–0.41），0 个按钮出屏 / 被裁 / 进安全区；`preview233.mjs` 10 个参考机型 0 横向溢出、0 控件进安全区 |
+| F1 / F2 | 通过（静态） | `tools/compat-check.mjs`：9 个 JS 语法都在 Chrome 80 / Safari 15 以内，无基线以上 API / CSS |
+| E1 / E2 / E3 | 本机通过 | `scenarios/perf.mjs`（844×390@3，Mac GPU）：启动 2.5 秒；贴图显存 1MB；JS 堆最高 171MB（#80）；第 1 单 / #80 60 帧，#77 夜班引擎出帧 45–55（rAF 60，每帧 JS 2 ms 内，是 Cocos 节拍器跳帧，不是算不过来） |
+
+有意保留的偏差：
+- 合同书 / 验收单正文在矮屏（高 ≤393）上要往下滑才能看完，233 预览把滚动区里看不见的那几行字算成「文字触及底部安全区」（实际被纸面裁掉，按钮都在安全区内）。
+- 触控面板按键自己的安全区是左右 18、底 14（同大海捞针，按键离边近好按）：844×390 下按键圆盘离边都 ≥ 47 / 21；568×320 出手键离右边 46 px。
+
+未验证项（真机 / 平台才能验，不能算通过）：
+- 真实激励视频：233 App 里的支持性、填充、播放、status 4 到账、播放中静音、切后台回来；慢网络下 10 分钟兜底。
+- 永久免广告卡：appKey / cpId 没填，入口不出；真实支付、取消、结果未知、保存失败重试只能在 233 App 里验。
+- 百度统计：站点 ID 待主会话建站后填进 `tools/build.mjs` 的 `DEFAULT_BAIDU_TONGJI_ID`，再在 233 预览里确认 hm.js 用本游戏 ID、hm.gif 有 pv 和启动事件。
+- 低端安卓（2–3GB 内存、Mali / Adreno 入门 GPU）上的帧率和内存；iOS Safari 15 实机；Android WebView 80 实机（只做了静态兼容复查）。
+- #77 夜班在本机无头 Chrome 引擎出帧 45–55：真机上是不是同样跳帧没测。
+
+遗留风险：
+- `publish.json` 还是大海捞针的内容（名称、图标、截图、包地址、简介），提交前必须整份换成拆楼的（主会话维护）。
+- `.233-agent/skill-offers.json` 里有骨架带来的大海捞针作品记录，建新作品时以 CLI 实际绑定为准。
+- 原版 bf6a7dc 的光墙 / 粉碎机招牌 / 首页问新手教程在 port/sync 分支跟进，合并后要重跑上面的验收（`sh tools/acceptance/run-all.sh`）。
