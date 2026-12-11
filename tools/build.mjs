@@ -14,7 +14,8 @@ import { transform } from 'esbuild'
 import { baiduBootstrap } from './analytics-bootstrap.mjs'
 
 const TITLE = '拆楼模拟器：从砸墙开始'
-const BAIDU_TONGJI_ID = (process.env.BAIDU_TONGJI_ID ?? '').trim()
+// 百度统计站点 chailou.233leyuan.com（siteId 23773073，账号 10000746297，行业 游戏-手机游戏，2026-12-11 建）
+const BAIDU_TONGJI_ID = (process.env.BAIDU_TONGJI_ID ?? '251b634a334b0ad99651100bac5668ab').trim()
 const BAIDU_TAG = BAIDU_TONGJI_ID ? `<script id="baidu-tongji-sdk">${baiduBootstrap(BAIDU_TONGJI_ID)}</script>` : ''
 const root = fileURLToPath(new URL('../', import.meta.url))
 const iapSource = await readFile(join(root, 'assets/scripts/Iap.ts'), 'utf8')

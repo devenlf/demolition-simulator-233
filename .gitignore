@@ -27,3 +27,8 @@ node_modules/
 #//////////////////////////
 .idea/
 /.cache/
+
+# 上架素材：原样下载的 TapTap 素材和视频不进仓库（处理后的图片进仓库）
+/store-assets/taptap/
+/store-assets/*.log
+/store-assets/taptap-233/*.mp4
