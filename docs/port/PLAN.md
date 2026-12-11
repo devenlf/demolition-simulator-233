@@ -1,0 +1,65 @@
+# 拆楼模拟器：从砸墙开始 · 233 乐园 H5 版（TS 重写）
+
+> 路线：像《大海捞针》233 版那样，在 Cocos Creator 3.8.8 里用 TypeScript 整个重写（用户 2026-12-11 定）。
+> 原版：`../TapTap/maker工程`（TapTap Maker / UrhoX Lua，测试版 1.0.14，git `5a0aa14` 起）。玩法、数值、文案以原版为准，只读。
+> 范围：**80 单全部做完再上线**（用户 2026-12-11 定）+ 新手训练场。
+> 工程骨架抄自 `../../大海捞针/233`（Boot / minidom / Ads / Analytics / build 工具链），游戏代码全部重写。
+
+## 0. 已定（用户 2026-12-11）
+
+| 决定 | 答复 |
+|---|---|
+| 新建还是更新 | 新建（233 账号下没有拆楼作品，`game/list` 查过） |
+| 内容范围 | **80 单全部做完再上** + 新手训练场 |
+| 变现 | 激励视频（TapTap 版 7 个点位）+ **¥4.9 永久免广告卡，管局内宝箱**：金色军火箱领武器、开箱加倍（铁皮工具箱时长 ×3 / 保险柜金币 ×2）买卡后不看视频直接领；其余点位（超时救援、免费升级、免耗材、开工补给、补差价）照旧看视频。`revenueTypes [1, 2]`，商品 `ad_free_permanent` |
+| 排行榜 | 改成本机「成绩 + 称号墙」（同大海捞针 1.0.8）：最高合同、每单最快 / 最赚、通关次数、最近战绩；称号按成绩解锁 |
+| 百度统计 | 接（新建站点 `chailou.233leyuan.com`，验证码交给用户输） |
+| 社群 / 外链 / 文字输入 / 多语言 | 原版都没有 / 只有中文 |
+| 上架素材 | 用 TapTap 发布素材（`../发布素材/TapTap`） |
+
+## 1. 原版盘点（2026-12-11）
+
+- 游戏代码 Lua 约 3.15 万行（不含 Dev 测试 / 截图脚本）；资源 13MB：`assets/Data/Synty/*.json`（城市包建筑外壳 + 格子种类，base64 二进制，12MB）、`Textures/Pad`（图标）、`audio`。
+- 横屏。第一人称拆楼：格子墙（0.25 米一格）伤害 / 支撑 / 塌落，城市包建筑外壳按碎块掉落。
+- TapTap 专有：`sdk:ShowRewardVideoAd`（AdService，7 个点位）、`sdk:LogEvent`（埋点）、`clientCloud` 排行榜（Ranking / RankPanel）、`sdk:VibrateShort`（Prefs）。没有内购、文字输入、社群、外链。
+- 原版自带测试：`scripts/Dev/*_test.lua`（38 套 2300+ 条，Maker 无头运行）。
+
+## 2. 架构（TS）
+
+```
+assets/scripts/
+  Boot.ts              Cocos 组件入口：主循环、输入、存档、广告 / 埋点接线（≈ main.lua）
+  World.ts             3D 场景：灯光雾、街道、格子墙分块网格、城市包外壳、碎渣实例化、塌落块、道具、手持工具、特效
+  game/                纯逻辑（不 import 'cc'，node 里能测）
+    data/*.json|ts     从原版 Lua 导出的数据（tools/export-lua.lua 用 lua 解释器跑原版表）
+    wall.ts            ≈ Wall.lua：格子、伤害、射线、支撑求解、取上方、分块网格生成
+    synty.ts           ≈ Synty.lua：城市包外壳数据解码、碎块、变体
+    buildings.ts gen/  ≈ Buildings.lua、Gen/*.lua：程序生成的楼
+    level-site.ts district.ts  ≈ LevelSite / District / Districts：第三至五章大地块、按栋激活
+    player.ts tools.ts debris.ts collapse.ts grinder.ts blast.ts sequence.ts props.ts interior.ts street.ts
+    contract.ts state.ts run.ts upkeep.ts crates.ts buffs.ts achieve.ts training.ts resume.ts
+  ui/DomUi.ts          界面（minidom）：HUD、首页、合同书 / 验收单、工具棚、合同板、暂停、设置、开箱弹窗、金币不够、成绩、成就、训练任务卡
+  ui/TouchPadCanvas.ts 手机按键（≈ TouchPad.lua）
+  Ads.ts Analytics.ts platform.ts Sfx.ts   平台层
+```
+
+原则：
+1. **逻辑与原版对拍**：纯逻辑模块（wall / run / contract / crates 掷骰 / gen）用同一输入在原版 Lua（本机 `lua` 解释器 + 桩）和 TS 里各跑一遍，结果逐项比（`tools/parity/`）。
+2. **数据不手抄**：配置表、关卡表、物价、合同、工具、材料一律由 `tools/export-lua.lua` 从原版导出。
+3. **界面照原版**：布局、颜色、文案照 Theme.lua / Hud.lua；截图和原版逐屏对照。
+
+## 3. 阶段
+
+| 阶段 | 内容 | 状态 |
+|---|---|---|
+| P0 | 盘点、决定、本计划 | 进行中 |
+| P1 | 工程骨架（抄大海捞针 233，删干草代码）、构建链路、原版数据导出 | 进行中 |
+| P2 | 格子墙核心 + 渲染：一栋城市包小平房能砸、能塌、碎渣能吸、粉碎机卖钱（性能基线：手机浏览器帧率） | |
+| P3 | 第一章 10 单 + 第二章 10 单全部玩法：工具 / 耗材 / 每单一局经济 / 合同书验收单 / 开箱道具 / 金色箱 / 炸药 / 水塔倒塌 / 精准拆除 / 训练场 | |
+| P4 | 第三至五章 60 单：生成器、大地块、按栋激活、连廊 / 分段起爆 / 夜班等特殊单 | |
+| P5 | 233 平台：激励视频 7 点位、存档（本机）、成绩（按决定）、百度统计、安全区、低内存 | |
+| P6 | 对照验收（截图、对拍、全单通关脚本）、打包、预览、提交预览给用户确认 | |
+
+## 4. 进度记录
+
+- 2026-12-11：建工程目录 `拆楼模拟器/233`（从大海捞针 233 拷骨架：minidom、MiniDomLayer、TouchPadCanvas、Ads、Analytics、Iap、Sfx、platform、build 工具、.233-agent），删掉干草专用代码。
