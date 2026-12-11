@@ -1,0 +1,148 @@
+// 验收 E1 内存 / E2 启动 / E3 帧率（照农场 scenarios/mem.mjs 的显存计数）：
+//   启动到首页的耗时；首页、第 1 单（路边小平房）、#80 钟楼广场（收官，大地块 + 分段起爆）、#77 新村（夜班）各量一次：
+//   贴图显存（拦 WebGL texImage2D / texStorage2D / compressedTexImage2D，按纹理累计、deleteTexture 扣掉）、渲染缓冲、JS 堆、
+//   画布尺寸（手机渲染 ≤1.5 倍设备像素）、按住出手 6 秒里的帧率和每帧逻辑耗时。
+//   node tools/browser/run.mjs tools/browser/scenarios/perf.mjs --gpu --size 844x390@3
+// 本机（Mac + ANGLE Metal）的数，不代表低端安卓；结果另存 perf.json。
+// 帧率两个数：引擎出帧（cc.director 帧数）和浏览器 rAF。Cocos 3.8 的节拍器按「开机时刻 + 整数个 16.7 ms」对齐，回调时刻一抖就会跳过一帧，
+// 所以引擎出帧可能低于 rAF；再看「引擎每帧 JS 耗时」判断是不是真的算不过来。
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { enterContract, faceDistrict, faceMain, until } from './_flow.mjs'
+
+const HOOK = () => {
+  const BPP = { 0x1908: 4, 0x1907: 3, 0x8058: 4, 0x8051: 3, 0x8C43: 4, 0x1909: 1, 0x190A: 2, 0x1903: 1, 0x822A: 2, 0x8229: 1, 0x881A: 8, 0x8814: 16, 0x88F0: 4, 0x81A6: 4, 0x8CAC: 4, 0x8D48: 1, 0x81A5: 2, 0x8D62: 2 }
+  const texBytes = new Map(), rbBytes = new Map()
+  const stats = window.__gpuMem = { tex: 0, rb: 0, maxTex: 0, count: 0 }
+  const recount = () => {
+    let t = 0; for (const v of texBytes.values()) t += v.total
+    let r = 0; for (const v of rbBytes.values()) r += v
+    stats.tex = t; stats.rb = r; stats.count = texBytes.size
+    stats.maxTex = Math.max(stats.maxTex, t)
+  }
+  const patch = proto => {
+    if (!proto) return
+    const bound = new WeakMap()
+    const cur = gl => { let m = bound.get(gl); if (!m) bound.set(gl, m = {}); return m }
+    const oBind = proto.bindTexture
+    proto.bindTexture = function (target, tex) { cur(this)[target] = tex; return oBind.call(this, target, tex) }
+    const add = (gl, target, level, bytes, w, h) => {
+      const t = target >= 0x8515 && target <= 0x851A ? 0x8513 : target
+      const tex = cur(gl)[t]; if (!tex) return
+      let e = texBytes.get(tex); if (!e) texBytes.set(tex, e = { levels: {}, total: 0, w: 0, h: 0 })
+      const key = target + ':' + level
+      e.total += bytes - (e.levels[key] || 0); e.levels[key] = bytes
+      if (level === 0) { e.w = w; e.h = h }
+      recount()
+    }
+    const oImg = proto.texImage2D
+    proto.texImage2D = function (target, level, fmt, a, b, c, d, e2, f) {
+      let w, h
+      if (typeof c === 'number' || arguments.length >= 9) { w = a; h = b } else { const src = c ?? f; w = src && (src.width || src.videoWidth) || 0; h = src && (src.height || src.videoHeight) || 0 }
+      add(this, target, level, w * h * (BPP[fmt] || 4), w, h)
+      return oImg.apply(this, arguments)
+    }
+    const oComp = proto.compressedTexImage2D
+    if (oComp) proto.compressedTexImage2D = function (target, level, fmt, w, h, border, data) {
+      add(this, target, level, data && data.byteLength || Math.ceil(w * h / 2), w, h)
+      return oComp.apply(this, arguments)
+    }
+    const oStore = proto.texStorage2D
+    if (oStore) proto.texStorage2D = function (target, levels, fmt, w, h) {
+      let bytes = 0, lw = w, lh = h
+      for (let i = 0; i < levels; i++) { bytes += lw * lh * (BPP[fmt] || 4); lw = Math.max(1, lw >> 1); lh = Math.max(1, lh >> 1) }
+      if (target === 0x8513) bytes *= 6
+      add(this, target === 0x8513 ? 0x8513 : target, 0, bytes, w, h)
+      return oStore.apply(this, arguments)
+    }
+    const oDel = proto.deleteTexture
+    proto.deleteTexture = function (tex) { texBytes.delete(tex); recount(); return oDel.call(this, tex) }
+    let curRb = null
+    const oBindRb = proto.bindRenderbuffer
+    proto.bindRenderbuffer = function (t, rb) { curRb = rb; return oBindRb.call(this, t, rb) }
+    const oRb = proto.renderbufferStorage
+    proto.renderbufferStorage = function (t, fmt, w, h) { if (curRb) { rbBytes.set(curRb, w * h * 4); recount() } return oRb.apply(this, arguments) }
+    const oRbMs = proto.renderbufferStorageMultisample
+    if (oRbMs) proto.renderbufferStorageMultisample = function (t, s, fmt, w, h) { if (curRb) { rbBytes.set(curRb, w * h * 4 * Math.max(1, s)); recount() } return oRbMs.apply(this, arguments) }
+    window.__gpuTexList = () => Array.from(texBytes.values()).map(e => [e.w, e.h, e.total]).sort((a, b) => b[2] - a[2])
+  }
+  patch(window.WebGLRenderingContext && WebGLRenderingContext.prototype)
+  patch(window.WebGL2RenderingContext && WebGL2RenderingContext.prototype)
+}
+
+const MB = b => +(b / 1048576).toFixed(1)
+
+/** 内存快照 */
+const mem = t => t.ev(() => {
+  const pm = performance.memory || {}
+  const canvas = globalThis.cc.game.canvas
+  const big = window.__gpuTexList().slice(0, 4).map(([w, h, b]) => `${w}x${h}=${(b / 1048576).toFixed(1)}MB`)
+  return { tex: window.__gpuMem.tex, texMax: window.__gpuMem.maxTex, texCount: window.__gpuMem.count, rb: window.__gpuMem.rb,
+    js: pm.usedJSHeapSize || 0, jsTotal: pm.totalJSHeapSize || 0, canvas: [canvas.width, canvas.height], big }
+})
+
+/** 按住出手 ms 毫秒，量帧率（rAF 计数 + 引擎帧数）和每帧逻辑耗时 */
+const fps = (t, ms) => t.ev(async ms => {
+  const c = globalThis.__chailou, g = c.game
+  // 引擎每帧在 JS 里花的时间（逻辑 + 界面 + 提交渲染命令；不含 GPU 真正画的时间）
+  const d = globalThis.cc.director
+  const tick0 = d.tick
+  const ticks = []
+  d.tick = function (dt) { const a = performance.now(); const r = tick0.call(this, dt); ticks.push(performance.now() - a); return r }
+  const f0 = globalThis.cc.director.getTotalFrames()
+  let raf = 0, worst = 0, last = performance.now()
+  let on = true
+  const tick = now => { raf++; worst = Math.max(worst, now - last); last = now; if (on) requestAnimationFrame(tick) }
+  requestAnimationFrame(tick)
+  c.hold(true)
+  const t0 = performance.now()
+  await new Promise(r => setTimeout(r, ms))
+  on = false
+  c.hold(false)
+  d.tick = tick0
+  ticks.sort((a, b) => a - b)
+  const sec = (performance.now() - t0) / 1000
+  const frames = globalThis.cc.director.getTotalFrames() - f0
+  const logic = g.perf.logic.slice().sort((a, b) => a - b)
+  return { fps: +(frames / sec).toFixed(1), rafFps: +(raf / sec).toFixed(1), worstFrameMs: Math.round(worst),
+    logicMedianMs: +(logic[logic.length >> 1] || 0).toFixed(2), logicMaxMs: +g.perf.maxLogic.toFixed(1),
+    tickMedianMs: +(ticks[ticks.length >> 1] || 0).toFixed(1), tickP95Ms: +(ticks[Math.floor(ticks.length * 0.95)] || 0).toFixed(1) }
+}, ms)
+
+export default async function (t) {
+  await t.init(HOOK)
+  await t.open()
+  const bootMs = await t.ready(120000)
+  await t.wait(2000)
+  const out = { size: `${t.viewport.width}x${t.viewport.height}@${t.viewport.deviceScaleFactor}`, bootMs, steps: [] }
+  const line = (name, m, f) => {
+    out.steps.push({ name, mem: { ...m, tex: MB(m.tex), texMax: MB(m.texMax), rb: MB(m.rb), js: MB(m.js), jsTotal: MB(m.jsTotal) }, fps: f || null })
+    console.log(`[${name}] 贴图 ${MB(m.tex)}MB（${m.texCount} 张，峰值 ${MB(m.texMax)}MB；最大 ${m.big.join(' ')}）· 渲染缓冲 ${MB(m.rb)}MB · ` +
+      `JS 堆 ${MB(m.js)}MB（总 ${MB(m.jsTotal)}MB）· 画布 ${m.canvas.join('x')}` +
+      (f ? `\n    帧率 ${f.fps}（rAF ${f.rafFps}，最慢一帧 ${f.worstFrameMs} ms）· 每帧逻辑中位 ${f.logicMedianMs} ms、最慢 ${f.logicMaxMs} ms · 引擎每帧 JS 耗时中位 ${f.tickMedianMs} ms、95% ${f.tickP95Ms} ms` : ''))
+  }
+  console.log(`启动：打开页面 → 首页可点 ${bootMs} ms`)
+  line('首页', await mem(t))
+  await t.shot('perf-home')
+
+  const runs = [['第 1 单 路边小平房', 'shack', faceMain], ['#80 钟楼广场（收官）', 'lv80', faceDistrict], ['#77 新村（夜班）', 'lv77', faceDistrict]]
+  for (const [name, id, face] of runs) {
+    const t0 = Date.now()
+    await enterContract(t, id)
+    const loadMs = Date.now() - t0
+    await face(t)
+    await t.wait(3000)
+    const f = await fps(t, 6000)
+    await t.wait(500)
+    await t.shot(`perf-${id}`)
+    line(`${name}（接单到开工 ${loadMs} ms）`, await mem(t), f)
+    // 收工回首页，接下一单
+    await t.ev(() => { const c = globalThis.__chailou; c.game.popups.closeAll(); c.settle() })
+    await until(t, () => globalThis.__chailou.game.popups.list().includes('result'), 20000).catch(() => {})
+    await t.wait(1500)
+    await t.cb('onResultHome')
+    await t.wait(1500)
+  }
+  line('三单打完回首页', await mem(t))
+  await writeFile(join(t.outDir, 'perf.json'), JSON.stringify(out, null, 2))
+}
