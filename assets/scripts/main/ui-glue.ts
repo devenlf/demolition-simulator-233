@@ -1,0 +1,380 @@
+// 主循环 ↔ 界面：每帧把主循环（game.ts）和规则单例拼成 ui/view.ts 的 UiView，界面按钮（UiCallbacks）接回主循环。
+// ≈ 原版 main.lua Start() 里 Hud.Init / Shop.Build / Board.Build / CratePanel.Build / ShortPanel.Build / Settings.Build /
+//   Home.Build / Pause.Build / Training.Init 传进去的那一堆回调，加上 HandleUpdateInner 末尾的 Hud.Update / UpdateContract。
+// 不 import 'cc'、不碰 DOM（node 测试里也能拼 view、按「按钮」）。
+import type { UiCallbacks, UiPopup, UiView, PadLayout } from '../ui/view'
+import { CFG, CONTRACT_ORDER } from '../game/config-fn'
+import { State } from '../game/state'
+import { Records } from '../game/records'
+import { Resume } from '../game/resume'
+import { AdOffers, AdService } from '../game/ads'
+import { Crates } from '../game/crates'
+import { Training } from '../game/training'
+import { Flow } from '../game/flow'
+import { Achieve } from '../game/achieve'
+import type { MainGame } from './game'
+import { Prefs, applySetting } from './prefs'
+import * as V from './views'
+
+export { newGameInput } from './game'
+
+/** 平台无关的规则接线（Boot 和 node 测试都调）：中途存档 / 偏好的存储、免广告卡 */
+export function wireRules(opts: { storage: { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void }; adFree?: () => boolean }) {
+  Resume.setStorage(opts.storage)
+  Prefs.storage = opts.storage
+  if (opts.adFree) AdService.adFree = opts.adFree
+}
+
+/** 底部工具栏顺序（数字键 1–9） */
+export function toolbarIdsSafe(): string[] {
+  try { return V.toolbarIds() } catch { return [] }
+}
+
+/** 界面弹窗名 ← 主循环弹窗名（home 不是弹窗，是页面） */
+const POPUP_MAP: Record<string, UiPopup | null> = {
+  home: null, pause: 'pause', brief: 'brief', result: 'result', overtime: 'overtime', shop: 'shop', settings: 'settings',
+  achieve: 'achieve', records: 'records', board: 'board', crateOffer: 'crateOffer', short: 'short', iap: 'iap' as UiPopup,
+}
+
+export interface UiGlueOpts {
+  /** 「在电脑上试手机按键」（≈ enableTouchPadOnPC） */
+  onTryPad?: () => void
+  /** 编辑按键布局（Boot 把 pad 切到编辑） */
+  onPadEdit?: (on: boolean) => void
+  /** 内购入口（233 免广告卡；没配置 appKey 时 iap() 返回 null） */
+  iap?: () => { priceText: string; owned: boolean; productName: string; description: string } | null
+  iapBuy?: () => Promise<{ ok: boolean; message: string }>
+  /** 读一次「金币不够」弹窗的内容（Flow.shortInfo 打开时记露出埋点，只调一次） */
+}
+
+export class UiGlue {
+  readonly view: UiView
+  private shortInfo: ReturnType<typeof Flow.shortInfo> = null
+  private shortFor = -1
+  private shopSig = ''
+  private shopRev = 0
+  private boardSig = ''
+  private homeCache: { sig: string; v: any } | null = null
+  private resultCache: { seq: number; v: any } | null = null
+  private briefCache: { sig: string; v: any } | null = null
+  private iapState = { busy: false, message: '' }
+
+  constructor(private g: MainGame, private opts: UiGlueOpts = {}) {
+    this.view = {
+      page: 'home', popups: [], mobile: g.isMobile,
+      hud: {
+        coins: 0, bag: 0, bagCap: 1, aim: 'none', charging: false, charge: 0, combo: 0, tools: [], upgradeDot: false,
+        unstuckFlash: false, buffs: [], contractMini: false, floats: [], labels: [],
+      },
+      home: { mainMode: 'start', mainSub: '', rank: '', totalStars: 0, completed: 0, trainingFresh: true },
+      pad: { active: g.isMobile, tool: 'hammer', charge: 0, charging: false, blast: 0, floating: true },
+    }
+  }
+
+  /** 每帧拼界面数据（≈ Hud.Update / UpdateContract / Home.Refresh / 各面板 Refresh） */
+  build(toScreen: (x: number, y: number, z: number) => { x: number; y: number } | null): UiView {
+    const g = this.g, v = this.view
+    const pop = g.popups
+    const modal = g.isModal()
+    const homeOpen = pop.isOpen('home')
+    // 局内 HUD：首页开着、或者正在从首页点开的面板里都藏起来（≈ Hud.IsPlayHudVisible）
+    v.page = homeOpen || (pop.origin() === 'home' && pop.anyOpen()) ? 'home' : 'play'
+    v.popups = pop.list().map(n => POPUP_MAP[n]).filter((p): p is UiPopup => !!p)
+    v.mobile = g.isMobile
+    v.fade = g.hud.fadeAlpha()
+    v.toast = g.hud.toast
+    v.titleToast = g.hud.titleToast
+
+    // ---------------------------------------------------------------- HUD
+    const cur = g.tools.current()
+    const curId = cur ? cur.id : State.tool
+    const h = v.hud
+    h.coins = State.coins
+    h.coinPulse = g.hud.coinPulse
+    h.bag = State.bag.count
+    h.bagCap = State.bagCap()
+    h.aim = g.aim.warn ? 'warn' : g.aim.ok ? 'ok' : 'none'
+    h.aimText = g.aim.text
+    h.charging = g.tools.isCharging()
+    h.charge = g.tools.chargeLevel()
+    h.combo = g.combo
+    h.hint = V.hudHint(g.hintScene())
+    h.tools = V.toolbarView(curId)
+    h.upgradeDot = V.upgradeDot()
+    h.unstuckFlash = g.hud.isUnstuckFlashing()
+    h.group = g.ui.group
+    const pd = g.ui.pending
+    h.offer = pd ? { id: pd.id, name: pd.name, remain: pd.remain } : null
+    h.buffs = V.buffsView()
+    h.contract = V.contractBarView(g.specialScene())
+    h.contractMini = Prefs.hudMini
+    h.ult = cur && cur.id === 'ad_plasma' ? { cd: g.ultCd } : null
+    h.banner = g.ui.banner ? { kind: g.ui.banner.kind, text: g.ui.banner.text, remain: g.ui.banner.remain ?? null, total: g.ui.banner.total ?? null } : null
+    h.boost = g.ui.boost && !g.ui.cratesModal ? V.boostCardView(g.ui.boost, g.ui.boostLeft) : null
+    const pr = g.hud.project(toScreen)
+    h.floats = pr.floats
+    h.labels = pr.labels
+    h.perf = g.hud.perf
+
+    // ---------------------------------------------------------------- 首页（数据变了才重拼）
+    if (v.page === 'home') {
+      const sig = [Contract_sig(), State.totalStars(), State.tutorialDone, Records.version, JSON.stringify(g.ui.daily)].join('|')
+      if (!this.homeCache || this.homeCache.sig !== sig) this.homeCache = { sig, v: V.homeView(g.ui.daily) }
+      v.home = this.homeCache.v
+      const iap = this.opts.iap ? this.opts.iap() : null
+      ;(v.home as any).iap = iap ? { priceText: iap.priceText, owned: iap.owned } : null
+    }
+
+    // ---------------------------------------------------------------- 弹窗
+    v.brief = null
+    if (pop.isOpen('brief')) {
+      const sig = [g.ui.briefSeq, JSON.stringify(g.ui.briefSupply), g.ui.briefDaily].join('|')
+      if (!this.briefCache || this.briefCache.sig !== sig) {
+        const b = V.briefView(g.ui.briefSeq, g.ui.briefSupply as any, g.ui.briefDaily)
+        this.briefCache = { sig, v: b }
+      }
+      v.brief = this.briefCache.v
+    }
+    v.result = null
+    if (pop.isOpen('result') && g.ui.result) {
+      if (!this.resultCache || this.resultCache.seq !== g.ui.resultSeq) {
+        const r = g.ui.result
+        this.resultCache = { seq: g.ui.resultSeq, v: V.resultView(r.r, r.def, g.ui.resultSeq, r.training, r.extra) }
+      }
+      v.result = this.resultCache.v
+    }
+    v.overtime = pop.isOpen('overtime') ? V.overtimeView() : null
+    v.shop = null
+    if (pop.isOpen('shop')) {
+      const s = g.ui.shop
+      const sig = [s.openSeq, s.rev, State.coins | 0, State.tool, JSON.stringify(State.owned), JSON.stringify(State.toolLv), JSON.stringify(State.up),
+        State.trialTool, AdService.usedThisContract('free_upgrade')].join('|')
+      if (sig !== this.shopSig) { this.shopSig = sig; this.shopRev++ }
+      v.shop = V.shopView(s.mode, s.openSeq, this.shopRev, { tab: s.tab, select: s.select, seg: s.seg })
+    }
+    v.board = null
+    if (pop.isOpen('board')) {
+      const sig = [g.ui.boardSeq, g.ui.boardRev, State.totalStars(), State.unlockAll].join('|')
+      if (sig !== this.boardSig) { this.boardSig = sig; g.ui.boardRev++ }
+      v.board = V.boardView(g.ui.boardSeq, g.ui.boardRev, !!CFG.DevTools)
+    }
+    v.pause = pop.isOpen('pause') ? V.pauseView() : null
+    v.settings = pop.isOpen('settings') ? V.settingsView(g.ui.settingsSeq, g.ui.settingsPage, g.isMobile, !!CFG.DevTools) : null
+    v.crateOffer = pop.isOpen('crateOffer') && g.ui.offer ? V.crateOfferView(g.ui.offer) : null
+    v.short = null
+    if (pop.isOpen('short') && g.ui.shortId) {
+      // Flow.shortInfo 顺手记露出埋点：每次打开只读一次
+      if (this.shortFor !== g.ui.shortSeq) { this.shortFor = g.ui.shortSeq; this.shortInfo = Flow.shortInfo(g.ui.shortId) }
+      if (this.shortInfo) v.short = V.shortView(this.shortInfo)
+    }
+    v.achieve = pop.isOpen('achieve') ? V.achieveView(Object.keys(State.achieved).length) : null
+    v.records = pop.isOpen('records') ? V.recordsView(g.ui.recordsSeq, Records.version, g.ui.recordsTab, g.ui.recordsSelect) : null
+    if (pop.isOpen('iap')) {
+      const iap = this.opts.iap ? this.opts.iap() : null
+      ;(v as any).iap = iap ? { productName: iap.productName, description: iap.description, priceText: iap.priceText, owned: iap.owned,
+        busy: this.iapState.busy, message: this.iapState.message } : null
+    } else {
+      ;(v as any).iap = null
+    }
+
+    // ---------------------------------------------------------------- 训练任务卡（有弹窗时藏起来）
+    const card = Training.card()
+    v.training = card && !modal ? V.trainingView(card) : null
+
+    // ---------------------------------------------------------------- 触控面板
+    const p = v.pad
+    p.active = g.isMobile
+    p.forced = g.padForced
+    p.tool = curId
+    p.prevTool = g.prevTool && State.hasTool(g.prevTool) && g.prevTool !== State.tool ? g.prevTool : null
+    p.charge = g.tools.chargeLevel()
+    p.charging = g.tools.isCharging()
+    p.blast = g.blast.count() > 0 && !g.blast.armed() ? g.blast.count() : 0
+    p.firing = g.tools.isFiring()
+    p.canJump = g.player.canJump()
+    p.layout = V.padLayoutFromState()
+    p.floating = State.pad.floating !== false
+    p.editing = g.ui.padEditing
+    return v
+  }
+
+  /** 界面按钮回调（≈ main.lua Start() 里各面板 Build 的回调表） */
+  callbacks(): UiCallbacks {
+    const g = this.g
+    const go = (p: Promise<unknown> | void) => { if (p && typeof (p as any).catch === 'function') (p as Promise<unknown>).catch(e => g.log('[ui] ' + String(e))) }
+    const hideResult = () => { g.popups.close('result'); g.popups.close('overtime'); g.adWeaponFx.clear(); AdOffers.resetContract() }
+    return {
+      onUiClick: () => g.sfx('ui_click'),
+      // ---- 首页（≈ Home.Build）
+      onHomeMain: (mode, id) => {
+        if (mode === 'continue') { g.popups.close('home'); g.popups.resumePlay(); return }
+        if (mode === 'start') { go(g.requestStart(CONTRACT_ORDER[0])); return }
+        if (id) go(g.requestStart(id))
+      },
+      onHomeTraining: () => go(g.onHomeTraining()),
+      onHomeBoard: () => g.openBoard(),
+      onHomeCatalog: () => g.openCatalog(),
+      onHomeAchieve: () => g.openAchieve(),
+      onHomeRecords: () => g.openRecords(null),
+      onHomeSettings: () => g.openSettings(),
+      onHomeDaily: () => {
+        // 今日首单补给牌 = 点主按钮
+        const hv = V.homeView(g.ui.daily)
+        if (hv.mainMode === 'continue') { g.popups.close('home'); g.popups.resumePlay() } else go(g.requestStart(hv.contractId || CONTRACT_ORDER[0]))
+      },
+      // ---- 局内 HUD（≈ Hud.Init 的 cb）
+      onToolClick: id => g.equip(id),
+      onToolBuy: id => { g.tryBuyFromBar(id) },
+      onUpgrade: () => g.openShop(),
+      onUnstuck: () => { g.unstuck() },
+      onPause: () => g.openPause(),
+      onGroup: () => g.cycleGroup(),
+      onOffer: () => Crates.openOffer(),
+      onUltimate: () => g.fireUltimate(),
+      onSettle: () => g.settleContract('settle'),
+      onContractMini: mini => Prefs.setHudMini(mini),
+      onBannerAd: kind => go(AdOffers.trigger(kind)),
+      onBannerDismiss: kind => AdOffers.dismiss(kind),
+      onBoostWatch: () => go(Crates.watchBoost()),
+      onBoostDismiss: () => Crates.dismissBoost(),
+      onPopupClose: p => {
+        if ((p as string) === 'iap') { g.popups.close('iap'); g.popups.back('iap'); return }
+        g.closePopup(p as any)
+      },
+      // ---- 合同书
+      onStamp: met => {
+        if (g.popups.isOpen('brief')) g.ui.stamping = true
+        g.sfx('stamp', { gain: met ? 1.0 : 0.8, pitch: met ? 1.0 : 0.85 })
+      },
+      onBriefBegin: () => g.beginContract(),
+      onBriefBack: () => g.briefBack(),
+      onBriefSupply: () => go(AdOffers.trigger('start_supply')),
+      // ---- 验收单
+      onResultBoard: () => { hideResult(); g.openBoard() },
+      onTrainingNext: () => { g.popups.close('result'); go(g.requestStart(CONTRACT_ORDER[0])) },
+      onResultRestart: () => go(g.restartContract()),
+      onResultHome: () => { g.popups.close('result'); g.popups.close('overtime'); AdOffers.resetContract(); g.openHome() },
+      onResultRecords: () => {
+        const id = g.ui.result ? g.ui.result.def.id : null
+        hideResult()
+        g.openRecords(id, 'records')
+      },
+      onResultFree: () => g.freeMode(),
+      onStar: i => g.sfx('coin_ding', { gain: 0.5 + i * 0.15, minGap: 0.01 }),
+      onLedger: () => { /* 原版逐行入账没有音效 */ },
+      // ---- 超时救援
+      onOvertimeAd: () => go(AdOffers.trigger('overtime')),
+      onOvertimeSkip: () => { g.popups.close('overtime'); g.settleContract('timeout') },
+      // ---- 工具棚（≈ Shop.Build 的 cb + Shop.Action 的 focus）
+      onShopTool: id => {
+        const wasOwned = State.owned[id] === true
+        if (State.owned[id]) g.equip(id)
+        else if (Flow.buyFromShop(id)) g.equip(id)
+        else if (State.hasTool(id)) g.equip(id)
+        if (V.shopFocusDone(g.ui.shop.focus, id, wasOwned)) {
+          // 从工具栏点进来买的：买到就回去干活
+          g.popups.close('shop')
+          g.popups.back('shop')
+          return
+        }
+        g.ui.shop.select = id
+        g.ui.shop.rev++
+      },
+      onShopLevelUp: id => {
+        const [ok, why] = Flow.buyToolLevel(id)
+        if (!ok && why) g.hud.showToast(why, 'warn', 1.8)
+        g.ui.shop.select = id
+        g.ui.shop.rev++
+      },
+      onShopFreeLevel: id => go(AdOffers.watchUpgrade('weapon', id).then(() => { g.ui.shop.rev++ })),
+      onShopUpgrade: id => {
+        if (Flow.buyUpgrade(id)) g.bagFullWarned = false
+        g.ui.shop.tab = 'up'
+        g.ui.shop.rev++
+      },
+      onShopFreeUpgrade: id => go(AdOffers.watchUpgrade('upgrade', id).then(() => { g.ui.shop.rev++ })),
+      // ---- 合同板
+      onBoardPick: id => go(g.onBoardPick(id)),
+      onBoardUnlockAll: () => g.unlockAllForTest(),
+      // ---- 暂停（≈ Pause.Build）
+      onResume: () => g.closePause(),
+      onPauseShop: () => g.openShop(),
+      onPauseBoard: () => g.toggleBoard(),
+      onPauseSettings: () => g.openSettings(),
+      onPauseHome: () => { g.saveResume(); g.openHome() },
+      // ---- 设置
+      onSetting: (key, value) => applySetting(key, value),
+      onPadEditStart: () => {
+        g.popups.close('settings')
+        g.ui.padEditing = true
+        if (this.opts.onPadEdit) this.opts.onPadEdit(true)
+      },
+      onTryPad: () => {
+        if (this.opts.onTryPad) this.opts.onTryPad()
+        g.hud.showToast('已切成手机按键：鼠标左键当手指（一次只能按一个）', 'white', 2.4)
+      },
+      onReset: () => { g.popups.close('settings'); go(g.resetProgress()) },
+      onDevUnlockAll: () => g.unlockAllForTest(),
+      onDevPerf: () => g.togglePerf(),
+      onDevPerfDistrict: () => { /* 原版真机性能样机（28 栋片区）只在测试版有，233 版不搬 */ },
+      onDevNextLevel: () => g.debugNextLevel(),
+      // ---- 金色军火箱（≈ CratePanel.Build）
+      onCrateWatch: () => go(Crates.watchWeapon()),
+      onCrateLater: () => Crates.laterOffer(),
+      onCrateDecline: () => Crates.declineOffer(),
+      // ---- 金币不够（≈ ShortPanel.Build：看广告补齐差价买下后和工具栏直接买一样换上）
+      onShortAd: () => {
+        const id = g.ui.shortId
+        if (!id) return
+        go(Flow.watchShort(id).then(got => {
+          if (!got) return
+          g.popups.close('short')
+          g.afterBarBuyEquip(id)
+        }))
+      },
+      // ---- 成绩 + 称号墙
+      onEquipTitle: id => { Records.equip(id); Records.save() },
+      onTitlesSeen: () => { Records.markSeen(); Records.save() },
+      // ---- 新手训练场
+      onTrainSkip: () => Training.skip(),
+      onTrainExit: () => Training.exit(),
+      onTrainConfirm: () => Training.confirm(),
+      // ---- 触控面板布局编辑（≈ TouchPad.EndEdit → Settings 的回调）
+      onPadEditEnd: (saved: boolean, layout: PadLayout | null) => {
+        g.ui.padEditing = false
+        if (this.opts.onPadEdit) this.opts.onPadEdit(false)
+        if (saved && layout) {
+          V.padLayoutToState(layout)
+          State.dirty = true
+          State.save()
+          g.hud.showToast('按键布局已保存', 'white', 1.6)
+        } else {
+          g.hud.showToast('已取消，按键布局没改', 'white', 1.6)
+        }
+        g.popups.back('settings')
+      },
+      // ---- 233 内购：永久免广告卡（没配置 appKey 时入口不出）
+      ...({
+        onIapOpen: () => { this.iapState.message = ''; g.popups.open('iap') },
+        onIapBuy: () => {
+          if (!this.opts.iapBuy || this.iapState.busy) return
+          this.iapState.busy = true
+          this.iapState.message = ''
+          go(this.opts.iapBuy().then(r => {
+            this.iapState.busy = false
+            this.iapState.message = r.message
+            if (r.ok) g.hud.showToast('永久免广告卡已开通：金色军火箱、开箱加倍直接领', 'good', 2.6)
+          }, () => { this.iapState.busy = false }))
+        },
+      } as any),
+    }
+  }
+}
+
+/** 首页缓存签名里「合同在干没有」 */
+function Contract_sig(): string {
+  const f = Flow.contractHud()
+  return f ? f.title + ':' + Math.floor(f.demolish * 100) : 'none'
+}
+
+export { Achieve }

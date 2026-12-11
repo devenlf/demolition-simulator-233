@@ -1,0 +1,2584 @@
+// 主循环 ≈ 原版 scripts/main.lua（2832 行）整个移植：场景搭建（街道、合同楼、大地块 + 按栋激活、训练场）、出手全部分支、
+// 结构结算（倾倒、跨楼支撑、整栋拆平）、坍塌 / 炸药 / 经济回调、换工具、合同流程、中途存档读回、脱困、慢动作顿帧、昼夜、
+// 成就称号、开箱、广告点位、训练场、HUD 运行时状态。不 import 'cc'：渲染全部走 world-api.ts 的 GameWorld，
+// 界面状态放在这里，由 ui-glue.ts 拼成 ui/view.ts 的 UiView 喂给 DomUi。node 里配 NullWorld 能整局跑（tools/tests/game-*.test.mjs）。
+//
+// 函数名照原版改小驼峰，函数头注明「≈ main.lua 第 N 行 xxx」。规则（经济、合同、开箱、广告、成绩）尽量调 game/flow.ts 等已移植模块，
+// 这里只做原版 main 里「碰场景 / 碰界面」的那一半。原版的 Dev / GameDebug 调试功能不搬，留 debugApi()（globalThis.__chailou）给自动测试。
+import type { GameWorld, Handle } from '../world-api'
+import { CONFIG } from '../game/data/config'
+import { CFG, CONTRACT_ORDER, CONTRACTS, ContractDef, ToolDef, incomeMul } from '../game/config-fn'
+import { Wall, WallCellRef } from '../game/wall'
+import { Player, CameraPose } from '../game/player'
+import { Tools } from '../game/tools'
+import { Collapse } from '../game/collapse'
+import { Debris } from '../game/debris'
+import * as Synty from '../game/synty'
+import { district, DistrictHost, DistrictWall } from '../game/district'
+import { LEVEL_BY_NO, LevelInfo, levelSiteInZone, levelSiteLoad, levelSiteLoaded, levelSitePlaceProps, levelSiteSlots, levelSiteUnload } from '../game/level-site'
+import { BOUNDS as STREET_BOUNDS, GRINDER_POS, GRINDER_YAW, PLAYER_START, SHED_POS, streetBuild, streetProps } from '../game/street'
+import { propsClear, propsDamage, propsDamageSphere, propsInit, propsList, propsRaycast, propsRemove, propsSetGround, propsSpawn, propsUpdate, PropInst, setPropsOnBreak, setPropsOnClear } from '../game/props'
+import { furnish, interiorReset, interiorSetGround, interiorUpdate } from '../game/interior'
+import { SeqTarget, sequenceCheck, sequenceDescribe, sequenceTargets } from '../game/sequence'
+import '../game/train-yard' // 注册 train_yard（≈ require("Game.TrainYard")）
+import { State } from '../game/state'
+import { Run } from '../game/run'
+import { Contract } from '../game/contract'
+import { Upkeep } from '../game/upkeep'
+import { Buffs } from '../game/buffs'
+import { Achieve } from '../game/achieve'
+import { AdOffers, AdService } from '../game/ads'
+import { Crates, CrateInst, CrateBubble, CrateWall, SpotGrid, OfferInfo, BoostInfo } from '../game/crates'
+import { Training } from '../game/training'
+import { Records, TITLE_BY_ID } from '../game/records'
+import { Resume, applyWall, encodeIndices, decodeIndices, restoreRules } from '../game/resume'
+import { Flow } from '../game/flow' // 必须 import：加载时接上成绩读 State 和加时沙漏
+import { formatNum, formatTime, hooks, setHooks, ToastKind, Vec3 } from '../game/hooks'
+import { VacuumFx } from '../game/art/vacuum-fx'
+import { AdWeaponFx, buildBurst, buildProjectile, projectileQuat } from '../game/art/ad-weapon-fx'
+import { VIEWMODEL_BUILDERS, palette, poseViewModel } from '../game/art/viewmodels'
+import { euler, findChild, ModelNode, node, nodeQuat, Quat, Vec3 as MVec3, V3T } from '../game/art/meshkit'
+import { part } from '../game/art/meshkit'
+import { getBuilding } from '../game/buildings'
+import { alpha as artAlpha, color as artColor } from '../game/art/mat-spec'
+import { BlastSystem } from './blast'
+import { GrinderSystem, LoopHandle } from './grinder'
+import { SiteSystem } from './site'
+import { PropsGlue, registerCrateDecor } from './props-glue'
+import { HudState } from './hud-state'
+import { Popups, PopupName } from './popups'
+
+const { min, max, floor, sqrt, abs, sin, cos, atan2, ceil } = Math
+const DEG = 180 / Math.PI
+
+/** 主循环每帧的输入（键鼠 + 触控面板汇总，Boot.ts 拼好） */
+export interface GameInput {
+  /** 移动：左右、前后（前为正），长度 ≤ 1 */
+  mx: number
+  mz: number
+  /** 视角增量（度）：右转为正、低头为正 */
+  dyaw: number
+  dpitch: number
+  /** 出手键按着（鼠标左键 / 触控出手键） */
+  fire: boolean
+  /** 触控「连续」开着 */
+  loopOn?: boolean
+  /** 这一帧按下的键（小写 KeyboardEvent.key：'f' 'q' 'g' ' ' 'r' 'e' 'b' 'tab' 'c' 'p' 'escape' '1'..'9'） */
+  keys: Set<string>
+  /** 触控面板按一下的键 */
+  press?: { swap?: boolean; blast?: boolean; jump?: boolean }
+}
+
+export function newGameInput(): GameInput {
+  return { mx: 0, mz: 0, dyaw: 0, dpitch: 0, fire: false, loopOn: false, keys: new Set(), press: {} }
+}
+
+/** 主循环要的平台能力（Boot.ts 给；node 测试给假的） */
+export interface GameDeps {
+  world: GameWorld
+  /** 城市包二进制：同步拿（node 测试 readFileSync） */
+  syntySync?: (dir: 'bld' | 'decor' | 'proxy', name: string) => Uint8Array | null
+  /** 城市包二进制：异步读（浏览器 cc.resources） */
+  syntyFetch?: (dir: 'bld' | 'decor' | 'proxy', name: string) => Promise<Uint8Array | null>
+  sfx?: { play(name: string, opts?: { gain?: number; minGap?: number; pitch?: number }): void; loop(name: string, gain: number): LoopHandle | null }
+  vibrate?: (kind: 'light' | 'medium' | 'heavy') => void
+  logEvent?: (event: string, params: Record<string, unknown>) => void
+  log?: (msg: string) => void
+  /** 手机（显示触控面板） */
+  mobile?: boolean
+}
+
+/** 原版 Hud 颜色关键字 */
+const GOLD: ToastKind = 'gold', WARN: ToastKind = 'warn', WHITE: ToastKind = 'white', GOOD: ToastKind = 'good'
+
+/** 一个 tool 的模型（第一人称手持） */
+interface ViewModelInst { holder: ModelNode; model: ModelNode; handle: Handle; muzzle: ModelNode[] | null }
+
+function v(x: number, y: number, z: number): Vec3 { return { x, y, z } }
+
+/** 从 root 找到名为 name 的子节点的路径（含 root 和目标） */
+function pathTo(root: ModelNode, name: string): ModelNode[] | null {
+  if (root.name === name) return [root]
+  for (const c of root.children) {
+    const p = pathTo(c, name)
+    if (p) return [root, ...p]
+  }
+  return null
+}
+
+export class MainGame {
+  readonly world: GameWorld
+  readonly walls: Wall[] = []
+  readonly player: Player
+  readonly tools: Tools
+  readonly site: SiteSystem
+  readonly blast: BlastSystem
+  readonly grinder: GrinderSystem
+  readonly propsGlue: PropsGlue
+  readonly hud = new HudState()
+  readonly popups = new Popups()
+  readonly vacuumFx = new VacuumFx()
+  readonly adWeaponFx: AdWeaponFx
+  readonly district = district
+  random: () => number = Math.random
+
+  // ------------------------------------------------------------------ main.lua 第 74–122 行的局部变量
+  isMobile = false
+  padForced = false
+  /** 「切换」键换回的上一把工具 */
+  prevTool: string | null = null
+  hitstop = 0.0
+  slowmo = 0.0
+  combo = 0
+  comboTimer = 0.0
+  weakTimer = 0.0
+  hardToastTimer = 0.0
+  protectedToastTimer = 0.0
+  depositAcc = 0.0
+  loadTipShown = false
+  bagFullWarned = false
+  frame = 0
+  /** 自由拆：拆平后多久重盖 */
+  freeRebuildWait = -1.0
+  toppleDone = false
+  blasted = false
+  toppleIn = 0.0
+  toppleAll = 0.0
+  seqTargets: SeqTarget[] = []
+  safesOpened: number[][] = []
+  blastDirty = new Set<Wall>()
+  pendingSettle = new Set<Wall>()
+  settleTimer = 0.0
+  suppressBoardClose = false
+  ultCd = 0.0
+  propCash = false
+  siteIncomeMul = 1.0
+  resumeCrates: any = null
+  resumeTimer = 0.0
+  levelInfo: (LevelInfo & { loadMs?: number }) | null = null
+  loopName: string | null = null
+  loopHandle: LoopHandle | null = null
+  aim = { text: undefined as string | undefined, warn: false, ok: false }
+  /** 这一帧站在粉碎机倒料圈里（底部提示用） */
+  inRangeNow = false
+  propToastT = 0.0
+  unstuckCd = 0.0
+  stuckT = 0.0
+  embeddedT = 0.0
+  stuckHintCd = 0.0
+  stuckAnchor = [0.0, 0.0, 0.0]
+  unstuckCount = 0
+  /** 训练场「再点一次」（≈ pendingPick_ = "training"） */
+  private trainPendingT = 0.0
+  /** 玩家亲手砸开的箱子（≈ Crates.SetPlayerHit） */
+  private playerHit = false
+  /** 楼内开箱：第 1–20 单的楼列表（CrateInst.wallIndex 1 基对应它） */
+  private crateWalls: Wall[] = []
+  private crateByProp = new Map<PropInst, CrateInst>()
+  private bubbleModels = new Map<CrateBubble, { node: ModelNode; handle: Handle }>()
+  /** 游戏累计时间（镜头抖动用 ≈ time.elapsedTime） */
+  elapsed = 0
+  lastCam: CameraPose = { x: 0, y: 1.6, z: 0, pitch: 0, yaw: 0, roll: 0, fov: 72 }
+  private viewModels = new Map<string, ViewModelInst>()
+  private adProj = new Map<number, Handle>()
+  private adBursts = new Map<number, { handle: Handle; node: ModelNode }>()
+  private trainMark: Handle | null = null
+  /** 首页镜头慢摇（≈ Home.lua camT_ / cam0_ / camLast_） */
+  private homeCam = { t: 0, cam0: null as null | { yaw: number; pitch: number }, last: null as null | { yaw: number; pitch: number } }
+  /** 读城市包：已读到的二进制、这一轮缺的 */
+  private bins = new Map<string, Uint8Array>()
+  private missing = new Set<string>()
+  /** 每帧逻辑耗时（ms）与性能统计 */
+  updateMs = 0
+  perf = { on: false, dts: [] as number[], logic: [] as number[], k: 0, t: 0, since: 0, worst1: 0, frames: 0, maxLogic: 0 }
+  /** 调试：假装按住出手 / 推摇杆 / 冻结 */
+  forceHeld = false
+  debugMove: [number, number] | null = null
+  frozen = false
+  impacts = 0
+
+  // ------------------------------------------------------------------ 界面状态（ui-glue.ts 拼成 UiView）
+  ui = {
+    briefSeq: 0,
+    briefSupply: null as { text: string; note: string; done?: boolean; remain: number; total: number } | null,
+    briefDaily: 0,
+    stamping: false,
+    resultSeq: 0,
+    result: null as null | { r: any; def: ContractDef; training: boolean; extra: { text: string; emph?: boolean }[] },
+    shop: { mode: 'shop' as 'shop' | 'catalog', openSeq: 0, rev: 0, tab: 'tools' as 'tools' | 'up', select: null as string | null, focus: null as string | null, seg: 0 },
+    boardSeq: 0,
+    boardRev: 0,
+    settingsSeq: 0,
+    settingsPage: null as any,
+    recordsSeq: 0,
+    recordsTab: 'records' as 'records' | 'titles',
+    recordsSelect: null as string | null,
+    shortId: null as string | null,
+    shortSeq: 0,
+    offer: null as OfferInfo | null,
+    pending: null as null | { id: string; name: string; icon: string; remain: number; total: number },
+    boost: null as BoostInfo | null,
+    boostLeft: 1,
+    cratesModal: false,
+    banner: null as null | { kind: string; text: string; remain?: number; total?: number },
+    daily: null as null | { title: string; sub: string },
+    group: null as string | null,
+    padEditing: false,
+    dev: false,
+  }
+
+  constructor(private deps: GameDeps) {
+    this.world = deps.world
+    this.isMobile = !!deps.mobile
+    this.player = new Player(this.walls)
+    this.tools = new Tools((tool, charge) => this.onImpact(tool, charge), tool => this.onSwing(tool))
+    this.site = new SiteSystem(this.world, this.walls, {
+      addBox: (a, b, c, d, tag) => this.player.addBox(a, b, c, d, tag),
+      removeBoxes: tag => this.player.removeBoxes(tag),
+      log: m => this.log(m),
+    })
+    this.blast = new BlastSystem(this.world)
+    this.grinder = new GrinderSystem(this.world)
+    this.propsGlue = new PropsGlue(this.world, {
+      addBox: (a, b, c, d, tag, y0, y1) => this.player.addBox(a, b, c, d, tag, y0, y1),
+      removeBoxes: tag => this.player.removeBoxes(tag),
+    })
+    this.adWeaponFx = new AdWeaponFx({
+      dust: (x, y, z, size, kind, vx, vy, vz) => Debris.spawnDust(x, y, z, size, kind, vx, vy, vz),
+      sound: (name, opts) => hooks.sfx(name, opts),
+    })
+    // 城市包数据：同步查表（Boot 预读 / node 同步读），没读到的记下来（ensureContractAssets 异步补读）
+    Synty.setLoader((dir, name) => {
+      const key = dir + '/' + name
+      const b = this.bins.get(key)
+      if (b) return b
+      const s = deps.syntySync ? deps.syntySync(dir, name) : null
+      if (s) { this.bins.set(key, s); return s }
+      this.missing.add(key)
+      return null
+    })
+    this.installHooks()
+    this.start()
+  }
+
+  log(msg: string) { if (this.deps.log) this.deps.log(msg) }
+
+  /** 规则层的副作用出口（hooks.ts）接到 HUD / 音效 / 埋点 / 镜头 */
+  private installHooks() {
+    setHooks({
+      toast: (text, kind, sec) => this.hud.showToast(text, kind, sec),
+      float: (pos, text, kind, size) => {
+        const p = pos ?? this.aheadPos(2.0)
+        this.hud.float(p, text, kind, size)
+      },
+      pulseCoins: () => this.hud.pulseCoins(),
+      sfx: (name, opts) => this.sfx(name, opts),
+      logEvent: (event, params) => { if (this.deps.logEvent) this.deps.logEvent(event, params) },
+      trauma: a => this.player.addTrauma(a),
+    })
+  }
+
+  sfx(name: string, opts?: { gain?: number; minGap?: number; pitch?: number }) {
+    if (this.deps.sfx) this.deps.sfx.play(name, opts)
+  }
+
+  vibrate(kind: 'light' | 'medium' | 'heavy') { if (this.deps.vibrate) this.deps.vibrate(kind) }
+
+  eye(): Vec3 { const e = this.player.eyePos(); return v(e[0], e[1], e[2]) }
+  aimDir(): Vec3 { const d = this.player.aimDir(); return v(d[0], d[1], d[2]) }
+  /** 准星前方 d 米 */
+  aheadPos(d: number): Vec3 {
+    const e = this.eye(), a = this.aimDir()
+    return v(e.x + a.x * d, e.y + a.y * d, e.z + a.z * d)
+  }
+
+  // ================================================================== 城市包数据（H5：按需异步读）
+  /** Boot 预读好的二进制直接塞进来（decor / proxy 整个目录开机读） */
+  putSynty(dir: 'bld' | 'decor' | 'proxy', name: string, bytes: Uint8Array) {
+    this.bins.set(dir + '/' + name, bytes)
+  }
+
+  private async fetchMissing(): Promise<boolean> {
+    const keys = [...this.missing]
+    this.missing.clear()
+    if (keys.length === 0 || !this.deps.syntyFetch) return false
+    let got = 0
+    await Promise.all(keys.map(async key => {
+      const [dir, name] = key.split('/') as ['bld' | 'decor' | 'proxy', string]
+      const b = await this.deps.syntyFetch!(dir, name)
+      if (b) { this.bins.set(key, b); got++ }
+    }))
+    return got > 0
+  }
+
+  /** 进单 / 回首页背景前把要用的楼型二进制读好（第三章起：地块里城市包楼的模型；第 1–20 单：试建一次蓝图看缺什么） */
+  async ensureContractAssets(id: string): Promise<void> {
+    const def = CONTRACTS[id]
+    if (!def) return
+    if (!this.deps.syntyFetch) return
+    if (def.level) {
+      const lv = LEVEL_BY_NO[def.level]
+      if (lv) {
+        for (const s of levelSiteSlots(lv)) if (s.model && !this.bins.has('bld/' + s.model)) this.missing.add('bld/' + s.model)
+      }
+      await this.fetchMissing()
+      return
+    }
+    if (!def.building) return
+    for (let round = 0; round < 6; round++) {
+      this.missing.clear()
+      const warn = console.warn
+      console.warn = () => {}
+      try { new Wall(this.buildingDef(def.building)) } catch { /* 缺数据时可能建不出来，下面补读后再试 */ } finally { console.warn = warn }
+      if (this.missing.size === 0) return
+      if (!(await this.fetchMissing())) return
+    }
+  }
+
+  private buildingDef(id: string) {
+    return getBuilding(id)
+  }
+
+  // ================================================================== 场景（≈ main.lua 第 127–276 行）
+  /** 切换昼夜光照（第五章 #77 夜班拆除为夜色 + 玩家头灯）≈ applyLighting */
+  applyLighting(isNight: boolean) {
+    this.world.setNight(isNight)
+  }
+
+  /** 离开大地块关卡：收起场地、粉碎机挪回街边 ≈ leaveLevel */
+  leaveLevel() {
+    if (levelSiteLoaded()) {
+      levelSiteUnload()
+      this.world.unloadScene('level')
+      propsClear()
+      this.grinder.moveTo(GRINDER_POS, GRINDER_YAW)
+      this.player.removeBoxes('grinder_site')
+      this.player.removeBoxes('level_decor')
+      this.applyLighting(false)
+    }
+    this.levelInfo = null
+  }
+
+  /** 装大地块关卡（第三至五章）：场地、片区（按栋激活）、活动范围、粉碎机、街边道具 ≈ loadLevelScene */
+  loadLevelScene(no: number): (LevelInfo & { loadMs?: number }) | null {
+    this.site.unload()
+    interiorReset()
+    propsClear()
+    this.player.removeBoxes('level_decor')
+    if (this.district.loaded()) this.district.unload()
+    const t0 = now()
+    const r = levelSiteLoad(no, State.contracts)
+    if (!r) return null
+    const info: LevelInfo & { loadMs?: number } = r.info
+    this.world.unloadScene('level')
+    this.world.loadScene(r.scene, 'level')
+    for (const c of r.scene.colliders) this.player.addBox(c.minx, c.minz, c.maxx, c.maxz, c.tag ?? 'level_decor')
+    this.district.load(info.list, 'level:' + no)
+    info.loadMs = now() - t0
+    this.player.setBounds(info.bounds[0], info.bounds[1], info.bounds[2], info.bounds[3])
+    // 粉碎机：关卡给几台摆几台（大地块每 40 米一台，最多 3 台），每台都挡人
+    this.grinder.setSites(info.crushers, 90)
+    this.player.removeBoxes('grinder_site')
+    for (let i = 0; i < this.grinder.siteCount(); i++) {
+      const [a, b, c, d] = this.grinder.siteFootprint(i)
+      this.player.addBox(a, b, c, d, 'grinder_site')
+    }
+    for (const p of levelSitePlaceProps(info)) propsSpawn(p.name, p.x, p.z, p.yaw)
+    this.applyLighting(info.level.special === 'night')
+    this.levelInfo = info
+    this.log(`[Level] #${no} ${info.level.name}：${info.list.length} 栋，进图 ${info.loadMs.toFixed(0)} ms`)
+    return info
+  }
+
+  /** 某一点脚下能落的最高面（地面 0 / 楼板 / 格子顶）≈ groundPoint */
+  groundPoint(x: number, z: number, yTop: number): number {
+    let best = 0.0
+    for (const w of this.walls) {
+      const t = w.topBelow(x - 0.1, z - 0.1, x + 0.1, z + 0.1, yTop, best)
+      if (t !== null && t > best) best = t
+    }
+    return best
+  }
+
+  /** 主楼摆室内废弃道具（换楼、重盖之后）≈ furnishMain */
+  furnishMain() {
+    interiorReset()
+    const m = this.site.main
+    if (m && m.skin) {
+      const n = furnish(m as any, m.skin.name)
+      this.log(`[Interior] ${m.skin.name} 摆了 ${n} 件室内道具`)
+    }
+  }
+
+  /** ≈ Street.PlaceProps：先清掉，再按街道清单摆 */
+  placeStreetProps() {
+    propsClear()
+    for (const p of streetProps()) propsSpawn(p.name, p.x, p.z, p.yaw)
+  }
+
+  /** ≈ CreateScene + Start() 里各系统的 Init（第 237–276、1862–1911 行） */
+  private start() {
+    // 街道
+    const street = streetBuild()
+    this.world.loadScene(street, 'street')
+    for (const c of street.colliders) this.player.addBox(c.minx, c.minz, c.maxx, c.maxz, c.tag ?? null)
+    this.applyLighting(false)
+    // 按栋激活
+    this.district.init(this.districtHost(), this.walls as unknown as DistrictWall[])
+    this.district.onActivate = (s, w) => {
+      const wall = w as unknown as Wall
+      Crates.onSlotActive(s.id, this.spotGrid(wall), wall.hasStairs === true)
+    }
+    // 粉碎机
+    this.grinder.build(GRINDER_POS, GRINDER_YAW)
+    const fp = this.grinder.footprint()
+    this.player.addBox(fp[0], fp[1], fp[2], fp[3])
+    this.player.setBounds(STREET_BOUNDS[0], STREET_BOUNDS[1], STREET_BOUNDS[2], STREET_BOUNDS[3])
+    this.player.teleport(PLAYER_START.x, PLAYER_START.z)
+    this.player.yaw = 0.0
+    this.player.pitch = 6.0
+    // 碎渣、坍塌、炸药
+    Debris.init(this.walls)
+    Collapse.init(this.walls)
+    Collapse.onImpact = (x, y, z, cells, speed) => this.onChunkImpact(x, y, z, cells, speed)
+    Collapse.onPlayerHit = () => this.onPlayerHit()
+    Collapse.onTopple = (x, z, dx, dz, L) => this.onToppleLanded(x, z, dx, dz, L)
+    Collapse.onSfx = (name, opts) => this.sfx(name, opts)
+    this.blast.onExplode = (x, y, z, nx, ny, nz) => this.onExplode(x, y, z, nx, ny, nz)
+    this.blast.onFinished = n => this.onBlastFinished(n)
+    // 分段起爆：每组炸完先结算塌落，下一组再炸
+    this.blast.onGroup = () => {
+      for (const w of this.blastDirty) this.settleStructure(w)
+      this.blastDirty.clear()
+    }
+    // 道具、室内、开箱
+    registerCrateDecor()
+    propsInit(this.propsGlue.propsHost())
+    propsSetGround((x, z, y) => this.groundPoint(x, z, y))
+    interiorSetGround((x, z, y) => this.groundPoint(x, z, y))
+    setPropsOnBreak((p, coins, pos) => this.onPropBreak(p, coins, pos))
+    setPropsOnClear(() => { Crates.onPropsCleared(); this.crateByProp.clear() })
+    this.installCratesUi()
+    this.installAdOffersUi()
+    // 工具
+    const cur = State.owned[State.tool] ? State.tool : Run.entry()
+    const curDef = State.toolDef(cur)
+    this.tools.equip(cur)
+    this.player.setVehicle(!!(curDef && curDef.vehicle))
+    // 粉碎机进账
+    this.grinder.onFeed = cells => Flow.onGrinderFeed(cells)
+    this.grinder.onPayout = (amount, crit, pos) => {
+      Flow.onGrinderPayout(amount)
+      if (crit > 1) {
+        this.hud.float(pos, `暴击×${crit} +${formatNum(amount)}`, 'rgb(255,120,60)', crit >= 5 ? 30 : 24)
+        if (crit >= 5) {
+          this.hud.showToast('粉碎机超级暴击 ×5！', GOLD, 1.8)
+          this.player.addTrauma(0.2)
+        }
+      } else {
+        this.hud.float(pos, '+' + formatNum(amount), GOLD, 20)
+      }
+    }
+    this.grinder.loopSfx = (name, gain) => (this.deps.sfx ? this.deps.sfx.loop(name, gain) : null)
+    // 新手训练场要用到的主流程接口（≈ V2.Training.Init）
+    Training.init({
+      isMobile: () => this.isMobile,
+      equip: id => this.equip(id),
+      grant: (id, doEquip) => {
+        // 训练场借工具：直接拥有（不花钱），要的话顺手换上
+        State.owned[id] = true
+        State.toolLv[id] = State.toolLv[id] || 1
+        if (doEquip) this.equip(id)
+        this.hud.showToast(`训练场借你用「${(State.toolDef(id) || { name: id }).name}」`, GOLD, 2.0)
+      },
+      resetUnstuck: () => { this.unstuckCd = 0.0 },
+      unstuckCount: () => this.unstuckCount,
+      grinderPos: () => this.grinder.labelPos(),
+      blastCount: () => this.blast.count(),
+      exit: () => this.exitTraining(),
+      walls: () => this.walls,
+      player: () => ({ x: this.player.x, y: this.player.y, z: this.player.z, grounded: this.player.grounded, vehicle: this.player.vehicle }),
+    })
+    // 弹窗：关掉时要做的事、✕ 返回来处
+    this.popups.onClosed = {
+      board: () => this.onBoardClose(),
+      home: () => this.onHomeClosed(),
+      shop: () => { this.ui.shop.focus = null; if (State.dirty) State.save() },
+      settings: () => { if (State.dirty) State.save() },
+      short: () => { this.ui.shortId = null },
+      crateOffer: () => { this.ui.offer = null },
+      brief: () => { this.ui.stamping = false },
+    }
+    this.popups.onReturn = origin => {
+      if (origin === 'home') this.openHome()
+      else if (origin === 'pause') this.openPause()
+    }
+  }
+
+  /** 开局：有中途存档就把那一单装好（首页上「继续施工」）；否则背景放进度所在的场地 ≈ Start() 末尾 */
+  async boot(): Promise<void> {
+    const [data] = Resume.read()
+    if (data && CONTRACTS[data.contract]) {
+      await this.ensureContractAssets(data.contract)
+      this.resumeContract(data)
+    } else {
+      await this.ensureContractAssets(Flow.homeBackdropContract())
+      this.loadHomeBackdrop()
+    }
+    this.openHome()
+  }
+
+  // ------------------------------------------------------------------ 按栋激活的引擎操作
+  private districtHost(): DistrictHost {
+    const w = this.world
+    return {
+      loadVariant: (m, vv) => Synty.loadVariant(m, vv),
+      loadSynty: m => Synty.load(m),
+      blueprint: (m, def) => Synty.blueprint(m, def),
+      newWall: bp => {
+        const wall = new Wall(bp)
+        w.addWall(wall, { deferMesh: true })
+        return wall as unknown as DistrictWall
+      },
+      applyChunk: (wall, _ch, mesh) => { if (mesh) w.applyChunk(wall as unknown as Wall, mesh as any) },
+      setWallEnabled: (wall, on) => w.setWallVisible(wall as unknown as Wall, on),
+      destroyWall: wall => w.removeWall(wall as unknown as Wall),
+      freezeWall: wall => w.freezeWall(wall as unknown as Wall),
+      placeProxy: (model, x, z, vv) => {
+        const p = Synty.proxyPlacement(model, x, z, vv)
+        return w.placeSynty({ kind: 'proxy', model, x: p.x, y: p.y, z: p.z, yaw: p.yaw, scale: p.scale, mirror: p.mirror, pal: p.pal, castShadows: true, group: 'district' })
+      },
+      placeGenProxy: (d, origin) => {
+        const mesh = Synty.skinMesh(d as any)
+        return mesh ? w.placeMesh(mesh, origin, true, 'district') : null
+      },
+      setNodeEnabled: (h, on) => { if (h) w.setVisible(h, on) },
+      removeNode: h => { if (h) w.remove(h) },
+      isSyntyLoaded: k => Synty.isLoaded(k),
+      releaseSynty: k => Synty.release(k),
+      log: m => this.log(m),
+    }
+  }
+
+  /** findSpots 读墙用的格子接口 */
+  spotGrid(w: Wall): SpotGrid {
+    return {
+      nx: w.nx, ny: w.ny, nz: w.nz, cell: w.cell, ox: w.ox, oy: w.oy, oz: w.oz,
+      solidAt: i => w.cellb[i] >= 4,
+      kindAt: w.kinds ? (i => w.kinds![i]) : undefined,
+      served: w.skin ? w.skin.served : undefined,
+      propOverlaps: (x0, y0, z0, x1, y1, z1) => {
+        for (const p of propsList) {
+          if (p.alive && p.maxx > x0 && p.minx < x1 && p.maxz > z0 && p.minz < z1 && p.maxy > y0 && p.miny < y1) return true
+        }
+        return false
+      },
+    }
+  }
+
+  private crateWallOf(w: Wall): CrateWall {
+    return {
+      protected: w.protected, district: !!w.district, total: w.total, vol: w.vol, nz: w.nz, label: w.label, hasStairs: w.hasStairs,
+      skin: w.skin ? { name: w.skin.name, regions: w.skin.regions as any, served: w.skin.served } : undefined,
+      grid: this.spotGrid(w),
+    }
+  }
+
+  // ------------------------------------------------------------------ 开箱的界面 / 外观出口（≈ Crates.Init(scene, opts) + CratePanel）
+  private installCratesUi() {
+    const g = this
+    Crates.ui = {
+      spawn(c: CrateInst) {
+        const p = propsSpawn('Crate_' + c.type, c.spot.x, c.spot.z, c.spot.yaw || 0, c.spot.y, true)
+        if (!p) return false
+        c.prop = p
+        g.crateByProp.set(p, c)
+        return true
+      },
+      remove(c: CrateInst) {
+        const p = c.prop as PropInst | undefined
+        if (p && p.alive) propsRemove(p)
+        if (p) g.crateByProp.delete(p)
+      },
+      dropFx(c: CrateInst) { g.propsGlue.dropFx(c.prop) },
+      spawnBubble(b: CrateBubble) {
+        const n = g.propsGlue.bubbleModel(b.kind, b.buff)
+        g.propsGlue.poseBubble(n, b.x, b.y, b.z, b.t)
+        const handle = g.world.addModel(n, 'world')
+        g.bubbleModels.set(b, { node: n, handle })
+      },
+      removeBubble(b: CrateBubble) {
+        const m = g.bubbleModels.get(b)
+        if (m) { g.world.remove(m.handle); g.bubbleModels.delete(b) }
+      },
+      showOffer(info: OfferInfo) {
+        g.ui.offer = info
+        g.popups.open('crateOffer')
+      },
+      hideOffer() { g.popups.close('crateOffer') },
+      isOfferOpen() { return g.popups.isOpen('crateOffer') },
+      setOfferRemain(sec: number) { if (g.ui.offer) g.ui.offer.remain = sec },
+      setPending(info) { g.ui.pending = info },
+      showBoost(info) { g.ui.boost = info; g.ui.boostLeft = 1 },
+      setBoostLeft(frac: number) { g.ui.boostLeft = frac },
+      setBuffs() { /* 界面每帧直接读 Buffs.list() */ },
+      setModal(on: boolean) { g.ui.cratesModal = on },
+      setBubbleLabel(pos, text) { g.hud.setLabel(6, pos, text, GOLD) },
+      grantTrial(id: string) {
+        State.setTrialTool(id)
+        if (State.isTrialTool(id)) g.equip(id)
+      },
+      ground: (x, z, yTop) => g.groundPoint(x, z, yTop),
+      isSupported(c: CrateInst) {
+        const p = c.prop as PropInst | undefined
+        if (!p) return true
+        // ≈ Crates.lua supported：大地块的楼按槽里现在那个查（冻结了不查）
+        let w: Wall | null = null
+        if (c.slotId !== undefined) {
+          const s = g.district.slots()[c.slotId - 1]
+          w = s && s.wall ? (s.wall as unknown as Wall) : null
+        } else if (c.wallIndex !== undefined) {
+          w = g.crateWalls[c.wallIndex - 1] || null
+        }
+        if (!w) return true
+        if (p.miny < w.oy + 0.05 && w.oy <= 0.01) return true // 落在地面上
+        const t = w.topBelow(p.minx + 0.12, p.minz + 0.12, p.maxx - 0.12, p.maxz - 0.12, p.miny + 0.05, p.miny - 0.35)
+        return t !== null
+      },
+      breakCrate(c: CrateInst) {
+        const p = c.prop as PropInst | undefined
+        if (p && p.alive) propsDamage(p, 999, 99, 0, 0)
+      },
+    }
+  }
+
+  /** 广告点位的界面出口（≈ Hud.SetAdBanner / HideOvertime / SetBriefSupply / RefreshShop、Home.SetDailyCrate / IsOpen） */
+  private installAdOffersUi() {
+    const g = this
+    AdOffers.ui = {
+      setAdBanner(kind, text, remain, total) {
+        g.ui.banner = kind ? { kind, text: text || '', remain, total } : null
+      },
+      hideOvertime() { g.popups.close('overtime') },
+      setBriefSupply(info, dailyNote) {
+        g.ui.briefSupply = info
+        g.ui.briefDaily = dailyNote
+      },
+      refreshShop() { g.ui.shop.rev++ },
+      setDailyCrate(info) { g.ui.daily = info },
+      homeOpen() { return g.popups.isOpen('home') },
+    }
+  }
+
+  // ================================================================== 小工具（≈ main.lua 第 278–387 行）
+  /** 砸得动这种材质的最便宜手持工具 ≈ hardestNeeded */
+  hardestNeeded(matKey: string): ToolDef {
+    const hard = CFG.Materials[matKey].hardness
+    for (const t of CFG.Tools as ToolDef[]) {
+      if (t.power >= hard && !t.vehicle && t.mode !== 'place' && t.id !== 'fist') return t
+    }
+    return CFG.Tools[CFG.Tools.length - 1]
+  }
+
+  /** 沿准星找最近命中的墙格 ≈ aimRay */
+  aimRay(range: number): { wall: Wall | null; t: number; x: number; y: number; z: number; nx: number; ny: number; nz: number } {
+    const eye = this.eye(), dir = this.aimDir()
+    let bestW: Wall | null = null, bestT = Infinity
+    let bx = 0, by = 0, bz = 0, bnx = 0, bny = 0, bnz = 0
+    for (const w of this.walls) {
+      const h = w.raycast(eye, dir, range)
+      if (h && h.t < bestT) {
+        bestW = w; bestT = h.t
+        bx = h.x; by = h.y; bz = h.z; bnx = h.nx; bny = h.ny; bnz = h.nz
+      }
+    }
+    return { wall: bestW, t: bestT, x: bx, y: by, z: bz, nx: bnx, ny: bny, nz: bnz }
+  }
+
+  /** ≈ checkAchievements（加 233 版称号） */
+  checkAchievements() {
+    this.announce(Achieve.check(), Records.checkTitles())
+  }
+
+  /** 新达成的成就、称号：提示 + 音效 */
+  announce(achievements: { name: string }[], titles: string[]) {
+    for (const a of achievements) {
+      // 每单一局：没有长期钱包，成就只记荣誉、不发金币
+      this.hud.showToast(`成就达成「${a.name}」`, GOLD, 2.8)
+      this.sfx('coin_ding', { minGap: 0.05 })
+    }
+    for (const id of titles) {
+      const t = TITLE_BY_ID[id]
+      if (t) this.hud.showTitle(t.name, t.icon)
+    }
+    if ((achievements.length > 0 || titles.length > 0)) { this.ui.boardRev++; Records.save() }
+  }
+
+  /** 碰坏保留建筑：计数 + 提示（限频）≈ hurtProtected */
+  hurtProtected(w: Wall, n: number) {
+    if (!w.protected || n <= 0) return
+    Contract.onProtectedDamage(n)
+    if (this.protectedToastTimer <= 0 && Contract.working()) {
+      const pen = Contract.def ? (Contract.def.penalty || 0) : 0
+      this.hud.showToast(`碰坏保留建筑了！每格扣 ${pen} 金币`, WARN, 1.8)
+      this.protectedToastTimer = 2.5
+    }
+  }
+
+  /** 被打掉的格子里有保险箱：掉现金 ≈ lootSafes */
+  lootSafes(w: Wall, cells: WallCellRef[]) {
+    let n = 0, fresh = 0, lx = 0.0, ly = 0.0, lz = 0.0
+    const R = this.random
+    for (const c of cells) {
+      if (c.mat !== 'safe') continue
+      n++
+      const p = w.cellCenter(c.x, c.y, c.z)
+      lx = p.x; ly = p.y; lz = p.z
+      let isFresh = true
+      for (const s of this.safesOpened) {
+        if (abs(s[0] - p.x) < 0.7 && abs(s[1] - p.y) < 0.7 && abs(s[2] - p.z) < 0.7) { isFresh = false; break }
+      }
+      if (isFresh) {
+        this.safesOpened.push([p.x, p.y, p.z])
+        fresh++
+        this.hud.showToast('撬开保险箱了！里面全是现金', GOLD, 2.0)
+        this.sfx('coin_ding', { minGap: 0.05 })
+      }
+      for (let k = 0; k < 2; k++) Debris.spawnCoin(p.x, p.y, p.z, (R() - 0.5) * 3, 2 + R() * 2, (R() - 0.5) * 3)
+    }
+    if (n === 0 && fresh === 0) return
+    const amount = Flow.onSafeCells(n, fresh, this.propCash)
+    if (amount > 0) this.hud.float(v(lx, ly + 0.4, lz), '现金 +' + formatNum(amount), GOLD, 24)
+  }
+
+  /** 打碎的格子变成碎渣：少量时逐格飞溅，大片时成堆落下 ≈ scatter */
+  scatter(w: Wall, cells: WallCellRef[], nx: number, ny: number, nz: number, power01: number, valueMul: number) {
+    const n = cells.length
+    if (n === 0) return
+    this.district.touch(w as unknown as DistrictWall)
+    const R = this.random
+    if (n > 28) {
+      Debris.collapse(w, cells, valueMul)
+      for (let k = 0; k < 10; k++) {
+        const c = cells[floor(R() * n)]
+        const p = w.cellCenter(c.x, c.y, c.z)
+        Debris.spawnChip(p.x, p.y, p.z, nx * 5 + (R() - 0.5) * 5, 2 + R() * 4, nz * 5 + (R() - 0.5) * 5,
+          0.06 + R() * 0.05, c.mat, c.tone, false)
+      }
+    } else {
+      for (const c of cells) Debris.breakCell(w, c, nx, ny, nz, power01, valueMul)
+    }
+  }
+
+  // ================================================================== 结构结算（≈ 第 389–475 行）
+  /** 主楼拆平（剩余很少）：残渣全部塌落 ≈ onMainCleared */
+  onMainCleared(w: Wall) {
+    w.cleared = true
+    const rest = w.crumbleAll()
+    Debris.collapse(w, rest, 1.0)
+    Flow.noteCells(rest.length * w.vol)
+    this.sfx('collapse_big', { minGap: 0.2 })
+    this.player.addTrauma(0.4)
+    this.vibrate('heavy')
+    if (Contract.working()) {
+      this.hud.showToast('整栋拆平了！把碎渣送进粉碎机，再收工结算', GOLD, 3.0)
+    } else if (Contract.state !== 'brief') {
+      this.hud.showToast('拆平了！工人 5 秒后照原样再盖一栋，接着拆', WHITE, 3.0)
+      this.freeRebuildWait = 5.0
+    }
+  }
+
+  /** 高塔（水塔）：支架某一层砸掉一半以上 → 从这一层起整体朝缺口一侧倒下 ≈ tryTopple */
+  tryTopple(w: Wall): boolean {
+    const tp = this.site.def && this.site.def.topple
+    if (!tp || this.toppleDone) return false
+    for (let y = tp.minY; y <= tp.maxY; y++) {
+      const ls = w.layerStats(y)
+      const n = ls.n
+      const baseN = (tp.layerBase && tp.layerBase[y]) || tp.ringCells
+      if (baseN > 0 && n < baseN * tp.ratio) {
+        this.toppleDone = true
+        const cells = w.takeAbove(y)
+        if (cells.length === 0) return true
+        Flow.noteCells(cells.length * w.vol)
+        let dx = tp.axisX - ls.cx, dz = tp.axisZ - ls.cz
+        const len = sqrt(dx * dx + dz * dz)
+        if (n === 0 || len < 0.35) {
+          Collapse.spawn(w, cells, 1.0)
+          Contract.onToppled('down')
+          this.hud.showToast('支架全砸断了——水塔原地塌了下来', WARN, 2.6)
+        } else {
+          // 接近正方向时吸附过去（玩家砸的切口不可能完全对称）
+          let ang = atan2(dx / len, dz / len) * DEG
+          const snap = floor(ang / 90 + 0.5) * 90
+          if (abs(ang - snap) < 15) ang = snap
+          dx = sin(ang / DEG); dz = cos(ang / DEG)
+          const rad = tp.radius ?? 4
+          const pivot = v(w.ox + (tp.axisX + dx * rad) * w.cell, w.oy + y * w.cell, w.oz + (tp.axisZ + dz * rad) * w.cell)
+          Collapse.topple(w, cells, pivot, { x: dx, z: dz }, 1.0)
+          this.hud.showToast('水塔开始倾倒了！', GOLD, 2.6)
+          this.slowmo = max(this.slowmo, 0.5)
+          this.player.addTrauma(0.3)
+        }
+        return true
+      }
+    }
+    return false
+  }
+
+  /** 打掉格子之后：倾倒判定 → 支撑力 → 塌落；返回塌落格子 ≈ settleStructure */
+  settleStructure(w: Wall): WallCellRef[] {
+    if (w === this.site.main && this.tryTopple(w)) {
+      if (!w.cleared && w.solid <= w.total * CFG.ClearThreshold) this.onMainCleared(w)
+      return []
+    }
+    const fallen = w.solveSupport()
+    if (fallen.length > 0) {
+      Training.noteFall(w.name, fallen.length)
+      Collapse.spawn(w, fallen, 1.0)
+      Flow.noteCells(fallen.length * w.vol)
+      Flow.noteCollapse(fallen.length)
+      this.hurtProtected(w, fallen.length)
+    }
+    if (w === this.site.main && !w.cleared && w.solid <= w.total * CFG.ClearThreshold) this.onMainCleared(w)
+    // 跨楼支撑：这栋塌了 / 被砸了，挂在它上面的连廊、桥面、塔楼跟着重算（只往下一层，防止来回递归）
+    if (fallen.length > 0 || w.attachChanged) {
+      for (const dep of this.district.dependentsOf(w as unknown as DistrictWall) as unknown as Wall[]) {
+        if (dep !== w && !dep._settling) {
+          dep._settling = true
+          this.settleStructure(dep)
+          dep._settling = false
+        }
+      }
+    }
+    return fallen
+  }
+
+  // ================================================================== 炸药（≈ 第 477–643 行）
+  dynamiteDef(): ToolDef {
+    return State.toolDef('dynamite') || CFG.Tools[CFG.Tools.length - 1]
+  }
+
+  /** 点火时按包扣炸药钱 ≈ payCharges */
+  payCharges(): string | null {
+    return Flow.payCharges(this.blast.count())
+  }
+
+  /** ≈ detonate */
+  detonate() {
+    if (this.blast.count() === 0 || this.blast.armed()) return
+    const costText = this.payCharges()
+    if (costText === null) return
+    const fuse = this.dynamiteDef().fuse
+    // 分段起爆单：点火时按贴的位置和编组判顺序（错了少一星，不判违约）
+    if (Contract.working() && Contract.special() === 'sequence' && this.seqTargets.length > 0) {
+      const [ok, why] = sequenceCheck(this.seqTargets, this.blast.charges())
+      if (!ok) Contract.seqWrong = true
+      this.hud.showToast((ok ? '顺序对了 · ' : ('顺序不对：' + why + ' · ')) + `${floor(fuse + 0.5)} 秒后起爆` + costText,
+        ok ? GOLD : WARN, 3.0)
+      this.blast.arm(fuse)
+      return
+    }
+    this.blast.arm(fuse)
+    this.hud.showToast(`点火！${floor(fuse + 0.5)} 秒后起爆——快退到安全距离！` + costText, WARN, 2.5)
+  }
+
+  /** 炸药换下一组（G / 顶栏「编组」）≈ cycleGroup */
+  cycleGroup() {
+    const g = this.blast.cycleGroup()
+    this.hud.showToast(`接下来贴的是第 ${g} 组（起爆时按组号从小到大一组组炸）`, WHITE, 1.6)
+  }
+
+  /** 承重：这一格上面压着几层 ≈ loadStoreys */
+  loadStoreys(w: Wall, x: number, y: number, z: number): number {
+    const sp = Contract.special()
+    if (w.protected || sp === 'topple' || sp === 'blast' || !w.skin) return 0
+    const L = CFG.Load
+    const s = w.loadAbove(x, y, z) / (L.storeyCells / w.cs) // 一层的格数随格子尺寸换算
+    if (s < L.minStoreys) return 0
+    // 没楼梯上不去的楼：只稍微硬一点，不要求换工具（不然玩家卡死）
+    if (!w.hasStairs) return min(1.4, s)
+    return min(L.maxStoreys, s)
+  }
+
+  /** 当前合同 / 模式是否允许使用并展示炸药 ≈ blastAllowed */
+  blastAllowed(): boolean { return Flow.blastAllowed() }
+
+  /** 承重带来的伤害倍率与工具档位折扣 ≈ loadPenalty */
+  loadPenalty(storeys: number, tool: ToolDef | null): [number, number] {
+    if (storeys <= 0) return [1.0, 0]
+    // 限时道具「无视承重」：手持工具不吃承重减伤、不降档（载具照旧）
+    if (Buffs.ignoreLoad() && !(tool && tool.vehicle)) return [1.0, 0]
+    if (tool && (tool.vehicle || tool.loadCap)) return [max(0.70, 1.0 / (1.0 + 0.12 * storeys)), 0]
+    const L = CFG.Load
+    return [1.0 / (1.0 + L.perStorey * storeys), storeys >= L.bumpStoreys ? 1 : 0]
+  }
+
+  /** ≈ placeCharge */
+  placeCharge(tool: ToolDef) {
+    // 爆破许可：只有定向爆破 / 分段起爆合同和自由拆能用炸药
+    if (!this.blastAllowed()) {
+      if (this.hardToastTimer <= 0) {
+        this.hud.showToast('这单没有爆破许可：炸药只在「定向爆破」「分段起爆」合同和自由拆出现', WARN, 2.2)
+        this.hardToastTimer = 2.5
+      }
+      return
+    }
+    if (this.blast.armed()) {
+      this.hud.showToast('已经点火了！快退开', WARN, 1.2)
+      return
+    }
+    const r = this.aimRay(tool.range)
+    if (!r.wall) {
+      this.hud.showToast('对准墙或柱子才能贴炸药', WARN, 1.2)
+      return
+    }
+    const price = Upkeep.packPrice()
+    if (!Flow.canPlaceCharge(this.blast.count() + 1)) return
+    const eye = this.eye(), dir = this.aimDir()
+    const pos = v(eye.x + dir.x * r.t, eye.y + dir.y * r.t, eye.z + dir.z * r.t)
+    if (this.blast.place(pos, v(r.nx, r.ny, r.nz), tool.maxCharges)) {
+      const grp = Contract.special() === 'sequence' ? `第 ${this.blast.group} 组 · ` : ''
+      const costNote = Buffs.freeUpkeep() ? '免耗材中，不收钱' : ('引爆时共扣 ' + formatNum(price * this.blast.count()))
+      this.hud.showToast(`${grp}贴好第 ${this.blast.count()} 包（${costNote}）· ${this.isMobile ? '贴完点「引爆」' : '贴完按 F 引爆'}`, WHITE, 1.4)
+      this.player.kickPitchBy(0.4)
+    } else {
+      this.hud.showToast(`最多贴 ${tool.maxCharges} 包，先引爆这一轮`, WARN, 1.4)
+    }
+  }
+
+  /** ≈ onExplode */
+  onExplode(x: number, y: number, z: number, nx: number, _ny: number, nz: number) {
+    const def = this.dynamiteDef()
+    this.district.wake(x, z, def.blastRadius + 3.0)
+    for (const w of this.walls.slice()) {
+      const r = w.applyDamage(x, y, z, def.blastRadius, def.blastDamage, 6, null, null, null, null)
+      if (r.destroyed.length > 0) {
+        this.scatter(w, r.destroyed, nx, 0.6, nz, 1.0, 1.0)
+        this.lootSafes(w, r.destroyed)
+        Flow.noteCells(r.destroyed.length * w.vol)
+        this.hurtProtected(w, r.destroyed.length)
+        this.blastDirty.add(w)
+      }
+    }
+    propsDamageSphere(x, y, z, def.blastRadius * 1.8, 30, 6)
+    const d = sqrt((x - this.player.x) ** 2 + (z - this.player.z) ** 2)
+    this.player.addTrauma(max(0.15, 0.95 - d / 18))
+    if (d < 18) this.vibrate(d < 8 ? 'heavy' : 'medium')
+    this.player.kickFov(6)
+    this.hitstop = max(this.hitstop, 0.06)
+    if (d < 3.2 && !this.player.stunned()) {
+      this.player.stunFor(CFG.Collapse.stunTime * State.stunMul())
+      Flow.noteStun()
+      this.hud.showToast('离炸点太近了！被震得头晕眼花', WARN, 2.0)
+    }
+  }
+
+  /** ≈ onBlastFinished */
+  onBlastFinished(n: number) {
+    for (const w of this.blastDirty) this.settleStructure(w)
+    this.blastDirty.clear()
+    this.blasted = true
+    Flow.noteBlast(n) // 含 Training.Note("blast")
+    this.site.hideChargeMarks()
+    this.slowmo = max(this.slowmo, 0.8)
+    this.hud.float(this.aheadPos(6), `${n} 包齐爆！`, GOLD, 30)
+    this.checkAchievements()
+  }
+
+  // ================================================================== 街边道具（≈ 第 645–669 行）
+  /** ≈ onPropBreak（箱子先交给 Crates.open） */
+  onPropBreak(p: PropInst, coins: number, pos: Vec3) {
+    if (p.def.crate) {
+      const c = this.crateByProp.get(p)
+      if (c) {
+        this.crateByProp.delete(p)
+        Crates.open(c, this.playerHit, { minx: p.minx, maxx: p.maxx, miny: p.miny, minz: p.minz, maxz: p.maxz })
+      }
+      return // 楼内开箱：箱子自己发奖
+    }
+    const label = p.def.label || '砸坏'
+    const got = Flow.onPropBreak(coins, this.propCash)
+    if (!this.propCash) {
+      // 这单以前接过 / 首页背景楼：道具只出碎件，不给现金（方案 1.3）
+      this.hud.float(pos, `${label} · 碎件`, WHITE, p.def.car ? 22 : 18)
+      this.player.addTrauma(p.def.car ? 0.25 : 0.1)
+      return
+    }
+    this.hud.float(pos, `${label} +${formatNum(got)}`, GOLD, p.def.car ? 26 : 20)
+    this.player.addTrauma(p.def.car ? 0.25 : 0.1)
+    if (p.def.car && this.propToastT <= 0) {
+      this.hud.showToast('车也砸了！碎件能卖钱，记得送粉碎机', GOLD, 2.0)
+      this.propToastT = 6.0
+    }
+  }
+
+  // ================================================================== 命中结算（≈ 第 676–992 行）
+  /** 电费 / 油费：打到东西才扣；付不起就这一下白挥 ≈ payUpkeep */
+  payUpkeep(tool: ToolDef, pos: Vec3 | null): boolean {
+    return Flow.payUpkeep(tool, pos)
+  }
+
+  /** 飞行弹道通用墙体射线（火箭弹与奇点坍缩弹）≈ projectileRay */
+  projectileRay(origin: V3T, dir: V3T, dist: number): { t: number; normal?: V3T } | null {
+    let bestT: number | null = null
+    let bestN: V3T | undefined
+    const o = v(origin[0], origin[1], origin[2]), d = v(dir[0], dir[1], dir[2])
+    for (const w of this.walls) {
+      const h = w.raycast(o, d, dist)
+      if (h && (bestT === null || h.t < bestT)) { bestT = h.t; bestN = [h.nx, h.ny, h.nz] }
+    }
+    return bestT === null ? null : { t: bestT, normal: bestN }
+  }
+
+  /** 范围爆破伤害（火箭弹 / 奇点坍缩弹共享）≈ applyRadialDemolish */
+  applyRadialDemolish(pos: V3T, normal: V3T, radius: number, damage: number, power: number, isUltimate: boolean) {
+    this.district.wake(pos[0], pos[2], radius + 4.0)
+    let totalGone = 0
+    for (const w of this.walls.slice()) {
+      const r = w.applyDamage(pos[0], pos[1], pos[2], radius, damage, power, null, null, null, null)
+      if (r.destroyed.length > 0) {
+        totalGone += r.destroyed.length
+        this.scatter(w, r.destroyed, normal[0], max(0.4, normal[1]), normal[2], isUltimate ? 1.3 : 1.0, 1.25)
+        this.lootSafes(w, r.destroyed)
+        Flow.noteCells(r.destroyed.length * w.vol)
+        this.hurtProtected(w, r.destroyed.length)
+        this.pendingSettle.add(w)
+      }
+    }
+    propsDamageSphere(pos[0], pos[1], pos[2], radius * 1.6, isUltimate ? 60 : 35, 6)
+    if (State.trialTool && State.tool === State.trialTool) {
+      Crates.noteTrialCells(totalGone)
+      Training.noteTrial(totalGone)
+    }
+    Flow.noteHit(totalGone)
+    if (totalGone > 0) {
+      this.combo = this.comboTimer > 0 ? this.combo + 1 : 1
+      this.comboTimer = CFG.Combo.window
+    }
+    this.player.addTrauma(isUltimate ? 0.78 : 0.52)
+    this.player.kickFov(isUltimate ? 8.0 : 4.5)
+    if (isUltimate) {
+      this.slowmo = max(this.slowmo, 0.28)
+      // 奇点坍缩顺带把周围碎渣吸向玩家
+      const eye = this.eye(), dir = this.aimDir()
+      Debris.pullCone(eye.x, eye.y, eye.z, dir.x, dir.y, dir.z, 38.0, 8.0, 36.0, 50, () => this.canSuck())
+    }
+  }
+
+  /** 神装「超载蓝焰拆楼炮」大招：10 秒 CD「奇点坍缩弹」≈ fireUltimate */
+  fireUltimate() {
+    const tool = this.tools.current() as ToolDef | null
+    if (!tool || tool.id !== 'ad_plasma') return
+    if (this.ultCd > 0) {
+      this.hud.showToast(`奇点坍缩弹充能中（还剩 ${ceil(this.ultCd)} 秒）`, WHITE, 1.2)
+      return
+    }
+    this.ultCd = tool.ultimateCd ?? 10.0
+    const eye = this.eye(), dir = this.aimDir()
+    const start = this.muzzleWorldPos() ?? v(eye.x + dir.x * 0.5, eye.y + dir.y * 0.5, eye.z + dir.z * 0.5)
+    this.sfx('whoosh', { gain: 1.0 })
+    this.player.kickPitchBy(1.8)
+    this.player.addTrauma(0.28)
+    const ultDmg = (tool.ultDamage ?? 85.0) * State.toolBoost(tool)[0] * Buffs.damageMul()
+    const ultR = tool.ultRadius ?? 4.6
+    this.adWeaponFx.launch('singularity', [start.x, start.y, start.z], [dir.x, dir.y, dir.z], 42.0,
+      (o, d, dist) => this.projectileRay(o, d, dist),
+      (pos, nrm) => this.applyRadialDemolish(pos, nrm, ultR, ultDmg, 6, true))
+    this.hud.showToast('奇点坍缩弹发射！', GOLD, 1.4)
+  }
+
+  /** 工具挥到位 / 连续出手的一拍 ≈ onImpact */
+  onImpact(tool: ToolDef, charge: number) {
+    this.impacts++
+    if (tool.mode === 'place') {
+      this.placeCharge(tool)
+      return
+    }
+    const R = this.random
+    if (tool.projectile === 'rocket') {
+      const eye = this.eye(), dir = this.aimDir()
+      const start = this.muzzleWorldPos() ?? v(eye.x + dir.x * 0.5, eye.y + dir.y * 0.5, eye.z + dir.z * 0.5)
+      this.sfx('whoosh', { gain: 1.0 })
+      this.player.kickPitchBy(1.4)
+      this.player.addTrauma(0.22)
+      if (!this.payUpkeep(tool, start)) return
+      const rocketDmg = tool.damage * State.damageMul() * State.toolBoost(tool)[0] * Buffs.damageMul()
+      this.adWeaponFx.launch('rocket', [start.x, start.y, start.z], [dir.x, dir.y, dir.z], tool.range ?? 32.0,
+        (o, d, dist) => this.projectileRay(o, d, dist),
+        (pos, nrm) => this.applyRadialDemolish(pos, nrm, tool.radius ?? 2.4, rocketDmg, tool.power ?? 6, false))
+      return
+    }
+    if (tool.mode === 'suck') {
+      if (!tool.autoCompress && State.bagFull()) {
+        if (!this.bagFullWarned) {
+          this.bagFullWarned = true
+          this.hud.showToast('渣土袋满了！先去粉碎机倒料', WARN, 1.8)
+        }
+        return
+      }
+      const eye = this.eye(), dir = this.aimDir()
+      const [pullMul, rangeMul] = State.vacBoost(tool)
+      const suckRange = (tool.range ?? 10.0) * rangeMul + (State.up.magnet || 0) * CFG.Player.magnetPerLevel
+      const allowSuck = tool.autoCompress ? () => true : () => this.canSuck()
+      const r = Debris.pullCone(eye.x, eye.y, eye.z, dir.x, dir.y, dir.z,
+        suckRange, tool.coneRadius ?? 2.4, tool.pullSpeed ?? 18.0, floor((tool.maxPull ?? 16) * pullMul + 0.5), allowSuck)
+      if (r.grabbed > 0 || r.active > 0) {
+        const mz = this.muzzleWorldPos() ?? v(eye.x + dir.x * 0.6, eye.y + dir.y * 0.6, eye.z + dir.z * 0.6)
+        if (!this.payUpkeep(tool, mz)) return
+        if (tool.shake && tool.shake > 0) this.player.addTrauma(tool.shake)
+      }
+      return
+    }
+    const auto = tool.mode === 'auto'
+    const [boostDmg, boostRadius, boostRange] = State.toolBoost(tool)
+    const hit = this.aimRay(tool.range + boostRange)
+    const wall = hit.wall
+    {
+      const eye0 = this.eye(), dir0 = this.aimDir()
+      const [prop, pt] = propsRaycast(eye0, dir0, tool.range + boostRange)
+      if (prop && (!wall || pt < hit.t)) {
+        const hp = v(eye0.x + dir0.x * pt, eye0.y + dir0.y * pt, eye0.z + dir0.z * pt)
+        if (!this.payUpkeep(tool, hp)) return
+        const chargeK0 = tool.charge ? charge : 0
+        let dmg = tool.damage * State.damageMul() * (1 + ((tool.chargeDamageMul ?? 1) - 1) * chargeK0) * boostDmg * Buffs.damageMul()
+        if (tool.vehicle) dmg *= 2
+        this.playerHit = true // 玩家亲手砸开的箱子：金色箱当场弹领取窗、道具气泡落在箱子原地
+        const [broke, weak] = propsDamage(prop, dmg, tool.power, dir0.x, dir0.z, tool.id)
+        this.playerHit = false
+        for (let k = 0; k < 4; k++) {
+          Debris.spawnChip(hp.x, hp.y, hp.z, -dir0.x * 3 + (R() - 0.5) * 3, 1 + R() * 2, -dir0.z * 3 + (R() - 0.5) * 3,
+            0.04, 'sheet', 1, weak || tool.sparks === true)
+        }
+        this.sfx('impact_metal', { gain: weak ? 0.5 : 0.8, minGap: auto ? 0.12 : 0.0 })
+        if (!auto) {
+          this.player.addTrauma(tool.shake * (broke ? 1.6 : 0.8))
+          this.hitstop = max(this.hitstop, tool.hitstop * (broke ? 1.5 : 1.0))
+          this.player.kickPitchBy(0.5)
+        }
+        if (weak && this.hardToastTimer <= 0) {
+          this.hud.showToast(Crates.hardText(prop.def.crate) || `${prop.def.label || '这个'}挺结实，换把更硬的家伙`, WARN, 1.6)
+          this.hardToastTimer = 2.5
+        }
+        return
+      }
+    }
+    if (!wall) {
+      if (!auto) {
+        this.sfx('whoosh', { gain: 0.5 + charge * 0.5 })
+        this.player.addTrauma(0.04)
+      }
+      return
+    }
+    const eye = this.eye(), dir = this.aimDir()
+    const t = hit.t, nx = hit.nx, ny = hit.ny, nz = hit.nz
+    const px = eye.x + dir.x * t, py = eye.y + dir.y * t, pz = eye.z + dir.z * t
+    if (!this.payUpkeep(tool, v(px, py, pz))) return
+    const cx = px - nx * 0.06, cy = py - ny * 0.06, cz = pz - nz * 0.06
+    const chargeK = tool.charge ? charge : 0
+    const radius = tool.radius * (1 + ((tool.chargeRadiusMul ?? 1) - 1) * chargeK) * boostRadius
+    let damage = tool.damage * State.damageMul() * (1 + ((tool.chargeDamageMul ?? 1) - 1) * chargeK) * boostDmg * Buffs.damageMul()
+    // 承重层：上面压着几层就硬几倍，基础工具压得多还要降档；重型机械无视降档直接破承重
+    const storeys = this.loadStoreys(wall, hit.x, hit.y, hit.z)
+    const [loadMul, powerDrop] = this.loadPenalty(storeys, tool)
+    damage *= loadMul
+
+    const res = wall.applyDamage(cx, cy, cz, radius, damage, tool.power - powerDrop, hit.x, hit.y, hit.z, tool.bonus)
+    const destroyed = res.destroyed, blocked = res.blocked, matKey = res.matKey
+    const nDestroyed = destroyed.length
+    Training.noteHit(wall.name, nDestroyed, blocked, matKey)
+    if (tool.vehicle) Training.noteVehicle(nDestroyed)
+    const matDef = CFG.Materials[matKey]
+
+    // 连击：有效命中才累加
+    if (nDestroyed > 0 || (res.damaged > 0 && !blocked && !auto)) {
+      this.combo = this.comboTimer > 0 ? this.combo + 1 : 1
+      this.comboTimer = CFG.Combo.window
+      Flow.noteCombo(this.combo)
+    }
+    const valueMul = 1.0 + min(this.combo * CFG.Combo.bonusPer, CFG.Combo.bonusMax)
+    const power01 = min(1.0, 0.25 + chargeK * 0.75 + (tool.power - 1) * 0.12)
+
+    this.scatter(wall, destroyed, nx, ny, nz, power01, valueMul)
+    this.lootSafes(wall, destroyed)
+    Flow.noteCells(nDestroyed * wall.vol)
+    Flow.noteHit(nDestroyed)
+    this.hurtProtected(wall, nDestroyed)
+    if (State.isTrialTool(tool.id)) {
+      Crates.noteTrialCells(nDestroyed)
+      Training.noteTrial(nDestroyed)
+    }
+
+    // 1m 超频脉冲破壁钻：枪口蓝电脉冲闪光；5m 超载蓝焰：扫射同时顺带强吸附近碎渣
+    if (tool.id === 'ad_pulse') {
+      this.adWeaponFx.pulseFlash([px + nx * 0.08, py + ny * 0.08, pz + nz * 0.08])
+    } else if (tool.autoSuck) {
+      Debris.pullCone(eye.x, eye.y, eye.z, dir.x, dir.y, dir.z, 26.0, 5.2, 30.0, 32, () => this.canSuck())
+    }
+    // 粉尘与碎屑（连续工具减量）
+    const tone = wall.tone(wall.index(hit.x, hit.y, hit.z))
+    if (!auto || R() < 0.35) {
+      Debris.spawnDust(px + nx * 0.1, py, pz + nz * 0.1, 0.5 + min(nDestroyed, 40) * 0.05 + chargeK * 0.8, matKey, nx * 0.8, 0.3, nz * 0.8)
+    }
+    let chips = blocked ? 5 : (2 + min(nDestroyed, 6))
+    if (auto) chips = tool.sparks ? 7 : 2
+    for (let k = 0; k < chips; k++) {
+      const spark = blocked || tool.sparks === true
+      Debris.spawnChip(px + nx * 0.05, py, pz + nz * 0.05,
+        nx * (2 + R() * 3) + (R() - 0.5) * 3, 1 + R() * 3, nz * (2 + R() * 3) + (R() - 0.5) * 3,
+        tool.sparks ? (0.04 + R() * 0.03) : (blocked ? 0.03 : (0.035 + R() * 0.04)), matKey, tone, spark)
+    }
+
+    // 失去支撑的部分整块塌下来 / 水塔倾倒
+    let fallen: WallCellRef[] = []
+    if (nDestroyed > 0) {
+      if (auto) this.pendingSettle.add(wall)
+      else fallen = this.settleStructure(wall)
+    }
+
+    // 手感反馈
+    if (blocked && nDestroyed === 0) {
+      this.sfx('impact_metal', { gain: auto ? 0.3 : 0.6, minGap: auto ? 0.15 : 0.0 })
+      if (!auto) {
+        this.sfx(matDef.sfx, { gain: 0.35 })
+        this.player.addTrauma(0.06)
+        this.hitstop = max(this.hitstop, 0.02)
+        this.tools.recoil()
+      }
+      this.weakTimer = 0.25
+      if (this.hardToastTimer <= 0) {
+        if (powerDrop > 0 && tool.power >= matDef.hardness) {
+          const tip = (State.owned.excavator || State.owned.longarm || State.owned.ball)
+            ? '换重型机械（挖掘机/长臂机/铁球车）或从顶层往下拆'
+            : '走楼梯从顶层往下拆（本段工具里有重型机械的话，卖渣攒钱在工具棚买）'
+          this.hud.showToast(`底层承重太厚（压着 ${floor(storeys + 0.5)} 层）：「${tool.name}」砸不动——${tip}`, WARN, 2.6)
+        } else {
+          const need = this.hardestNeeded(matKey)
+          this.hud.showToast(`${matDef.name}太硬了！要用「${need.name}」或重型机械`, WARN, 1.8)
+        }
+        this.hardToastTimer = 2.5
+      }
+    } else if (auto) {
+      this.sfx(matDef.sfx, { gain: 0.35, minGap: 0.1, pitch: 0.9 + R() * 0.2 })
+      this.player.addTrauma(tool.shake + min(nDestroyed, 6) * 0.004)
+      this.player.kickPitchBy(0.12)
+    } else {
+      this.sfx(matDef.sfx, { gain: 0.75 + chargeK * 0.3, pitch: 1.0 - chargeK * 0.2 })
+      if (tool.id === 'fist') this.sfx('body_hit', { gain: 0.5 })
+      if (tool.vehicle) this.sfx('rubble_fall', { gain: 0.6, minGap: 0.2 })
+      this.player.addTrauma(tool.shake * (1 + chargeK * 1.2) + min(nDestroyed, 10) * 0.008)
+      this.hitstop = max(this.hitstop, tool.hitstop * (1 + chargeK * 0.9))
+      this.player.kickPitchBy(0.6 + chargeK * 2.0)
+      if (chargeK > 0.6 || tool.vehicle) this.player.kickFov(4 + chargeK * 3)
+    }
+
+    // 第一次砸承重层：提示从上往下拆
+    if (storeys >= 1 && !this.loadTipShown && !(blocked && nDestroyed === 0)) {
+      this.loadTipShown = true
+      this.hud.showToast(`这是承重层，上面压着 ${floor(storeys + 0.5)} 层，砸着费劲（伤害 ÷${(1 / loadMul).toFixed(1)}）——上楼从上往下拆更快`, WHITE, 3.0)
+    }
+
+    if (fallen.length >= CFG.Collapse.shakeMinCells) {
+      const c = fallen[max(0, floor(fallen.length / 2) - 1)]
+      const fp = wall.cellCenter(c.x, c.y, c.z)
+      this.hud.float(fp, '要塌了！×' + fallen.length, WARN, 26)
+      this.player.addTrauma(0.15)
+      for (const cell of fallen) {
+        const p2 = wall.cellCenter(cell.x, cell.y, cell.z)
+        if (abs(p2.x - this.player.x) < 0.6 && abs(p2.z - this.player.z) < 0.6) {
+          this.hud.showToast('头顶要塌了！快跑！', WARN, 1.5)
+          break
+        }
+      }
+    } else if (fallen.length > 0) {
+      this.player.addTrauma(0.08)
+    }
+  }
+
+  /** ≈ onSwing */
+  onSwing(tool: ToolDef) {
+    if (tool.charge || tool.vehicle) this.sfx('whoosh', { gain: 0.7 })
+  }
+
+  // ================================================================== 坍塌回调（≈ 第 999–1061 行）
+  /** 塌下来的整块落地：砸坏落点附近的结构，按距离震屏 ≈ onChunkImpact */
+  onChunkImpact(x: number, y: number, z: number, cells: number, speed: number) {
+    this.district.wake(x, z, 4.0)
+    // 第三章定向倒塌：大块落地时记一笔，落够 400 格就判——六成以上落进黄区算倒对了
+    if (this.levelInfo && Contract.working() && Contract.special() === 'topple' && Contract.toppled === undefined && cells >= 6) {
+      this.toppleAll += cells
+      if (levelSiteInZone(x, z)) this.toppleIn += cells
+      if (this.toppleAll >= 400) {
+        const ok = this.toppleIn / this.toppleAll >= 0.6
+        Contract.onToppled(ok ? 'zone' : 'miss')
+        this.hud.showToast(ok ? '倒进黄色落区了！' : '倒偏了，大半没落进黄区', ok ? GOLD : WARN, 2.6)
+      }
+    }
+    const p = this.player
+    const dist = sqrt((x - p.x) ** 2 + (z - p.z) ** 2)
+    const near = max(0.0, 1.0 - dist / 18.0)
+    p.addTrauma(min(0.55, 0.08 + cells / 160) * near)
+    if (cells >= 40 && near > 0.4) this.hitstop = max(this.hitstop, 0.04)
+    const radius = min(1.3, 0.4 + sqrt(cells) * 0.07)
+    const damage = CFG.Collapse.crushBase + speed * CFG.Collapse.crushPerSpeed
+    propsDamageSphere(x, y + 0.5, z, radius + 0.8, damage * 2 + cells * 0.3, 4)
+    for (const w of this.walls.slice()) {
+      const r = w.applyDamage(x, y + 0.12, z, radius, damage, 3, null, null, null, null)
+      if (r.destroyed.length > 0) {
+        this.scatter(w, r.destroyed, 0, 1, 0, 0.4, 1.0)
+        this.lootSafes(w, r.destroyed)
+        Flow.noteCells(r.destroyed.length * w.vol)
+        this.hurtProtected(w, r.destroyed.length)
+        this.settleStructure(w)
+      }
+    }
+    if (cells >= 60) {
+      this.hud.float(v(x, y + 1.0, z), '轰塌！', GOLD, 28)
+      // 小规模坍塌给一点慢动作；整栋楼一起塌时保持正常速度
+      if (Collapse.count() < 16) this.slowmo = max(this.slowmo, 0.25)
+    }
+  }
+
+  /** ≈ onPlayerHit */
+  onPlayerHit() {
+    if (this.player.stunned()) return
+    this.player.stunFor(CFG.Collapse.stunTime * State.stunMul())
+    Flow.noteStun()
+    this.sfx('body_hit', { gain: 0.9 })
+    this.vibrate('medium')
+    this.hud.showToast('被砸中了！头晕眼花——别站在要塌的东西下面', WARN, 2.2)
+    this.combo = 0
+  }
+
+  /** 水塔倒地 ≈ onToppleLanded */
+  onToppleLanded(lx: number, lz: number, _dx: number, _dz: number, _L: number) {
+    const z = this.site.def && this.site.def.zone
+    if (z && lx >= z.x0 && lx <= z.x1 && lz >= z.z0 && lz <= z.z1) {
+      Contract.onToppled('zone')
+      Flow.noteToppleZone()
+      this.hud.showToast('漂亮！水塔正好倒进黄色区域', GOOD, 3.0)
+      this.hud.float(v(lx, 1.8, lz), '指哪倒哪！', GOLD, 30)
+    } else {
+      Contract.onToppled('miss')
+      this.hud.showToast('水塔倒偏了，没进黄色区域', WARN, 2.6)
+    }
+    this.player.addTrauma(0.6)
+    this.slowmo = max(this.slowmo, 0.4)
+    this.checkAchievements()
+  }
+
+  // ================================================================== 经济回调（≈ 第 1063–1085 行）
+  /** 渣土袋还装得下 ≈ canSuck */
+  canSuck(): boolean {
+    return State.bag.count + Debris.suckCount < State.bagCap()
+  }
+
+  /** ≈ onCollect */
+  onCollect(value: number, mat: string, cells: number) {
+    const tool = this.tools.current() as ToolDef | null
+    const r = Flow.onCollect(value, mat, cells, tool)
+    this.sfx('pickup_pop', { minGap: 0.045 })
+    if (r === 'compressed') return
+    if (State.bagFull() && !this.bagFullWarned) {
+      this.bagFullWarned = true
+      this.hud.showToast('渣土袋满了！去粉碎机倒料', WARN, 2.2)
+    }
+  }
+
+  /** 换车 / 下车时站的地方够不够大 ≈ roomForVehicle */
+  roomForVehicle(): boolean {
+    const r = CFG.Player.vehicleRadius
+    const p = this.player
+    for (const w of this.walls) {
+      if (w.overlapsAABB(p.x - r, 0.1, p.z - r, p.x + r, 2.0, p.z + r)) return false
+    }
+    return true
+  }
+
+  /** 换工具 ≈ equip */
+  equip(id: string) {
+    const def = State.toolDef(id)
+    if (!def) return
+    if (def.blastOnly) {
+      if (!this.blastAllowed()) return
+    } else if (!State.hasTool(id)) {
+      // 没有的工具：本段卖的才买（钱够直接买下换上，钱不够弹「金币不够」；第 4 档神装没试用过时不露面）
+      if (State.toolVisible(id)) this.tryBuyFromBar(id)
+      return
+    }
+    if (def.vehicle && !this.player.vehicle && !this.roomForVehicle()) {
+      this.hud.showToast(`这里太窄，${def.name}开不进来——先走到空地上`, WARN, 1.8)
+      return
+    }
+    if (State.tool !== id) this.prevTool = State.tool
+    State.tool = id
+    State.touchTool(id)
+    State.dirty = true
+    this.tools.equip(id)
+    this.player.setVehicle(def.vehicle === true)
+    this.sfx('ui_click')
+    if (def.vehicle) {
+      const how: Record<string, string> = { excavator: '直破高楼底层承重，抓斗一下一大片', longarm: '30 米高空直破承重，从楼顶到底层通吃', ball: '巨型铁球前后摆荡砸墙，离远点' }
+      this.hud.showToast(`开上${def.name}：${how[id] || '开干'}（换别的工具就下车）`, WHITE, 2.2)
+    } else if (def.mode === 'place') {
+      this.hud.showToast(this.isMobile ? '对准柱子贴炸药，贴完点「引爆」' : '对准柱子贴炸药（左键），贴完按 F 引爆', WHITE, 2.2)
+    } else if (def.mode === 'suck') {
+      const extra = def.autoCompress ? '，满袋自动压缩折现' : ''
+      this.hud.showToast(`${def.name}：对准渣土堆按住远程吸入（射程 ${floor((def.range ?? 0) + 0.5)} 米${extra}）`, WHITE, 2.2)
+    } else if ((def.grade || 1) >= 4) {
+      const tip = def.id === 'ad_plasma' ? (this.isMobile ? '按住发射蓝焰光束，点「奇点炮」放大招' : '按住发射蓝焰光束，按 Q 发射奇点坍缩弹')
+        : (def.id === 'ad_rocket' ? '32 米远程一炮轰穿承重墙' : '高频蓝电破墙，手持也能破承重')
+      const trial = State.isTrialTool(id) ? '（本单试用 · 免耗材）' : ''
+      this.hud.showToast(`神装「${def.name}」${trial}：${tip}`, GOLD, 2.2)
+    }
+  }
+
+  /** 买到以后（工具栏直接买 / 「金币不够」里看广告补齐差价）：换上 ≈ afterBarBuy 的场景那一半（规则那一半在 Flow.afterBarBuy） */
+  afterBarBuyEquip(id: string) {
+    // 买下时 State.tool 已经指向新工具；按手上实际拿的那把还原再走 equip：记住上一把、车辆要空地、换模型和提示
+    const cur = this.tools.current()
+    if (cur && cur.id !== id) State.tool = cur.id
+    this.equip(id)
+  }
+
+  /** 工具栏点没买的工具 / 按它的数字键：钱够直接买下并换上，钱不够弹「金币不够」≈ tryBuyFromBar */
+  tryBuyFromBar(id: string): boolean {
+    const r = Flow.tryBuyFromBar(id)
+    if (r === 'bought') {
+      this.afterBarBuyEquip(id)
+      return true
+    }
+    if (r === 'short') this.openShort(id)
+    return false
+  }
+
+  /** 循环音效：电锤 / 风镐 / 切割机 / 吸渣器按住时响，重型机械一直怠速 ≈ updateLoops */
+  updateLoops() {
+    const tool = this.tools.current() as ToolDef | null
+    let want: string | null = null
+    if (tool) {
+      if ((tool.mode === 'auto' || tool.mode === 'suck') && this.tools.isFiring()) want = tool.loop || null
+      else if (tool.vehicle) want = 'engine_loop'
+    }
+    if (want !== this.loopName) {
+      if (this.loopHandle) {
+        try { this.loopHandle.stop(0.12) } catch { /* 停不了也不影响 */ }
+      }
+      this.loopHandle = want && this.deps.sfx ? this.deps.sfx.loop(want, want === 'engine_loop' ? 0.35 : 0.6) : null
+      this.loopName = want
+    }
+  }
+
+  // ================================================================== 起点 / 脱困（≈ 第 1196–1260 行）
+  /** 把玩家放回本单起点，面朝主楼 ≈ placeAtStart */
+  placeAtStart(main: Wall | null) {
+    if (this.levelInfo) {
+      this.player.teleport(this.levelInfo.start.x, this.levelInfo.start.z, 0)
+      this.player.yaw = 0; this.player.pitch = 4.0
+      return
+    }
+    this.player.teleport(PLAYER_START.x, PLAYER_START.z)
+    main = main || this.site.main
+    if (main) {
+      const [x0, , z0, x1, , z1] = main.bounds()
+      this.player.yaw = atan2((x0 + x1) * 0.5 - this.player.x, (z0 + z1) * 0.5 - this.player.z) * DEG
+      this.player.pitch = main.ny * main.cell > 12 ? -6.0 : 4.0
+    }
+  }
+
+  /** 脱困：淡出一下回到本单起点；渣土袋、工具、工期都不变 ≈ unstuck */
+  unstuck(): boolean {
+    if (this.unstuckCd > 0) {
+      this.hud.showToast(`脱困冷却中（${ceil(this.unstuckCd)} 秒）`, WHITE, 1.2)
+      return false
+    }
+    this.unstuckCd = 5.0
+    this.stuckT = 0.0; this.embeddedT = 0.0
+    this.unstuckCount++
+    this.hud.fadeIn(0.35)
+    this.placeAtStart(null)
+    this.hud.flashUnstuck(0)
+    this.hud.showToast('回到起点了', WHITE, 1.2)
+    this.sfx('whoosh', { gain: 0.6 })
+    return true
+  }
+
+  /** 卡住检测 ≈ updateStuck */
+  updateStuck(dt: number, moving: boolean) {
+    this.unstuckCd = max(0, this.unstuckCd - dt)
+    this.stuckHintCd = max(0, this.stuckHintCd - dt)
+    const p = this.player
+    if (p.stunned()) { this.stuckT = 0.0; return }
+    const a = this.stuckAnchor
+    const dx = p.x - a[0], dz = p.z - a[1], dy = p.y - a[2]
+    if (!moving || dx * dx + dz * dz + dy * dy > 0.36) {
+      a[0] = p.x; a[1] = p.z; a[2] = p.y
+      this.stuckT = 0.0
+    } else {
+      this.stuckT += dt
+    }
+    if (p.embedded()) this.embeddedT += dt; else this.embeddedT = 0.0
+    if ((this.stuckT > 3.0 || this.embeddedT > 1.0) && this.stuckHintCd <= 0) {
+      this.stuckHintCd = 20.0
+      this.hud.flashUnstuck(4.0)
+      this.hud.showToast(this.isMobile ? '卡住了？点右上「脱困」回到起点' : '卡住了？按 R 或点右上「脱困」回到起点', WARN, 3.0)
+    }
+  }
+
+  // ================================================================== 合同流程（≈ 第 1262–1648 行）
+  /** 收回本单试用武器（结算、放弃、换单时）≈ reclaimTrial */
+  reclaimTrial() {
+    const id = State.trialTool
+    const t = Flow.reclaimTrial(() => this.roomForVehicle())
+    this.syncToolToState()
+    if (id && this.prevTool === id) this.prevTool = null
+    return t
+  }
+
+  /** 手里的模型 / 车跟 State.tool 对齐（规则层改了 State.tool 之后） */
+  private syncToolToState() {
+    const cur = this.tools.current()
+    if (!cur || cur.id !== State.tool) {
+      const fd = State.toolDef(State.tool)
+      this.tools.equip(State.tool)
+      this.player.setVehicle(!!(fd && fd.vehicle))
+    }
+  }
+
+  /** 接单 ≈ startContract(id, resuming)：resuming = 接着中途存档干（不卖袋子、不弹合同书） */
+  startContract(id: string, resuming = false) {
+    const def = CONTRACTS[id]
+    if (!def) return
+    const training = def.special === 'training'
+    this.resumeTimer = 0.0
+    if (resuming) {
+      // 接着中途存档干：没有合同书，直接把首页、合同板这些收起来
+      this.suppressBoardClose = true
+      this.popups.close('board')
+      this.suppressBoardClose = false
+      this.popups.close('home')
+      this.popups.close('pause')
+    }
+    this.popups.close('result')
+    this.popups.close('overtime')
+    this.adWeaponFx.clear()
+    if (this.popups.isOpen('shop')) this.popups.close('shop')
+    // 规则那一半：收训练卡、清补给条、放弃在干的单、收回试用 / 清道具 / 清本单广告次数、本单状态回到入门工具、耗材账清零
+    const id0 = State.trialTool
+    const prep = Flow.prepareContract(id, resuming)
+    if (id0 && this.prevTool === id0) this.prevTool = null
+    if (this.popups.isOpen('settings')) this.popups.close('settings')
+    this.blast.clear()
+    Collapse.clear()
+    Debris.clearAll()
+    this.toppleDone = false
+    this.blasted = false
+    this.safesOpened = []
+    this.blastDirty.clear()
+    this.pendingSettle.clear()
+    this.freeRebuildWait = -1.0
+    this.loadTipShown = false
+    this.combo = 0
+    this.forceHeld = false
+    this.prevTool = null
+    this.tools.equip(State.tool)
+    this.player.setVehicle(false)
+    this.toppleIn = 0.0; this.toppleAll = 0.0
+    this.seqTargets = []
+    let main: Wall | null = null
+    // 碎渣卖价系数：碎渣原价 × 系数 = 价款 × K（方案 1.1）
+    this.siteIncomeMul = prep.incomeMul
+    this.district.incomeMul = this.siteIncomeMul
+    this.propCash = prep.propCash
+    if (def.level) {
+      // 第三章起：一单是一整块地（多栋楼，按栋激活），合同按片区量
+      this.loadLevelScene(def.level)
+      this.placeAtStart(null)
+      if (def.special === 'sequence') this.seqTargets = sequenceTargets(this.district.slots())
+      // 楼内开箱：定计划，楼激活成格子楼时（District.onActivate）再摆
+      this.crateWalls = []
+      Crates.beginContract(def, { resuming, saved: this.resumeCrates, slots: this.district.slots() as any, cash: this.propCash })
+    } else {
+      if (this.district.loaded()) {
+        this.district.unload()
+        this.player.setBounds(STREET_BOUNDS[0], STREET_BOUNDS[1], STREET_BOUNDS[2], STREET_BOUNDS[3])
+      }
+      this.leaveLevel()
+      main = this.site.load(def.building!)
+      for (const w of this.walls) w.incomeMul = this.siteIncomeMul
+      this.placeStreetProps()
+      this.furnishMain()
+      this.setTrainMark(false)
+      // 楼内开箱：主楼 + 附楼当场摆（家具之后，避开家具）；小卖部原来的两个保险箱位置放保险柜；训练场箱子按站摆
+      this.crateWalls = training ? [] : this.walls.slice()
+      Crates.beginContract(def, {
+        resuming, saved: this.resumeCrates, walls: this.crateWalls.map(w => this.crateWallOf(w)), cash: this.propCash,
+        safeSpots: this.site.def && this.site.def.safes ? (this.site.def.safes as any) : undefined,
+      })
+      this.placeAtStart(main)
+    }
+    Contract.setup(id, main, def.level ? () => this.district.measure() : (training ? () => Training.measure() : null))
+    if (training) {
+      // 新手训练场：不弹合同书、不出开工补给、不占今日首单补给，直接开工
+      this.popups.close('brief')
+      this.popups.close('home')
+      this.popups.close('pause')
+      this.suppressBoardClose = true
+      this.popups.close('board')
+      this.suppressBoardClose = false
+      this.popups.resumePlay()
+      Flow.beginTraining()
+      this.setTrainMark(Training.showMoveMark())
+    } else if (!resuming) {
+      this.showBrief()
+      AdOffers.offerSupply() // 合同书上「开工补给」（广告 start_supply）+ 今日首单补给的提示
+    }
+  }
+
+  /** 训练场第 1 站的黄圈（≈ Training.lua buildMark / dropMark） */
+  private setTrainMark(on: boolean) {
+    if (on && !this.trainMark) {
+      const m = { x: -4.6, z: -3.4, r: 1.1 } // TrainYard.MOVE_MARK
+      const n = node('TrainMark')
+      const y = artColor(0.98, 0.78, 0.12, 0.9)
+      const r = m.r
+      part(n, 'Box', [m.x, 0.03, m.z - r], [r * 2, 0.03, 0.14], y)
+      part(n, 'Box', [m.x, 0.03, m.z + r], [r * 2, 0.03, 0.14], y)
+      part(n, 'Box', [m.x - r, 0.03, m.z], [0.14, 0.03, r * 2], y)
+      part(n, 'Box', [m.x + r, 0.03, m.z], [0.14, 0.03, r * 2], y)
+      part(n, 'Box', [m.x, 0.025, m.z], [r * 2, 0.02, r * 2], artAlpha(0.98, 0.80, 0.20, 0.25))
+      this.trainMark = this.world.addModel(n, 'world')
+    } else if (!on && this.trainMark) {
+      this.world.remove(this.trainMark)
+      this.trainMark = null
+    }
+  }
+
+  /** 存一份进行中合同的快照（每 60 秒、切后台、退出、验收前）≈ saveResume */
+  saveResume() {
+    if (!Contract.working() || !Contract.def) return
+    if (Contract.def.special === 'training') return // 新手训练场不存中途存档（退出重进从头练）
+    const ws = this.walls.filter(w => !w.district)
+    const piles: any[] = Debris.piles(16)
+    for (const p of Collapse.pendingDebris()) piles.push({ x: p.x, z: p.z, value: p.value, cells: p.cells, mat: 'brick' })
+    const ctx: any = {
+      walls: ws, player: { x: this.player.x, y: this.player.y, z: this.player.z, yaw: this.player.yaw, pitch: this.player.pitch, vehicle: this.player.vehicle },
+      charges: this.blast.snapshot(), piles, flags: { toppleDone: this.toppleDone, blasted: this.blasted },
+    }
+    if (this.district.loaded() && this.district.name) {
+      // 下标 0 基、可能有 0：编码时整体 +1（原版 1 基不会遇到差值 0 被丢的问题）
+      ctx.district = { name: this.district.name, slots: this.district.snapshotSlots(list => encodeIndices(list.map(i => i + 1))) }
+    }
+    const data = Resume.buildSave(ctx)
+    if (Resume.write(data)) State.save()
+    this.resumeTimer = 0.0
+  }
+
+  /** 接着中途存档干：重新装场地 → 把已拆的格子拆掉 → 合同、玩家、炸药、碎渣堆复原 ≈ resumeContract */
+  resumeContract(data: any) {
+    this.resumeCrates = data.crates && typeof data.crates === 'object' ? data.crates : null
+    this.startContract(data.contract, true)
+    this.resumeCrates = null
+    Contract.begin()
+    const dn = data.district && typeof data.district === 'object' ? data.district.name : null
+    if (typeof dn === 'string' && dn.startsWith('level:')) {
+      this.district.restoreSlots(data.district.slots, enc => decodeIndices(enc).map(i => i - 1)) // 关卡地块 startContract 已经装好了
+    }
+    let n = 0
+    for (const w of this.walls) {
+      const wd = data.walls ? data.walls[w.name] : null
+      if (wd && typeof wd.bits === 'string') n += applyWall(w, wd.bits)
+    }
+    restoreRules(data) // 合同计数、耗材、本单经济、试用武器、限时道具、本单广告次数
+    const p = data.player || {}
+    if (typeof p.x === 'number' && typeof p.z === 'number') {
+      this.player.teleport(p.x, p.z, p.y)
+      this.player.yaw = p.yaw ?? this.player.yaw
+      this.player.pitch = p.pitch ?? this.player.pitch
+    }
+    if (!State.hasTool(State.tool)) State.tool = Run.entry()
+    const tdef = State.toolDef(State.tool)
+    this.tools.equip(State.tool)
+    this.player.setVehicle(!!(tdef && tdef.vehicle))
+    for (const c of Array.isArray(data.charges) ? data.charges : []) {
+      this.blast.place(v(c.x, c.y, c.z), v(c.nx, c.ny, c.nz), this.dynamiteDef().maxCharges, Number(c.group) || undefined)
+    }
+    for (const pl of Array.isArray(data.piles) ? data.piles : []) {
+      const cells = Number(pl.cells) || 1
+      const mat = CFG.Materials[pl.mat] ? pl.mat : 'brick'
+      Debris.spawnPiece(pl.x, 0.4, pl.z, 0, 0, 0, min(0.62, 0.2 * (cells / 3) ** (1 / 3)), Number(pl.value) || 0, mat, 1, cells)
+    }
+    const f = data.flags || {}
+    this.toppleDone = f.toppleDone === true
+    this.blasted = f.blasted === true
+    this.hud.showToast(`接着上次的活继续 · 剩余工期 ${formatTime(Contract.timeLeft)}`, GOLD, 2.4)
+    this.log(`[Resume] ${data.contract}：复原已拆 ${n} 格、${(data.piles || []).length} 堆碎渣、${(data.charges || []).length} 包炸药`)
+  }
+
+  /** 合同书盖章：开工 ≈ beginContract */
+  beginContract() {
+    this.popups.close('brief')
+    this.popups.close('home')
+    this.popups.resumePlay()
+    Flow.beginContract() // 开工备用金、金色箱保底、今日首单补给、提示、新手提示
+  }
+
+  /** 收工结算 ≈ settleContract(reason) */
+  settleContract(reason: 'settle' | 'timeout') {
+    if (!Contract.working()) return
+    this.saveResume()
+    const def = Contract.def!
+    if (this.blast.count() > 0 && !this.blast.armed()) this.blast.clear()
+    const trial = State.trialTool
+    const out = Flow.settleContract(reason)
+    if (!out) return
+    this.syncToolToState()
+    if (trial && this.prevTool === trial) this.prevTool = null
+    this.forceHeld = false
+    this.showResult(out.result, def, out.training)
+    if (out.training) {
+      this.sfx('collapse_big', { gain: 0.35 })
+      this.setTrainMark(false)
+    } else {
+      this.sfx(out.result.met ? 'collapse_big' : 'impact_metal', { gain: out.result.met ? 0.35 : 0.6 })
+    }
+    this.announce(out.achievements, out.titles)
+  }
+
+  /** 「再承包一次」≈ restartContract */
+  async restartContract() {
+    const id = Contract.def ? Contract.def.id : 'shack'
+    await this.requestStart(id)
+  }
+
+  /** 验收单上「继续自由拆」≈ freeMode */
+  freeMode() {
+    this.popups.close('result')
+    this.popups.close('overtime')
+    this.adWeaponFx.clear()
+    Flow.enterFreeMode()
+    this.popups.resumePlay()
+  }
+
+  /** 首页背景：进度所在的场地，玩家站在起点看着它 ≈ loadHomeBackdrop */
+  loadHomeBackdrop() {
+    const bg = Flow.homeBackdropContract()
+    if (Contract.working() || Contract.state !== 'none') Contract.abandon()
+    this.blast.clear()
+    Collapse.clear()
+    Debris.clearAll()
+    if (this.district.loaded()) {
+      this.district.unload()
+      this.player.setBounds(STREET_BOUNDS[0], STREET_BOUNDS[1], STREET_BOUNDS[2], STREET_BOUNDS[3])
+    }
+    this.leaveLevel()
+    // 每单一局：离开原来的场地，本单状态清掉；背景楼上自由拆按那单的段给入门工具
+    const trial = State.trialTool
+    Flow.prepareHomeBackdrop()
+    if (trial && this.prevTool === trial) this.prevTool = null
+    this.prevTool = null
+    this.tools.equip(State.tool)
+    this.player.setVehicle(false)
+    const main = this.site.load(CONTRACTS[bg].building!)
+    // 首页背景这栋楼也按那单的系数卖渣；道具不给现金（方案 1.1 / 1.3）
+    this.siteIncomeMul = incomeMul(CONTRACTS[bg])
+    for (const w of this.walls) w.incomeMul = this.siteIncomeMul
+    this.propCash = false
+    this.placeStreetProps()
+    this.furnishMain()
+    this.placeAtStart(main)
+    this.setTrainMark(false)
+    this.freeRebuildWait = -1.0
+    Contract.abandon()
+  }
+
+  /** ≈ toggleBoard */
+  toggleBoard() {
+    if (this.popups.isOpen('board')) {
+      this.popups.close('board')
+    } else {
+      this.popups.close('result')
+      this.popups.close('overtime')
+      this.adWeaponFx.clear()
+      AdOffers.resetContract()
+      this.openBoard()
+    }
+  }
+
+  /** 合同板上点了一单 ≈ onBoardPick */
+  async onBoardPick(id: string) {
+    if (Flow.boardPick(id) === 'confirm') return
+    await this.requestStart(id)
+  }
+
+  /** 合同板关了 ≈ onBoardClose */
+  onBoardClose() {
+    if (this.suppressBoardClose) return
+    // 被别的面板顶掉、或者要回首页 / 暂停菜单：不切自由拆
+    if (this.popups.isSilentClose() || this.popups.origin() !== null) return
+    // 看了合同书点「再想想」回到合同板、又直接关掉：这单不接，就在这栋楼上自由拆
+    const declined = Contract.state === 'brief' && !this.popups.isOpen('brief')
+    if (Contract.state === 'none' || Contract.state === 'done' || declined) {
+      Contract.free()
+      this.hud.showToast(this.isMobile ? '自由拆：没有工期，随便拆。「暂停」→「合同板」随时接活' : '自由拆：没有工期，随便拆。按 C 打开合同板接活', WHITE, 2.4)
+    }
+  }
+
+  /** 读好楼型数据再接单（H5：楼型二进制按需读；读的时候提示一下） */
+  async requestStart(id: string, resumingData?: any) {
+    await this.ensureContractAssets(id)
+    if (resumingData) this.resumeContract(resumingData)
+    else this.startContract(id)
+  }
+
+  /** 新手训练场退出：回首页背景 ≈ Training ctx.exit */
+  async exitTraining() {
+    await this.ensureContractAssets(Flow.homeBackdropContract())
+    this.loadHomeBackdrop()
+    this.openHome()
+  }
+
+  /** 首页「新手教程」：进训练场。正在练 → 接着练；正在干别的单 → 再点一次才放弃它 ≈ Home onTraining */
+  async onHomeTraining() {
+    if (Contract.working() && Contract.def) {
+      if (Contract.def.special === 'training') {
+        this.popups.close('home')
+        this.popups.resumePlay()
+        return
+      }
+      if (this.trainPendingT <= 0) {
+        this.trainPendingT = 3.0
+        this.hud.showToast('正在干「' + Contract.def.name + '」——再点一次就放弃它，去新手训练', WARN, 3.0)
+        return
+      }
+    }
+    this.trainPendingT = 0
+    await this.requestStart('training')
+  }
+
+  // ================================================================== 弹窗（≈ Hud.ShowBrief / ShowResult / ShowOvertime、Board / Home / Pause / Shop / Settings …）
+  showBrief() {
+    this.ui.briefSeq++
+    this.ui.stamping = false
+    this.popups.open('brief')
+  }
+  /** 「再想想」≈ Hud.BriefBack：回合同板 */
+  briefBack() {
+    if (!this.popups.isOpen('brief') || this.ui.stamping) return
+    this.openBoard()
+    if (this.popups.isOpen('brief')) this.popups.close('brief')
+  }
+  showResult(r: any, def: ContractDef, training: boolean) {
+    this.ui.resultSeq++
+    this.ui.result = { r, def, training, extra: [] }
+    this.popups.open('result')
+  }
+  showOvertime() { this.popups.open('overtime') }
+  openBoard() {
+    this.ui.boardSeq++
+    this.popups.open('board')
+  }
+  openHome() {
+    const was = this.popups.isOpen('home')
+    this.popups.open('home')
+    AdOffers.refreshHome()
+    if (!was) {
+      this.homeCam.t = 0
+      this.homeCam.cam0 = { yaw: this.player.yaw, pitch: this.player.pitch }
+      this.homeCam.last = null
+      this.hud.labelsHidden = true
+      this.tools.setHidden(true)
+    }
+  }
+  private onHomeClosed() {
+    const p = this.player, hc = this.homeCam
+    if (hc.cam0 && hc.last && p.yaw === hc.last.yaw && p.pitch === hc.last.pitch) {
+      p.yaw = hc.cam0.yaw; p.pitch = hc.cam0.pitch
+    }
+    hc.cam0 = null
+    hc.last = null
+    this.hud.labelsHidden = false
+    this.tools.setHidden(false)
+  }
+  /** 首页镜头慢摇 ≈ Home.Update */
+  private homeUpdate(dt: number) {
+    const hc = this.homeCam, p = this.player
+    if (!this.popups.isOpen('home') || !hc.cam0) return
+    hc.t += dt
+    if (hc.last && (p.yaw !== hc.last.yaw || p.pitch !== hc.last.pitch)) {
+      hc.cam0 = { yaw: p.yaw, pitch: p.pitch }
+      hc.t = 0
+    }
+    p.yaw = hc.cam0.yaw + sin(hc.t * 0.16) * 9.0
+    p.pitch = hc.cam0.pitch + sin(hc.t * 0.11) * 1.5
+    hc.last = { yaw: p.yaw, pitch: p.pitch }
+  }
+  openPause() { this.popups.open('pause') }
+  closePause() { this.popups.close('pause'); this.popups.resumePlay() }
+  /** 工具棚（opts.tool：从工具栏点没买的工具进来，买到就关）≈ Shop.Open */
+  openShop(opts: { tab?: 'tools' | 'up'; tool?: string | null; select?: string | null } = {}) {
+    const s = this.ui.shop
+    s.mode = 'shop'
+    s.openSeq++
+    s.tab = opts.tab === 'up' && !opts.tool ? 'up' : 'tools'
+    s.select = opts.tool || opts.select || null
+    s.focus = opts.tool || null
+    this.popups.open('shop')
+  }
+  /** 首页「工具图鉴」≈ Shop.OpenCatalog */
+  openCatalog(seg?: number) {
+    const s = this.ui.shop
+    s.mode = 'catalog'
+    s.openSeq++
+    s.focus = null
+    s.select = null
+    s.seg = seg ?? (Run.windowIndex() - 1)
+    this.popups.open('shop')
+  }
+  closeShop() { this.popups.close('shop') }
+  openSettings(page?: any) { this.ui.settingsSeq++; this.ui.settingsPage = page ?? null; this.popups.open('settings') }
+  openAchieve() { this.popups.open('achieve') }
+  openRecords(select?: string | null, tab?: 'records' | 'titles') {
+    this.ui.recordsSeq++
+    this.ui.recordsSelect = select ?? null
+    this.ui.recordsTab = tab ?? 'records'
+    this.popups.open('records')
+  }
+  /** 「金币不够」≈ ShortPanel.Open */
+  openShort(id: string) {
+    if (!Flow.shortInfo(id)) return
+    this.ui.shortId = id
+    this.ui.shortSeq++
+    this.popups.open('short')
+  }
+
+  /** 弹窗 ✕（≈ 各面板 onClose：工具棚 / 合同板 / 设置 / 成就 / 成绩 → Theme.Back；暂停 → 继续；金色箱 → 稍后再领；超时 → 违约结算） */
+  closePopup(p: PopupName) {
+    switch (p) {
+      case 'pause': this.closePause(); break
+      case 'brief': this.briefBack(); break
+      case 'result': this.popups.close('result'); break
+      case 'overtime': this.popups.close('overtime'); this.settleContract('timeout'); break
+      case 'crateOffer': Crates.laterOffer(); break
+      case 'short': this.popups.close('short'); break
+      case 'home': this.popups.close('home'); break
+      default:
+        this.popups.close(p)
+        this.popups.back(p)
+    }
+  }
+
+  /** 「切换」：换回上一把；没有就换下一把当前可用的工具 ≈ swapTool */
+  swapTool() {
+    const cur = State.tool
+    const allowBlast = this.blastAllowed()
+    const usable = (id: string | null) => {
+      if (!id) return false
+      if (id === 'dynamite') return allowBlast
+      return State.hasTool(id)
+    }
+    let target: string | null = this.prevTool
+    if (!target || target === cur || !usable(target)) {
+      target = null
+      const list: string[] = []
+      let idx = 0
+      for (const def of CFG.Tools as ToolDef[]) {
+        if (usable(def.id)) {
+          list.push(def.id)
+          if (def.id === cur) idx = list.length - 1
+        }
+      }
+      if (list.length > 1) target = list[(idx + 1) % list.length]
+    }
+    if (target) this.equip(target)
+  }
+
+  /** 有弹窗（≈ Hud.IsModalOpen） */
+  isModal(): boolean { return this.popups.anyOpen() }
+
+  /** 键盘 ≈ HandleKeys；toolbar = 底部工具栏顺序（数字键 1–9） */
+  handleKeys(keys: Set<string>, toolbar: string[]) {
+    const modal = this.isModal()
+    if (!modal) {
+      for (let i = 1; i <= 9; i++) if (keys.has(String(i)) && toolbar[i - 1]) this.equip(toolbar[i - 1])
+      if (keys.has('f')) this.detonate()
+      if (keys.has('q')) this.fireUltimate()
+      if (keys.has('g') && State.tool === 'dynamite') this.cycleGroup()
+      if (keys.has(' ')) this.player.requestJump()
+      if (keys.has('r')) this.unstuck()
+      if (keys.has('e')) Crates.onInteractKey() // 开箱加倍 / 打开待领武器
+    }
+    if (keys.has('b') || keys.has('tab')) {
+      if (this.popups.isOpen('shop')) {
+        this.popups.close('shop')
+        this.popups.back('shop')
+      } else if (!modal) {
+        this.openShop()
+      }
+    }
+    if (keys.has('c') && (!modal || this.popups.isOpen('board'))) this.toggleBoard()
+    if (keys.has('p')) {
+      if (this.popups.isOpen('pause')) this.closePause()
+      else if (!modal) this.openPause()
+    }
+    if (keys.has('escape')) {
+      // Esc = 面板右上的 ✕；什么都没开时打开暂停菜单
+      const top = this.popups.top()
+      if (this.ui.padEditing) { this.ui.padEditing = false; if (this.onPadEditEscape) this.onPadEditEscape() }
+      else if (top && top !== 'home') this.closePopup(top)
+      else if (!top && !modal) this.openPause()
+    }
+  }
+
+  // ================================================================== 合同条上的特殊条件（≈ 第 1799–1859 行 specialStatus）
+  /** 合同条特殊说明要读的场景状态（拼字在 views.ts contractSpecial / contractBarView） */
+  specialScene() {
+    return {
+      mobile: this.isMobile, blastCount: this.blast.count(), blastArmed: this.blast.armed(), blastFuse: this.blast.fuse,
+      maxCharges: this.dynamiteDef().maxCharges, blasted: this.blasted, group: this.blast.group, groupCounts: this.blast.groupCounts(),
+      maxGroup: this.blast.MAXGROUP, seqOrder: this.seqTargets.length > 0 ? sequenceDescribe(this.seqTargets) : '',
+      toppleIn: this.toppleIn, toppleAll: this.toppleAll, toppleCount: Collapse.toppleCount(),
+    }
+  }
+
+  /** 底部提示要读的场景状态（≈ 第 2735–2749 行；拼字在 views.ts hudHint） */
+  hintScene() {
+    return { inRange: this.inRangeNow, stunned: this.player.stunned(), blastArmed: this.blast.armed(), mobile: this.isMobile, modal: this.isModal() }
+  }
+
+  // ================================================================== 第一人称手持模型（≈ Tools.lua 的节点部分）
+  private viewModel(id: string): ViewModelInst | null {
+    let vm = this.viewModels.get(id)
+    if (vm) return vm
+    const b = VIEWMODEL_BUILDERS[id]
+    if (!b) return null
+    const holder = node('ViewModel')
+    const model = b(holder, palette())
+    if (id === 'sledge') model.scale = [0.72, 0.72, 0.72]
+    const handle = this.world.addModel(holder, 'camera')
+    vm = { holder, model, handle, muzzle: pathTo(holder, 'muzzle') }
+    this.viewModels.set(id, vm)
+    return vm
+  }
+
+  private syncViewModel() {
+    const cur = this.tools.current()
+    for (const [id, vm] of this.viewModels) {
+      const on = !!cur && cur.id === id && !this.tools.hidden
+      this.world.setVisible(vm.handle, on)
+    }
+    if (!cur || this.tools.hidden) return
+    const vm = this.viewModel(cur.id)
+    if (!vm) return
+    this.world.setVisible(vm.handle, true)
+    poseViewModel(vm.holder, vm.model, cur, this.tools.pose)
+    this.world.updateModel(vm.handle, vm.holder)
+  }
+
+  /** 炮口 / 吸口的世界坐标（≈ Tools.MuzzleWorldPos：当前工具模型里的 muzzle 节点） */
+  muzzleWorldPos(): Vec3 | null {
+    const cur = this.tools.current()
+    if (!cur) return null
+    const vm = this.viewModel(cur.id)
+    if (!vm || !vm.muzzle) return null
+    poseViewModel(vm.holder, vm.model, cur, this.tools.pose)
+    // 从叶到根：v = 位置 + 旋转 ·（缩放 × v）
+    let p = new MVec3(0, 0, 0)
+    for (let i = vm.muzzle.length - 1; i >= 0; i--) {
+      const n = vm.muzzle[i]
+      const s = new MVec3(p.x * n.scale[0], p.y * n.scale[1], p.z * n.scale[2])
+      p = new MVec3(n.position[0], n.position[1], n.position[2]).add(nodeQuat(n).rotate(s))
+    }
+    const c = this.lastCam
+    const q: Quat = euler(c.pitch, c.yaw, c.roll)
+    const w = q.rotate(p)
+    return v(c.x + w.x, c.y + w.y, c.z + w.z)
+  }
+
+  /** 激励武器的弹体 / 爆炸模型：按 id 建、摆、收（光束 / 脉冲闪光走 drawFx） */
+  private syncAdWeaponFx() {
+    const fx = this.adWeaponFx
+    const B = fx.beam
+    this.world.drawFx('adfx', [B.core, B.outer, B.hitOrb, ...B.rings, fx.pulse])
+    const seenP = new Set<number>()
+    for (const p of fx.projectiles) {
+      seenP.add(p.id)
+      let h = this.adProj.get(p.id)
+      if (!h) { h = this.world.addModel(buildProjectile(p.kind), 'world'); this.adProj.set(p.id, h) }
+      this.world.placeModel(h, [p.pos.x, p.pos.y, p.pos.z], projectileQuat(p), null)
+    }
+    for (const [id, h] of this.adProj) if (!seenP.has(id)) { this.world.remove(h); this.adProj.delete(id) }
+    const seenB = new Set<number>()
+    for (const b of fx.bursts) {
+      seenB.add(b.id)
+      let e = this.adBursts.get(b.id)
+      if (!e) {
+        const n = buildBurst(b.violet)
+        n.position = [b.pos[0], b.pos[1], b.pos[2]]
+        e = { node: n, handle: this.world.addModel(n, 'world') }
+        this.adBursts.set(b.id, e)
+      }
+      const orb = findChild(e.node, 'Orb', false), wave = findChild(e.node, 'Wave', false)
+      if (orb) orb.scale = [b.orbScale[0], b.orbScale[1], b.orbScale[2]]
+      if (wave) wave.scale = [b.waveScale[0], b.waveScale[1], b.waveScale[2]]
+      this.world.updateModel(e.handle, e.node)
+    }
+    for (const [id, e] of this.adBursts) if (!seenB.has(id)) { this.world.remove(e.handle); this.adBursts.delete(id) }
+  }
+
+  // ================================================================== 每帧（≈ HandleUpdate / HandleUpdateInner 第 2402–2832 行）
+  /** toolbar = 底部工具栏顺序（ui-glue 给，数字键用） */
+  update(realDtIn: number, input: GameInput, toolbar: string[] = []) {
+    const t0 = now()
+    this.updateInner(realDtIn, input, toolbar)
+    this.updateMs = now() - t0
+    this.perfTick(min(realDtIn, 0.25))
+  }
+
+  private updateInner(realDtIn: number, input: GameInput, toolbar: string[]) {
+    const realDt = min(realDtIn, 0.05)
+    this.frame++
+    if (this.frozen) return
+
+    // 顿帧与慢动作
+    let scale = 1.0
+    if (this.hitstop > 0) {
+      this.hitstop -= realDt
+      scale = 0.05
+    } else if (this.slowmo > 0) {
+      this.slowmo -= realDt
+      scale = 0.35
+    }
+    const dt = realDt * scale
+    this.elapsed += realDt
+
+    this.handleKeys(input.keys, toolbar)
+    this.homeUpdate(realDt)
+    const modal = this.isModal()
+    this.trainPendingT = max(0, this.trainPendingT - realDt)
+    this.protectedToastTimer = max(0, this.protectedToastTimer - realDt)
+
+    // 视角（电脑鼠标 / 手机拖屏，Boot 已乘好灵敏度）
+    if (!modal && (input.dyaw || input.dpitch)) this.player.look(input.dyaw, input.dpitch)
+
+    // 移动
+    let mx = 0.0, mz = 0.0
+    if (!modal) { mx = input.mx; mz = input.mz }
+    if (this.debugMove) { mx = this.debugMove[0]; mz = this.debugMove[1] }
+    if (!modal && input.press && input.press.jump) this.player.requestJump()
+    this.player.speedMul = State.speedMul() * Buffs.moveMul() // 劳保鞋 × 加速卡
+    this.player.update(realDt * (this.hitstop > 0 ? 0.3 : 1.0), mx, mz)
+    this.district.update(realDt, this.player.x, this.player.z)
+    if (Contract.working()) {
+      this.resumeTimer += realDt
+      if (this.resumeTimer >= 60.0) this.saveResume()
+    }
+    this.updateStuck(realDt, !modal && abs(mx) + abs(mz) > 0.5)
+    if (this.player.landed > 0) {
+      this.hud.showToast(`从 ${this.player.landed.toFixed(1)} 米高摔下来，晕了一下`, WARN, 1.6)
+      this.sfx('rubble_fall', { gain: 0.6 })
+      this.player.landed = 0.0
+    }
+
+    // 出手（「连续」开着时自动出手：蓄力工具蓄满就松一下）
+    const curTool = this.tools.current() as ToolDef | null
+    let loopHeld = false
+    if (input.loopOn && curTool) {
+      if (curTool.mode === 'place') {
+        input.loopOn = false
+        if (this.onLoopOff) this.onLoopOff()
+        this.hud.showToast('贴炸药要一包一包对准贴，「连续」先关了', WHITE, 1.6)
+      } else if (curTool.charge) {
+        loopHeld = !(this.tools.isCharging() && this.tools.chargeLevel() >= 1)
+      } else {
+        loopHeld = true
+      }
+    }
+    const held = !modal && !this.player.stunned() && (input.fire || loopHeld || this.forceHeld)
+    if (!modal && input.press) {
+      if (input.press.swap) this.swapTool()
+      if (input.press.blast) this.detonate()
+    }
+    this.weakTimer = max(0, this.weakTimer - realDt)
+    this.hardToastTimer = max(0, this.hardToastTimer - realDt)
+    // 防穿模墙距探测：确保第一人称工具与重型机械绝不没入房屋模型
+    const clear = this.aimRay(2.5)
+    this.tools.setWallClearance(clear.wall ? clear.t : 10.0)
+    this.tools.update(dt * Buffs.swingMul(), held, this.player.bobAmount, this.player.bobPhase, this.weakTimer > 0) // 加速卡：出手 ×1.3
+    this.updateLoops()
+
+    // 连击计时
+    if (this.comboTimer > 0) {
+      this.comboTimer -= realDt
+      if (this.comboTimer <= 0) this.combo = 0
+    }
+
+    // 炸药、整块坍塌、水塔倾倒
+    this.blast.update(realDt)
+    Collapse.update(dt, this.player.x, this.player.y, this.player.z, CFG.Player.radius, CFG.Player.height)
+
+    // 连续工具攒下的支撑力结算
+    this.settleTimer += realDt
+    if (this.settleTimer >= 0.15 || !this.tools.isFiring()) {
+      this.settleTimer = 0.0
+      for (const w of [...this.pendingSettle]) {
+        this.pendingSettle.delete(w)
+        if (this.walls.includes(w)) this.settleStructure(w)
+      }
+    }
+    this.propToastT = max(0, this.propToastT - realDt)
+    propsUpdate(dt)
+    interiorUpdate(dt)
+    const eye = this.eye(), dirv = this.aimDir()
+    Crates.update(realDt, modal, {
+      player: v(this.player.x, this.player.y, this.player.z), eye, dir: dirv,
+      rayWall: range => { const r = this.aimRay(range); return r.wall ? r.t : undefined },
+    })
+    this.propsGlue.animate(realDt)
+    for (const [b, m] of this.bubbleModels) {
+      this.propsGlue.poseBubble(m.node, b.x, b.y, b.z, b.t)
+      this.world.updateModel(m.handle, m.node)
+    }
+
+    this.ultCd = max(0.0, this.ultCd - realDt)
+
+    // 5m 超载蓝焰等离子光束 & 飞行弹道更新
+    const plasmaActive = !!curTool && curTool.id === 'ad_plasma' && this.tools.isFiring()
+    if (plasmaActive) {
+      const mzp = this.muzzleWorldPos() ?? this.aheadPos(0.4)
+      const bt = this.aimRay(curTool!.range ?? 36.0)
+      const endPos = this.aheadPos(bt.wall ? bt.t : (curTool!.range ?? 36.0))
+      this.adWeaponFx.setPlasmaBeam(true, [mzp.x, mzp.y, mzp.z], [endPos.x, endPos.y, endPos.z])
+    } else {
+      this.adWeaponFx.setPlasmaBeam(false, null, null)
+    }
+    this.adWeaponFx.update(dt)
+    this.syncAdWeaponFx()
+
+    // 碎渣与吸附（吸渣器开火时开启 3D 负压旋风并把碎渣直接拉进吸口）
+    const vacActive = !!curTool && curTool.mode === 'suck' && this.tools.isFiring() && (curTool.autoCompress || !State.bagFull())
+    const muzzlePos = vacActive ? this.muzzleWorldPos() : null
+    if (vacActive && muzzlePos) {
+      const vacRange = (curTool!.range ?? 10.0) * State.vacBoost(curTool!)[1] + (State.up.magnet || 0) * CFG.Player.magnetPerLevel
+      const hr = this.aimRay(vacRange)
+      const visLen = hr.wall ? max(0.35, hr.t - 0.15) : vacRange
+      this.vacuumFx.update(realDt, true, curTool!.tier || 1, [muzzlePos.x, muzzlePos.y, muzzlePos.z], [dirv.x, dirv.y, dirv.z], visLen, curTool!.coneRadius ?? 2.4)
+    } else {
+      this.vacuumFx.update(realDt, false, 1, null, null, 0, 0)
+    }
+    this.world.drawFx('vacuum', this.vacuumFx.all())
+    // 强力磁吸：8 米内碎渣自动吸（和「吸渣范围」升级取大的）
+    Debris.update(dt, this.player.x, this.player.y, this.player.z, max(State.magnetR(), Buffs.magnetRange()),
+      () => this.canSuck(), (value, mat, cells) => this.onCollect(value, mat, cells), muzzlePos)
+    if (!State.bagFull()) this.bagFullWarned = false
+
+    // 倒料
+    const inRange = this.grinder.inRange(this.player.x, this.player.z)
+    if (inRange && State.bag.count > 0) {
+      this.depositAcc += realDt * CFG.Grinder.depositRate
+      const hop = this.grinder.hopperPos()
+      const R = this.random
+      while (this.depositAcc >= 1.0 && State.bag.count > 0) {
+        this.depositAcc -= 1.0
+        const [value, mat, cells] = State.takeFromBag()
+        const e2 = this.eye(), a2 = this.aimDir()
+        Debris.spawnFlyer(e2.x + a2.x * 0.7, e2.y - 0.75, e2.z + a2.z * 0.7,
+          v(hop.x + (R() - 0.5) * 0.8, hop.y, hop.z + (R() - 0.5) * 0.6), mat, 1 + floor(R() * 3),
+          () => this.grinder.feed(value, cells))
+      }
+      this.sfx('rubble_fall', { gain: 0.25, minGap: 0.35 })
+    } else {
+      this.depositAcc = 0.0
+    }
+    this.grinder.critScale = Buffs.critMul() // 暴击卡：暴击率 ×2
+    this.grinder.update(realDt, State.grinderRate(), State.grinderPriceMul() * Buffs.priceMul()) // 双倍碎渣：售价 ×2
+
+    // 自由拆：拆平后重盖
+    const main = this.site.main
+    if (this.freeRebuildWait >= 0 && main) {
+      this.freeRebuildWait -= realDt
+      if (this.freeRebuildWait < 0) {
+        Collapse.clear()
+        this.player.pushOutOf(main)
+        Debris.clearInside(main)
+        main.startRebuild()
+        // 重盖的楼碎渣只值 10%，道具也不再给现金（方案 1.3）
+        main.incomeMul = this.siteIncomeMul * CFG.Econ.rebuildMul
+        this.propCash = false
+        this.toppleDone = false
+        this.safesOpened = []
+      }
+    }
+    for (const w of this.walls) {
+      if (w.rebuildRow >= 0) {
+        if (w.updateRebuild(realDt) && w === this.site.main) {
+          // 自由拆重盖好了：室内道具重新摆一遍
+          this.placeStreetProps()
+          this.furnishMain()
+        }
+        if (this.player.insideWall(w)) this.player.pushOutOf(w)
+      }
+    }
+
+    // 镜头
+    this.lastCam = this.player.cameraPose(realDt, this.elapsed, this.lastCam)
+    this.world.setCamera(this.lastCam)
+    this.syncViewModel()
+
+    // 广告超时计时 & 合同计时（看合同板 / 超时救援时暂停；局内直接开工具棚不暂停，从首页 / 暂停菜单进的工具棚暂停）
+    const paused = modal && !(this.popups.isOpen('shop') && this.popups.origin() === null)
+    const fr = Flow.frame(realDt, paused)
+    if (fr.event === 'offerOvertime') this.showOvertime()
+    else if (fr.event === 'settleTimeout') this.settleContract('timeout')
+    this.announce(fr.achievements, fr.titles)
+    this.setTrainMark(Training.showMoveMark())
+
+    // 准星信息
+    this.updateAim(modal)
+    this.inRangeNow = inRange
+    // 世界标签
+    this.updateLabels()
+    this.ui.group = State.tool === 'dynamite' && !this.blast.armed() ? `编组 ${this.blast.group}` : null
+    this.hud.update(realDt)
+
+    this.world.sync(realDt)
+  }
+
+  /** 触控「连续」被主循环关掉时（贴炸药）：Boot 接到 ui.pad */
+  onLoopOff: (() => void) | null = null
+  /** 编辑按键布局时按 Esc：取消编辑（≈ TouchPad.EndEdit(false)），Boot 接到 ui.pad */
+  onPadEditEscape: (() => void) | null = null
+
+  /** 准星信息 ≈ HandleUpdateInner 第 2688–2733 行 */
+  private updateAim(modal: boolean) {
+    const tool = this.tools.current() as ToolDef | null
+    const aim = this.aim
+    aim.text = undefined; aim.warn = false; aim.ok = false
+    if (tool && !modal && tool.mode === 'suck') {
+      const vacRange = (tool.range ?? 10.0) * State.vacBoost(tool)[1] + (State.up.magnet || 0) * CFG.Player.magnetPerLevel
+      if (State.bagFull() && !tool.autoCompress) {
+        aim.text = '渣土袋已满 · 先去粉碎机倒料'
+        aim.warn = true
+      } else {
+        aim.text = (State.bagFull() && tool.autoCompress) ? '黑洞压缩折现中' : `按住远程吸渣 · 射程 ${vacRange.toFixed(0)} 米`
+        aim.ok = true
+      }
+    } else if (tool && !modal && tool.mode !== 'place') {
+      const reach = tool.range + State.toolBoost(tool)[2] + 0.6
+      const r = this.aimRay(reach)
+      const w = r.wall
+      // 准星对着箱子：说明打不打得开
+      const [cp, ct] = propsRaycast(this.eye(), this.aimDir(), reach)
+      let crateText: string | undefined, crateWarn = false
+      if (cp && cp.def.crate && (!w || ct < r.t)) [crateText, crateWarn] = Crates.aimText(cp.def.crate, tool)
+      if (crateText) {
+        aim.text = crateText; aim.warn = crateWarn; aim.ok = !crateWarn
+      } else if (w) {
+        const matKey = w.matAt(w.index(r.x, r.y, r.z))
+        const def = CFG.Materials[matKey]
+        const storeys = this.loadStoreys(w, r.x, r.y, r.z)
+        const [loadMul, powerDrop] = this.loadPenalty(storeys, tool)
+        if (w.protected) {
+          aim.text = '保留建筑 · 别碰坏！'
+          aim.warn = true
+        } else if (tool.power < def.hardness) {
+          aim.text = `${def.name} · 太硬，需要「${this.hardestNeeded(matKey).name}」`
+          aim.warn = true
+        } else if (tool.power - powerDrop < def.hardness) {
+          aim.text = `底层承重 · 压着 ${floor(storeys + 0.5)} 层 · 「${tool.name}」砸不动，请从顶层拆或换重型机械`
+          aim.warn = true
+        } else if (storeys >= 1 && !tool.vehicle) {
+          aim.text = `承重 · 上面压着 ${floor(storeys + 0.5)} 层 · 伤害 ÷${(1 / loadMul).toFixed(1)}`
+          aim.ok = true
+        } else {
+          aim.ok = true
+        }
+      }
+    } else if (tool && !modal && tool.mode === 'place') {
+      aim.ok = this.aimRay(tool.range + State.toolBoost(tool)[2]).wall !== null
+    }
+  }
+
+  /** 世界标签 ≈ 第 2751–2787 行（6 号槽：开箱气泡名 / 训练目标，在 Crates.update / 训练场里设） */
+  private updateLabels() {
+    const H = this.hud
+    H.setLabel(1, this.grinder.labelPos(), this.grinder.queue > 0 ? '粉碎机 · 处理中' : '粉碎机', GOLD)
+    if (!levelSiteLoaded()) H.setLabel(4, v(SHED_POS.x, SHED_POS.y + 3.4, SHED_POS.z), this.isMobile ? '工具棚（暂停菜单里）' : '工具棚（B）', WHITE)
+    else H.setLabel(4, null)
+    const main = this.site.main
+    if (main) {
+      let text: string | undefined
+      if (main.rebuildRow >= 0) text = '工人重盖中…'
+      else if (this.freeRebuildWait >= 0) text = `拆平了！${ceil(this.freeRebuildWait)} 秒后重盖`
+      else if (!Contract.working()) text = `${main.label} · 已拆 ${floor(main.progress() * 100 + 0.5)}%`
+      H.setLabel(2, text ? main.topCenter() : null, text || '', WHITE)
+    } else {
+      H.setLabel(2, null)
+    }
+    const prot = this.site.protected[0]
+    if (prot) H.setLabel(3, prot.topCenter(), '保留建筑 · 别碰坏', WARN)
+    else H.setLabel(3, null)
+    const sdef = this.site.def
+    if (sdef && sdef.zone && Contract.toppled === undefined && Collapse.toppleCount() === 0) {
+      const z = sdef.zone
+      H.setLabel(5, v((z.x0 + z.x1) * 0.5, 0.6, (z.z0 + z.z1) * 0.5), '倒向区域', GOLD)
+    } else if (sdef && sdef.charges && this.blast.count() === 0 && !this.blasted && main && main.progress() < 0.3 && Contract.special() !== 'training') {
+      const c = sdef.charges[0]
+      H.setLabel(5, v(c.x, 1.9, c.z), '炸药贴在柱子红叉处', WARN)
+    } else {
+      H.setLabel(5, null)
+    }
+    // 训练场的场景目标（≈ Training.Update 末尾 SetWorldLabel(6, …)，在开箱气泡名之后设，同一个槽）
+    if (Training.isActive()) {
+      const card = Training.card()
+      if (card && card.target && !this.isModal()) H.setLabel(6, card.target.pos, '▼ ' + (card.target.text || ''), GOLD)
+      else H.setLabel(6, null)
+    }
+  }
+
+  // ================================================================== 性能（≈ perfTick / togglePerf，测试期面板）
+  private perfTick(dt: number) {
+    const p = this.perf
+    p.k = (p.k % 120) + 1
+    p.dts[p.k - 1] = dt * 1000
+    p.logic[p.k - 1] = this.updateMs
+    if (this.updateMs > p.maxLogic) p.maxLogic = this.updateMs
+    p.frames++
+    p.since += dt
+    p.t += dt
+    if (!p.on || p.t < 0.5) return
+    p.t = 0
+    const n = p.dts.length
+    let sum = 0, lsum = 0, lmax = 0
+    for (let i = 0; i < n; i++) { sum += p.dts[i]; lsum += p.logic[i]; if (p.logic[i] > lmax) lmax = p.logic[i] }
+    const sorted = p.dts.slice().sort((a, b) => a - b)
+    const low1 = sorted[max(0, n - 1 - floor(n * 0.01))]
+    if (p.since > 3 && low1 > p.worst1) p.worst1 = low1
+    const avg = sum / n
+    const active = this.district.loaded() ? this.district.activeCells() : 0
+    this.hud.perf = `FPS ${(1000 / avg).toFixed(0)}（1%低 ${(1000 / low1).toFixed(0)}，本局最差 ${p.worst1 > 0 ? (1000 / p.worst1).toFixed(0) : 0}）· 帧 ${avg.toFixed(1)} ms · 逻辑 ${(lsum / n).toFixed(1)} / 峰 ${lmax.toFixed(1)} ms\n` +
+      `活跃 ${(active / 10000).toFixed(1)} 万格 · 碎渣 ${Debris.pieceCount()} · 塌落 ${Collapse.count()} · ${p.since.toFixed(0)} 秒`
+  }
+
+  togglePerf() {
+    const p = this.perf
+    p.on = !p.on
+    p.dts = []; p.logic = []; p.k = 0; p.t = 0; p.since = 0; p.worst1 = 0; p.frames = 0; p.maxLogic = 0
+    if (!p.on) this.hud.perf = null
+  }
+
+  /** 测试用：全部合同解锁 + 这一局拿到全部工具、本单资金 100 万 ≈ unlockAllForTest */
+  unlockAllForTest() {
+    State.unlockAllForTest()
+    this.ui.shop.rev++
+    this.ui.boardRev++
+    this.sfx('coin_ding')
+    this.hud.showToast(`测试：${CONTRACT_ORDER.length} 份合同全部解锁；这一局工具全给、资金 100 万（换单清零）`, GOOD, 2.4)
+  }
+
+  /** 设置里「清空存档重来」≈ Settings onReset */
+  async resetProgress() {
+    State.reset()
+    Resume.clear()
+    Records.reset()
+    Records.save()
+    this.equip('hammer')
+    await this.ensureContractAssets(Flow.homeBackdropContract())
+    this.loadHomeBackdrop()
+    this.openHome()
+    this.hud.showToast('进度已重置', WHITE, 1.5)
+  }
+
+  /** 测试区「下一张关卡样机」：装第 21–80 单的大地块，站到入口（≈ GameDebug.NextLevel） */
+  private debugLevelNo = 20
+  async debugNextLevel() {
+    this.debugLevelNo = this.debugLevelNo >= 80 ? 21 : this.debugLevelNo + 1
+    if (Contract.working()) Contract.abandon()
+    this.popups.closeAll()
+    const id = CONTRACT_ORDER.find(c => CONTRACTS[c].level === this.debugLevelNo)
+    if (id) await this.ensureContractAssets(id)
+    const info = this.loadLevelScene(this.debugLevelNo)
+    if (!info) return
+    this.player.teleport(info.start.x, info.start.z, 0)
+    this.player.yaw = 0; this.player.pitch = 0
+    this.hud.showToast(`关卡样机 #${this.debugLevelNo} ${info.level.name}（${info.list.length} 栋）· 再点一次看下一单`, GOLD, 4.0)
+  }
+
+  /** 切后台 / 失去焦点：存一份中途存档 ≈ HandleInputFocus */
+  onHide() {
+    this.saveResume()
+    if (State.dirty) State.save()
+  }
+
+  // ================================================================== 调试口（globalThis.__chailou，自动测试用；≈ GameDebug 的一部分）
+  debugApi() {
+    const g = this
+    return {
+      game: g,
+      state: State, contract: Contract, run: Run, crates: Crates, buffs: Buffs, training: Training, records: Records, ads: AdService, adOffers: AdOffers,
+      district: g.district, debris: Debris, collapse: Collapse, flow: Flow,
+      /** 出手一次（不看出手节奏） */
+      impact(toolId: string, charge = 0) { const d = State.toolDef(toolId); if (d) g.onImpact(d, charge) },
+      place(x: number, z: number, yaw?: number, pitch?: number, y?: number) {
+        g.player.teleport(x, z, y)
+        if (yaw !== undefined) g.player.yaw = yaw
+        if (pitch !== undefined) g.player.pitch = pitch
+      },
+      equipForce(id: string) {
+        State.owned[id] = true
+        const def = State.toolDef(id)
+        if (State.tool !== id) g.prevTool = State.tool
+        State.tool = id
+        g.tools.equip(id)
+        g.player.setVehicle(!!(def && def.vehicle))
+      },
+      start: (id: string) => g.requestStart(id),
+      begin: () => g.beginContract(),
+      settle: () => g.settleContract('settle'),
+      setTimeLeft: (t: number) => { Contract.timeLeft = t },
+      detonate: () => g.detonate(),
+      hold: (on: boolean) => { g.forceHeld = on },
+      move: (mx: number, mz: number) => { g.debugMove = mx || mz ? [mx, mz] : null },
+      /** 世界坐标处打掉一团（测试切口、柱子） */
+      damage(x: number, y: number, z: number, radius: number, settle = true) {
+        let n = 0
+        for (const w of g.walls.slice()) {
+          const r = w.applyDamage(x, y, z, radius, 999, 9, null, null, null, null)
+          if (r.destroyed.length > 0) {
+            g.scatter(w, r.destroyed, 0, 0.5, -1, 0.6, 1.0)
+            g.lootSafes(w, r.destroyed)
+            g.hurtProtected(w, r.destroyed.length)
+            Flow.noteCells(r.destroyed.length)
+            n += r.destroyed.length
+            if (settle) g.settleStructure(w)
+          }
+        }
+        return n
+      },
+      placeMarkedCharges() {
+        const def = g.site.def
+        if (!def || !def.charges) return 0
+        for (const c of def.charges) g.blast.place(v(c.x, c.y, c.z), v(c.nx, 0, c.nz), g.dynamiteDef().maxCharges)
+        return g.blast.count()
+      },
+      cheatClear() {
+        const w = g.site.main
+        if (!w) return
+        const rest = w.crumbleAll()
+        Debris.collapse(w, rest, 1.0)
+        w.cleared = true
+        Contract.delivered = w.total * 0.95
+      },
+      resumeSave: () => g.saveResume(),
+      loadLevel: (no: number) => g.loadLevelScene(no),
+      togglePerf: () => g.togglePerf(),
+      unlockAll: () => g.unlockAllForTest(),
+      popups: () => g.popups.list(),
+      toasts: () => g.hud.log.map(t => t.text),
+    }
+  }
+}
+
+function now(): number {
+  return typeof performance !== 'undefined' ? performance.now() : Date.now()
+}
