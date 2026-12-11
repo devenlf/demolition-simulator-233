@@ -179,8 +179,9 @@ export const TRAIN_STEPS: TrainStep[] = [
     },
     progress: () => `已倒料 ${Math.floor(Contract.delivered - (T.c.del0 || 0))} 块 · 本单资金 ${formatNum(State.coins)}`,
     target: () => {
+      // 指料斗那一截（粉碎机头顶已经有大字招牌，别叠在一起）——原版 bf6a7dc：grinderPos() 往下 1.5 米、「走进黄线倒料」
       const p = ctx_.grinderPos ? ctx_.grinderPos() : null
-      return p ? { pos: p, text: '粉碎机（倒料换钱）' } : null
+      return p ? { pos: v3(p.x, p.y - 1.5, p.z), text: '走进黄线倒料' } : null
     },
   },
   {
