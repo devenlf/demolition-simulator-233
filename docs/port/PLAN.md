@@ -67,6 +67,9 @@ assets/scripts/
   界面接线、平台层（PlatformGlue：存储、激励视频、免广告卡、百度统计、震动、前后台；Iap 只留 ¥4.9 免广告卡、appKey 空着不开放；Sfx 照原版重写）；
   NullWorld 让主循环在 node 里整局跑，整局测试 game-contract / game-resume-ads / game-levels / game-training（第 1 单走完、训练场 15 站真做完、
   超时救援、中途存档读回、开箱广告成功 / 失败 / 免广告卡、第三四五章、夜班、分段起爆、定向爆破 / 倒塌）。
+- 2026-12-11 晚：原版 maker工程 新提交 bf6a7dc（拆除区光墙 LightWall.lua、粉碎机头顶大字招牌、新玩家第一次进首页问要不要新手教程、
+  训练场卖钱箭头改指料斗）。主循环只跟了 main.lua 的那一处（粉碎机标签「处理中…」）；光墙 / 招牌 / 首页问教程分别归关卡、渲染、界面，
+  还没跟进——level-site、art 两个对拍测试因此对不上（原版场景多了光墙、粉碎机模型变了）。
 - 2026-12-11：建工程目录 `拆楼模拟器/233`（从大海捞针 233 拷骨架：minidom、MiniDomLayer、TouchPadCanvas、Ads、Analytics、Iap、Sfx、platform、build 工具、.233-agent），删掉干草专用代码。
 
 ## 5. 写代码的约定（并行开发都按这个来）

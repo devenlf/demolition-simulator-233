@@ -2435,7 +2435,7 @@ export class MainGame {
   /** 世界标签 ≈ 第 2751–2787 行（6 号槽：开箱气泡名 / 训练目标，在 Crates.update / 训练场里设） */
   private updateLabels() {
     const H = this.hud
-    H.setLabel(1, this.grinder.labelPos(), this.grinder.queue > 0 ? '粉碎机 · 处理中' : '粉碎机', GOLD)
+    H.setLabel(1, this.grinder.labelPos(), this.grinder.queue > 0 ? '粉碎机 · 处理中…' : '粉碎机', GOLD)
     if (!levelSiteLoaded()) H.setLabel(4, v(SHED_POS.x, SHED_POS.y + 3.4, SHED_POS.z), this.isMobile ? '工具棚（暂停菜单里）' : '工具棚（B）', WHITE)
     else H.setLabel(4, null)
     const main = this.site.main
