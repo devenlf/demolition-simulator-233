@@ -205,7 +205,7 @@ export class Boot extends Component {
       inp.dpitch += ly * CONFIG.Player.touchSens * sens
       inp.fire = inp.fire || pad.hitHeld()
       inp.loopOn = pad.loopOn
-      inp.press = { swap: pad.consumePress('swap'), blast: pad.consumePress('blast'), jump: pad.consumePress('jump') || k.jump }
+      inp.press = { blast: pad.consumePress('blast'), jump: pad.consumePress('jump') || k.jump }
     }
     return inp
   }

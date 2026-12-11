@@ -771,16 +771,16 @@ export interface PadSlot {
   alpha: number
 }
 
-export type PadKey = 'stick' | 'hit' | 'loop' | 'swap' | 'blast' | 'jump'
+/** 手机按键（原版 4b7df89 去掉了「切换」：换工具直接点底部工具栏） */
+export type PadKey = 'stick' | 'hit' | 'loop' | 'blast' | 'jump'
 export type PadLayout = Record<PadKey, PadSlot>
 
 export interface PadView {
   /** 启用（手机，或电脑上「在电脑上试手机按键」= forced） */
   active: boolean
   forced?: boolean
-  /** 手上的工具（出手键图标 tool_<id> 与动词）、上一件（「切换」图标） */
+  /** 手上的工具（出手键图标 tool_<id> 与动词） */
   tool: string
-  prevTool?: string | null
   /** 蓄力 */
   charge: number
   charging: boolean

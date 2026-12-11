@@ -487,7 +487,7 @@ const SCENES: Record<string, Scene> = {
       v.hud.contract = { title: '路边小平房', timeLeft: 180, demolish: 0, target: 0.85, clear: 0, reached: false }
       v.hud.hint = '新手引导 1/5：按住右下出手键砸墙（按住拖动能转视角）· 左下摇杆走动 · 右半屏滑动看'
       v.toast = { seq: 1, text: '开工！工期 03:00', color: 'gold', dur: 99 }
-      v.pad = { active: true, tool: 'hammer', prevTool: 'fist', charge: 0, charging: false, blast: 0, floating: true }
+      v.pad = { active: true, tool: 'hammer', charge: 0, charging: false, blast: 0, floating: true }
       return v
     },
     after: ui => {
@@ -502,7 +502,7 @@ const SCENES: Record<string, Scene> = {
       v.hud.tools = [slot('fist', 'usable'), slot('hammer', 'usable'), slot('crowbar', 'usable'), slot('sledge', 'usable'), slot('drill', 'usable'), slot('dynamite', 'active')]
       v.hud.group = '编组 1'
       v.hud.contract = { title: '烂尾大厦', timeLeft: 420, demolish: 0, target: 0.85, clear: 0, reached: false, special: '炸药 16/24 · 点「引爆」', specialOk: true }
-      v.pad = { active: true, tool: 'dynamite', prevTool: 'hammer', charge: 0, charging: false, blast: 16, floating: true }
+      v.pad = { active: true, tool: 'dynamite', charge: 0, charging: false, blast: 16, floating: true }
       return v
     },
   },
@@ -513,7 +513,7 @@ const SCENES: Record<string, Scene> = {
       v.hud.coins = 12450
       v.hud.tools = [slot('fist', 'usable'), slot('hammer', 'active'), slot('crowbar', 'usable'), slot('sledge', 'usable'), slot('drill', 'usable'), slot('dynamite', 'usable')]
       v.hud.contract = { title: '烂尾大厦', timeLeft: 420, demolish: 0, target: 0.85, clear: 0, reached: false }
-      v.pad = { active: true, tool: 'hammer', prevTool: 'dynamite', charge: 0, charging: false, blast: 16, floating: true, editing: true }
+      v.pad = { active: true, tool: 'hammer', charge: 0, charging: false, blast: 16, floating: true, editing: true }
       return v
     },
   },

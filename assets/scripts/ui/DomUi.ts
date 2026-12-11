@@ -13,7 +13,7 @@
 //     const [mx, mz] = ui.pad.movement()            // 摇杆：x 向右、z 向前，长度 ≤ 1
 //     const [lx, ly] = ui.pad.consumeLook()         // 视角增量（设计单位）× Config.Player.touchSens × 灵敏度 = 度
 //     ui.pad.hitHeld() / ui.pad.loopOn              // 出手键按着 / 「连续」开着
-//     ui.pad.consumePress('swap' | 'blast' | 'jump')// 按一下的键
+//     ui.pad.consumePress('blast' | 'jump')         // 按一下的键
 //   弹窗互斥、✕ 返回来处、Esc / 键盘、音效、存档都在主循环：界面只回调（UiCallbacks），显示 view.popups 里列的弹窗。
 //   飘字 / 场景标签：主循环每帧把世界坐标投影成屏幕 CSS 像素放进 view.hud.floats / labels（飘字带 t = 出现秒数）。
 //   截图 / 测试：ui.debugStampPose(t)、ui.debugResultAt(t)、ui.debugResetConfirm()、ui.debugTitle(id)。

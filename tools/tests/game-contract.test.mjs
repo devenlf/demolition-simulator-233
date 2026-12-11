@@ -12,6 +12,19 @@ const glue = new UiGlue(g)
 const cb = glue.callbacks()
 const view = () => glue.build((x, y, z) => g.world.worldToScreen(x, y, z))
 
+// ---------------------------------------------------------------- 承重（原版 4b7df89 加强底层：每层 ÷(1+0.9×层数)、压 1.5 层降档；机械 / 神装 ÷(1+0.15×层数)、最低 0.6、不降档）
+{
+  const near = (a, b) => Math.abs(a - b) < 1e-9
+  const [m3, d3] = g.loadPenalty(3, State.toolDef('hammer'))
+  assert.ok(near(m3, 1 / (1 + 0.9 * 3)) && d3 === 1, '羊角锤压 3 层：÷3.7、降一档')
+  assert.equal(g.loadPenalty(1.4, State.toolDef('hammer'))[1], 0, '压 1.4 层还不降档')
+  assert.equal(g.loadPenalty(1.5, State.toolDef('hammer'))[1], 1, '压 1.5 层降档（原来 2 层）')
+  const [v3, vd] = g.loadPenalty(3, State.toolDef('excavator'))
+  assert.ok(near(v3, 1 / (1 + 0.15 * 3)) && vd === 0, '挖掘机压 3 层：÷1.45、不降档')
+  assert.ok(near(g.loadPenalty(5, State.toolDef('ad_pulse'))[0], 0.6), '神装压 5 层：减伤封顶 40%（剩 0.6）')
+  assert.deepEqual(g.loadPenalty(0, State.toolDef('hammer')), [1, 0])
+}
+
 // ---------------------------------------------------------------- 首页
 let v = view()
 assert.equal(v.page, 'home')

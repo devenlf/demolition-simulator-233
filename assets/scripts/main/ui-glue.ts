@@ -188,7 +188,6 @@ export class UiGlue {
     p.active = g.isMobile
     p.forced = g.padForced
     p.tool = curId
-    p.prevTool = g.prevTool && State.hasTool(g.prevTool) && g.prevTool !== State.tool ? g.prevTool : null
     p.charge = g.tools.chargeLevel()
     p.charging = g.tools.isCharging()
     p.blast = g.blast.count() > 0 && !g.blast.armed() ? g.blast.count() : 0

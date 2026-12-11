@@ -67,7 +67,7 @@ export interface GameInput {
   /** 这一帧按下的键（小写 KeyboardEvent.key：'f' 'q' 'g' ' ' 'r' 'e' 'b' 'tab' 'c' 'p' 'escape' '1'..'9'） */
   keys: Set<string>
   /** 触控面板按一下的键 */
-  press?: { swap?: boolean; blast?: boolean; jump?: boolean }
+  press?: { blast?: boolean; jump?: boolean }
 }
 
 export function newGameInput(): GameInput {
@@ -932,13 +932,16 @@ export class MainGame {
   /** 当前合同 / 模式是否允许使用并展示炸药 ≈ blastAllowed */
   blastAllowed(): boolean { return Flow.blastAllowed() }
 
-  /** 承重带来的伤害倍率与工具档位折扣 ≈ loadPenalty */
+  /**
+   * 承重带来的伤害倍率与工具档位折扣 ≈ loadPenalty。
+   * 原版 4b7df89 加强底层：重型机械 / 神装（loadCap）减伤改按 Config.Load.vehiclePer / vehicleFloor（封顶 40%；原来写死 0.12 / 0.70）
+   */
   loadPenalty(storeys: number, tool: ToolDef | null): [number, number] {
     if (storeys <= 0) return [1.0, 0]
     // 限时道具「无视承重」：手持工具不吃承重减伤、不降档（载具照旧）
     if (Buffs.ignoreLoad() && !(tool && tool.vehicle)) return [1.0, 0]
-    if (tool && (tool.vehicle || tool.loadCap)) return [max(0.70, 1.0 / (1.0 + 0.12 * storeys)), 0]
     const L = CFG.Load
+    if (tool && (tool.vehicle || tool.loadCap)) return [max(L.vehicleFloor, 1.0 / (1.0 + L.vehiclePer * storeys)), 0]
     return [1.0 / (1.0 + L.perStorey * storeys), storeys >= L.bumpStoreys ? 1 : 0]
   }
 
@@ -2020,7 +2023,10 @@ export class MainGame {
     }
   }
 
-  /** 「切换」：换回上一把；没有就换下一把当前可用的工具 ≈ swapTool */
+  /**
+   * 换回上一把；没有就换下一把当前可用的工具 ≈ swapTool。
+   * 原版 4b7df89 去掉了手机右侧的「切换」键（换工具直接点底部工具栏），这个函数只留给测试入口（≈ GameDebug.SwapTool）
+   */
   swapTool() {
     const cur = State.tool
     const allowBlast = this.blastAllowed()
@@ -2247,8 +2253,8 @@ export class MainGame {
       }
     }
     const held = !modal && !this.player.stunned() && (input.fire || loopHeld || this.forceHeld)
+    // 原版 4b7df89 去掉了「切换」键（TouchPad.ConsumePress("swap") 那一行删了）
     if (!modal && input.press) {
-      if (input.press.swap) this.swapTool()
       if (input.press.blast) this.detonate()
     }
     this.weakTimer = max(0, this.weakTimer - realDt)
