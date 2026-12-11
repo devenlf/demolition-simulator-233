@@ -643,6 +643,7 @@ export class SettingsPanel {
   private readonly sensVal: HTMLSpanElement
   private readonly stick: Tabs
   private readonly vibrate: ReturnType<typeof toggle>
+  private readonly lightWall: ReturnType<typeof toggle>
   private readonly mobileBox: HTMLDivElement
   private readonly pcBox: HTMLDivElement
   private readonly version: HTMLSpanElement
@@ -703,6 +704,10 @@ export class SettingsPanel {
     this.sens.root.id = 'settings_sens'
     this.sensVal = span('b nosh', r3c, '1.0×')
     this.sensVal.style.cssText += `font-size:${pt(16)};color:${C.yellow};width:56px;text-align:right;`
+    // 拆除区光墙开关（原版 bf6a7dc Settings.lua graphicsPage）
+    this.lightWall = toggle(v => this.cb.onSetting('lightWall', v), row(pg, '拆除区光墙'))
+    this.lightWall.root.id = 'settings_lightwall'
+    note(pg, '围着拆除区的青色光墙，只标范围、不挡人，嫌挡视线可以关掉。')
     // 操作
     const pc = page('controls')
     this.mobileBox = div('col gy10', pc)
@@ -772,6 +777,7 @@ export class SettingsPanel {
     const sk = v.floating ? 'float' : 'fixed'
     if (this.stick.current !== sk) this.stick.select(sk)
     this.vibrate.set(v.vibrate)
+    this.lightWall.set(v.lightWall !== false)
     show(this.mobileBox, v.mobile)
     show(this.pcBox, !v.mobile)
     setText(this.version, 'v' + v.version)

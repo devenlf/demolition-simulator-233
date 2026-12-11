@@ -1,5 +1,5 @@
 // 视图构建器（assets/scripts/main/views.ts）和玩家偏好（main/prefs.ts）：
-//   新档首页 = 「开始拆楼 · 第 1 单 · …」；接第 2 单的合同书字段；首页「继续施工」；工具栏顺序（本段窗口 → 炸药 → 试用武器）；
+//   新档首页 = 「开始拆楼 · 第 1 单 · …」；接第 2 单的合同书字段；首页「继续施工」；工具栏顺序（原版 4b7df89 起按破坏力从低到高，炸药在武器后、吸渣机最右）；
 //   收工后验收单字段；成绩页字段和 records.ts 对得上；工具棚 / 图鉴；合同板；训练任务卡的指向；触控面板布局存取；Prefs 存取往返。
 import assert from 'node:assert/strict'
 import { load } from './_bundle.mjs'
@@ -9,6 +9,7 @@ const M = await load(['assets/scripts/main/views', 'assets/scripts/main/prefs', 
   'assets/scripts/game/config-fn', 'assets/scripts/game/training', 'assets/scripts/game/hooks'])
 const {
   State, Run, Contract, Flow, Records, AdService, AdOffers, Training, CONTRACTS, CONTRACT_ORDER, CFG, TITLE_DEFS, TITLE_CATEGORIES, UPGRADES,
+  sortByPower, TOOL_POWER_RANK,
   Prefs, PREFS_KEY, applySetting, vibrate, formatNum,
   homeView, briefView, resultView, toolbarIds, toolbarView, upgradeDot, recordsView, shopView, shopOpenDefaults, shopFocusDone, boardView,
   pauseView, settingsView, achieveView, overtimeView, trainingView, uiTarget, padLayoutFromState, padLayoutToState, contractBarView,
@@ -16,6 +17,18 @@ const {
 } = M
 
 const ORDER = CONTRACT_ORDER
+/** 从左到右破坏力不降（≈ run_test：Config.ToolPowerRank，不认识的当 99） */
+function powerSorted(ids) {
+  let last = 0
+  for (const id of ids) {
+    const r = TOOL_POWER_RANK[id] ?? 99
+    if (r < last) return false
+    last = r
+  }
+  return true
+}
+// Config.SortByPower：吸渣机最右、炸药在武器后面、不认识的排在武器后吸渣机前、同名次保持原顺序
+assert.deepEqual(sortByPower(['vac_basic', 'dynamite', 'ball', 'hammer', 'xx', 'yy', 'fist']), ['fist', 'hammer', 'ball', 'dynamite', 'xx', 'yy', 'vac_basic'])
 const full = () => ({ total: 1000, gone: 950, mainTotal: 1000, mainGone: 950 })
 function start(id) {
   Flow.prepareContract(id)
@@ -55,7 +68,8 @@ start(ORDER[1])
   assert.deepEqual([b.name, b.client, b.time, b.pay, b.target, b.clearTarget, b.timeStar, b.bonus2, b.bonus3],
     [def.name, def.client, def.time, def.pay, def.target, def.clearTarget, def.timeStar, def.bonus2, def.bonus3])
   assert.equal(b.company, '砸墙拆除工程队')
-  assert.deepEqual(b.tools.map(t => t.id), Run.toolIds(def))
+  assert.deepEqual(b.tools.map(t => t.id), sortByPower(Run.toolIds(def)), '合同书「本单工具」按破坏力排')
+  assert.ok(powerSorted(b.tools.map(t => t.id)))
   const entry = Run.entry(def)
   assert.equal(b.entryName, State.toolDef(entry).name)
   assert.ok(b.tools.find(t => t.id === entry).entry)
@@ -85,17 +99,19 @@ Flow.beginContract()
   assert.equal(h.contractId, ORDER[1])
 
   const ids = toolbarIds()
-  assert.deepEqual(ids, Run.toolIds().filter(id => id !== 'dynamite'), '非爆破单：没有炸药')
+  assert.deepEqual(ids, sortByPower(Run.toolIds().filter(id => id !== 'dynamite')), '非爆破单：没有炸药；按破坏力从低到高')
+  assert.ok(powerSorted(ids) && ids[ids.length - 1].startsWith('vac'), '吸渣机最右')
   const bar = toolbarView(State.tool)
-  assert.equal(bar[0].state, 'active', '入门工具在手')
-  for (const t of bar.slice(1)) {
+  assert.equal(bar.find(t => t.id === Run.entry()).state, 'active', '入门工具在手')
+  for (const t of bar.filter(t => t.id !== Run.entry())) {
     assert.equal(t.state, 'locked')
     assert.equal(t.price, Run.toolPrice(t.id))
     assert.equal(t.canBuy, t.price > 0 && State.coins >= t.price)
   }
   State.setTrialTool('ad_rocket')
-  assert.deepEqual(toolbarIds(), [...ids, 'ad_rocket'], '试用武器临时多一格，排最后')
-  const tr = toolbarView(State.tool).pop()
+  assert.deepEqual(toolbarIds(), sortByPower([...ids, 'ad_rocket']), '试用武器临时多一格（按破坏力排在武器最右，吸渣机还在最右）')
+  assert.equal(toolbarIds().filter(id => !id.startsWith('vac')).pop(), 'ad_rocket')
+  const tr = toolbarView(State.tool).find(t => t.id === 'ad_rocket')
   assert.deepEqual([tr.id, tr.state, tr.trial], ['ad_rocket', 'usable', true])
   State.setTrialTool(null)
   assert.equal(upgradeDot(), State.canAffordSomething())
@@ -112,8 +128,8 @@ start('tower')
 Flow.beginContract()
 {
   const ids = toolbarIds()
-  assert.equal(ids[ids.length - 1], 'dynamite')
-  assert.deepEqual(ids, Run.toolIds())
+  assert.equal(ids.filter(id => !id.startsWith('vac')).pop(), 'dynamite', '炸药排在本段工具后面（吸渣机固定最右）')
+  assert.deepEqual(ids, sortByPower(Run.toolIds()))
   assert.equal(toolbarView(State.tool).find(t => t.id === 'dynamite').state, 'usable')
   assert.deepEqual(contractSpecial({ blastCount: 3, maxCharges: 24 }), ['炸药 3/24 · 按 F 引爆', true])
   assert.deepEqual(contractSpecial({ blastCount: 3, maxCharges: 24, mobile: true }), ['炸药 3/24 · 点「引爆」', true])
@@ -192,10 +208,10 @@ Flow.beginContract()
 {
   State.coins = 10
   const v = shopView('shop', 1, 1, shopOpenDefaults())
-  assert.deepEqual(v.tools.map(t => t.id), Run.toolIds().filter(id => id !== 'dynamite'))
+  assert.deepEqual(v.tools.map(t => t.id), sortByPower(Run.toolIds().filter(id => id !== 'dynamite')), '本段工具页按破坏力排')
   assert.equal(v.tab, 'tools')
   assert.equal(v.select, State.nextLockedTool().id, '默认选中本段还没买的最便宜那件')
-  const e = v.tools[0]
+  const e = v.tools.find(t => t.id === Run.entry())
   assert.deepEqual([e.owned, e.using, e.level, e.maxLevel, e.levelCost, e.price], [true, true, 1, Run.levelMax(), State.toolLevelCost(e.id), 0])
   for (const t of v.tools) {
     assert.equal(t.tier, State.toolTier(t.id))
@@ -220,7 +236,9 @@ Flow.beginContract()
   assert.equal(c.seg, Run.windowIndex() - 1)
   assert.equal(c.segs[0].name, '新手')
   assert.equal(c.segs[0].range, `#${Run.Tune.windows[0].from}–${Run.Tune.windows[0].to}`)
-  assert.deepEqual(c.segs[0].tools.map(t => t.id), Run.windowTools(1))
+  for (let k = 1; k <= Run.windowCount(); k++) {
+    assert.deepEqual(c.segs[k - 1].tools.map(t => t.id), sortByPower(Run.windowTools(k)), `图鉴第 ${k} 段按破坏力排`)
+  }
   assert.equal(c.segs[0].tools.find(t => t.entry).id, Run.Tune.windows[0].entry)
 }
 
@@ -276,14 +294,18 @@ State.pad.layout = {}
 assert.equal(padLayoutFromState(), null)
 const lay = {
   stick: { ax: 'l', ay: 'b', x: 255, y: 250, size: 1.2, alpha: 0.8 }, hit: { ax: 'r', ay: 'b', x: 225, y: 215, size: 1, alpha: 1 },
-  loop: { ax: 'r', ay: 'b', x: 172, y: 478, size: 1, alpha: 1 }, swap: { ax: 'r', ay: 'b', x: 505, y: 330, size: 1, alpha: 1 },
+  loop: { ax: 'r', ay: 'b', x: 172, y: 478, size: 1, alpha: 1 },
   blast: { ax: 'r', ay: 't', x: 360, y: 505, size: 0.7, alpha: 0.5 }, jump: { ax: 'r', ay: 'b', x: 455, y: 120, size: 1, alpha: 1 },
 }
 State.dirty = false
-padLayoutToState(lay)
+padLayoutToState({ ...lay, swap: { ax: 'r', ay: 'b', x: 505, y: 330, size: 1, alpha: 1 } })
 assert.equal(State.dirty, true)
 assert.deepEqual(padLayoutFromState(), lay)
-assert.deepEqual(State.toSave().pad.layout, lay, '进常规存档')
+assert.deepEqual(State.toSave().pad.layout, lay, '进常规存档（原版 4b7df89 去掉了「切换」键：不再存）')
+State.pad.layout = { ...lay, swap: { ax: 'r', ay: 'b', x: 505, y: 330, size: 1, alpha: 1 } }
+assert.deepEqual(padLayoutFromState(), lay, '老存档里的「切换」位置读出来不用')
+State.pad.layout = {}
+padLayoutToState(lay)
 
 // ---------------------------------------------------------------- Prefs 存取往返、设置项
 {
@@ -299,21 +321,23 @@ assert.deepEqual(State.toSave().pad.layout, lay, '进常规存档')
   applySetting('fps', 30)
   applySetting('quality', 'ultra') // 不认识的不改
   Prefs.setHudMini(true)
+  applySetting('lightWall', false) // 拆除区光墙（原版 bf6a7dc）：关了也记进偏好
   assert.deepEqual(applied.map(a => a[0]), ['audio', 'audio', 'quality', 'fps'])
   assert.equal(Prefs.gain(), 0, '静音')
   const saved = JSON.parse(mem[PREFS_KEY])
-  assert.deepEqual(saved, { sfx: 0.5, mute: true, quality: 'mid', fps: 30, vibrate: true, hudMini: true })
+  assert.deepEqual(saved, { sfx: 0.5, mute: true, quality: 'mid', fps: 30, vibrate: true, hudMini: true, lightWall: false })
   Prefs._resetForTest()
-  assert.deepEqual(Prefs.data(), { sfx: 1, mute: false, quality: 'high', fps: null, vibrate: true, hudMini: false })
+  assert.deepEqual(Prefs.data(), { sfx: 1, mute: false, quality: 'high', fps: null, vibrate: true, hudMini: false, lightWall: true })
   assert.equal(Prefs.load(), true)
   assert.deepEqual(Prefs.data(), saved, '存取往返')
   const sv = settingsView(2, null, true, false)
-  assert.deepEqual([sv.sfx, sv.mute, sv.quality, sv.fps, sv.vibrate], [0.5, true, 'mid', 30, true])
+  assert.deepEqual([sv.sfx, sv.mute, sv.quality, sv.fps, sv.vibrate, sv.lightWall], [0.5, true, 'mid', 30, true, false])
   // 坏档：保留能读的、其余默认
   mem[PREFS_KEY] = JSON.stringify({ sfx: 7, quality: 'ultra', fps: 45, vibrate: false })
   Prefs._resetForTest()
   Prefs.load()
-  assert.deepEqual(Prefs.data(), { sfx: 1, mute: false, quality: 'high', fps: null, vibrate: false, hudMini: false })
+  assert.deepEqual(Prefs.data(), { sfx: 1, mute: false, quality: 'high', fps: null, vibrate: false, hudMini: false, lightWall: true },
+    '老偏好文件没有 lightWall：默认开')
   mem[PREFS_KEY] = '{bad json'
   assert.equal(Prefs.load(), false)
   // 震动：开着才震，0.3 秒内只震一次；打开开关时轻震一下

@@ -3,17 +3,20 @@ export const SYNTY_SERVED: Record<string, number[]> = {
   "SM_Bld_Apartments_01": [
     0,
     13,
-    26
+    26,
+    41
   ],
   "SM_Bld_Apartments_02": [
     0,
     13,
-    25
+    25,
+    41
   ],
   "SM_Bld_Apartments_03": [
     0,
     13,
-    25
+    25,
+    41
   ],
   "SM_Bld_Apartments_04": [
     0,
@@ -23,19 +26,22 @@ export const SYNTY_SERVED: Record<string, number[]> = {
   "SM_Bld_Apartments_Block_01": [
     0,
     14,
-    27
+    27,
+    41
   ],
   "SM_Bld_Apartments_Block_02": [
     0,
     14,
-    27
+    27,
+    41
   ],
   "SM_Bld_Church_01": [
     0,
     14
   ],
   "SM_Bld_CityHall_01": [
-    1
+    1,
+    15
   ],
   "SM_Bld_House_01": [
     0
@@ -65,7 +71,8 @@ export const SYNTY_SERVED: Record<string, number[]> = {
     0
   ],
   "SM_Bld_House_10": [
-    0
+    0,
+    14
   ],
   "SM_Bld_House_11": [
     0,
@@ -104,7 +111,8 @@ export const SYNTY_SERVED: Record<string, number[]> = {
     0
   ],
   "SM_Bld_Shop_02": [
-    0
+    0,
+    11
   ],
   "SM_Bld_Shop_03": [
     0

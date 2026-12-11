@@ -2,7 +2,7 @@
 /* eslint-disable */
 export const SYNTY_INDEX: any = {
   "SM_Bld_Apartments_01": {
-    "cells": 13226,
+    "cells": 13021,
     "nx": 32,
     "ny": 51,
     "nz": 38,
@@ -10,7 +10,7 @@ export const SYNTY_INDEX: any = {
     "oz": -4.75
   },
   "SM_Bld_Apartments_02": {
-    "cells": 12672,
+    "cells": 11193,
     "nx": 32,
     "ny": 55,
     "nz": 36,
@@ -18,7 +18,7 @@ export const SYNTY_INDEX: any = {
     "oz": -4.5
   },
   "SM_Bld_Apartments_03": {
-    "cells": 12484,
+    "cells": 13397,
     "nx": 32,
     "ny": 55,
     "nz": 38,
@@ -26,7 +26,7 @@ export const SYNTY_INDEX: any = {
     "oz": -4.75
   },
   "SM_Bld_Apartments_04": {
-    "cells": 10614,
+    "cells": 11630,
     "nx": 30,
     "ny": 47,
     "nz": 34,
@@ -34,7 +34,7 @@ export const SYNTY_INDEX: any = {
     "oz": -4.25
   },
   "SM_Bld_Apartments_Block_01": {
-    "cells": 33133,
+    "cells": 34315,
     "nx": 74,
     "ny": 55,
     "nz": 44,
@@ -42,7 +42,7 @@ export const SYNTY_INDEX: any = {
     "oz": -5.5
   },
   "SM_Bld_Apartments_Block_02": {
-    "cells": 41345,
+    "cells": 41194,
     "nx": 84,
     "ny": 55,
     "nz": 64,
@@ -50,7 +50,7 @@ export const SYNTY_INDEX: any = {
     "oz": -8
   },
   "SM_Bld_Church_01": {
-    "cells": 10908,
+    "cells": 10857,
     "nx": 36,
     "ny": 60,
     "nz": 52,
@@ -58,7 +58,7 @@ export const SYNTY_INDEX: any = {
     "oz": -6.5
   },
   "SM_Bld_CityHall_01": {
-    "cells": 17322,
+    "cells": 17112,
     "nx": 64,
     "ny": 27,
     "nz": 56,
@@ -138,7 +138,7 @@ export const SYNTY_INDEX: any = {
     "oz": -4.25
   },
   "SM_Bld_House_10": {
-    "cells": 6530,
+    "cells": 7508,
     "nx": 38,
     "ny": 29,
     "nz": 40,
@@ -146,7 +146,7 @@ export const SYNTY_INDEX: any = {
     "oz": -5
   },
   "SM_Bld_House_11": {
-    "cells": 18718,
+    "cells": 18820,
     "nx": 66,
     "ny": 37,
     "nz": 61,
@@ -154,7 +154,7 @@ export const SYNTY_INDEX: any = {
     "oz": -7.25
   },
   "SM_Bld_OfficeOctagon_01": {
-    "cells": 23809,
+    "cells": 22875,
     "nx": 46,
     "ny": 64,
     "nz": 46,
@@ -162,7 +162,7 @@ export const SYNTY_INDEX: any = {
     "oz": -5.75
   },
   "SM_Bld_OfficeOld_Large_01": {
-    "cells": 28809,
+    "cells": 28762,
     "nx": 46,
     "ny": 58,
     "nz": 46,
@@ -170,7 +170,7 @@ export const SYNTY_INDEX: any = {
     "oz": -5.75
   },
   "SM_Bld_OfficeOld_Small_01": {
-    "cells": 16703,
+    "cells": 16789,
     "nx": 34,
     "ny": 58,
     "nz": 34,
@@ -178,7 +178,7 @@ export const SYNTY_INDEX: any = {
     "oz": -4.25
   },
   "SM_Bld_OfficeRound_01": {
-    "cells": 17086,
+    "cells": 16083,
     "nx": 42,
     "ny": 59,
     "nz": 42,
@@ -186,7 +186,7 @@ export const SYNTY_INDEX: any = {
     "oz": -5.25
   },
   "SM_Bld_OfficeSquare_01": {
-    "cells": 15214,
+    "cells": 14548,
     "nx": 34,
     "ny": 66,
     "nz": 34,
@@ -202,7 +202,7 @@ export const SYNTY_INDEX: any = {
     "oz": -4.5
   },
   "SM_Bld_Shop_02": {
-    "cells": 5486,
+    "cells": 6036,
     "nx": 54,
     "ny": 19,
     "nz": 38,
@@ -218,7 +218,7 @@ export const SYNTY_INDEX: any = {
     "oz": -7.25
   },
   "SM_Bld_Station_01": {
-    "cells": 25879,
+    "cells": 27202,
     "nx": 120,
     "ny": 35,
     "nz": 46,
@@ -226,7 +226,7 @@ export const SYNTY_INDEX: any = {
     "oz": -5.75
   },
   "SM_Bld_Station_02": {
-    "cells": 14813,
+    "cells": 14847,
     "nx": 46,
     "ny": 35,
     "nz": 46,

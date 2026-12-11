@@ -1,4 +1,4 @@
-// ≈ Game/Prefs.lua：玩家偏好（音效音量 / 静音、画质、帧率、震动、合同条收起）。单独一个小存档，重置进度不清。
+// ≈ Game/Prefs.lua：玩家偏好（音效音量 / 静音、画质、帧率、震动、合同条收起、拆除区光墙）。单独一个小存档，重置进度不清。
 // 233 版改动：
 //   · 不自己读写文件：平台层注入 Prefs.storage = { getItem, setItem }（本机存储，键 PREFS_KEY，JSON）；没注入就只在内存里。
 //   · 音量 / 画质 / 帧率怎么生效由集成层注入 Prefs.onApply（原版 ApplyAudio → audio:SetMasterGain、ApplyQuality → 阴影、
@@ -25,6 +25,8 @@ export interface PrefsData {
   vibrate: boolean
   /** 顶部合同条收起成一行（Hud.SetContractMini 记进来） */
   hudMini: boolean
+  /** 拆除区光墙（设置 → 画面 可关；原版 bf6a7dc） */
+  lightWall: boolean
 }
 
 /** 平台层注入的本机存储（localStorage 的形状） */
@@ -48,6 +50,7 @@ export const Prefs = {
   fps: null as 30 | 60 | null,
   vibrate: true,
   hudMini: false,
+  lightWall: true,
 
   // ------------------------------------------------------------------ 平台层注入
   /** 本机存储；null = 只在内存里 */
@@ -64,7 +67,8 @@ export const Prefs = {
 
   /** 现在的偏好（可直接 JSON 化） */
   data(): PrefsData {
-    return { sfx: Prefs.sfx, mute: Prefs.mute, quality: Prefs.quality, fps: Prefs.fps, vibrate: Prefs.vibrate, hudMini: Prefs.hudMini }
+    return { sfx: Prefs.sfx, mute: Prefs.mute, quality: Prefs.quality, fps: Prefs.fps, vibrate: Prefs.vibrate, hudMini: Prefs.hudMini,
+      lightWall: Prefs.lightWall }
   },
 
   /** 实际音量（≈ Prefs.ApplyAudio 第 48 行：静音 = 0） */
@@ -98,6 +102,7 @@ export const Prefs = {
     Prefs.fps = fps === 30 || fps === 60 ? fps : null
     Prefs.vibrate = d.vibrate !== false
     Prefs.hudMini = d.hudMini === true
+    Prefs.lightWall = d.lightWall !== false
     return true
   },
 
@@ -154,6 +159,7 @@ export const Prefs = {
     Prefs.fps = null
     Prefs.vibrate = true
     Prefs.hudMini = false
+    Prefs.lightWall = true
     Prefs.lastVibrate = null
   },
 }
@@ -180,7 +186,8 @@ function num(v: unknown): number | undefined {
  *   sfx（第 75 行）音量 0..1 → Prefs.sfx，应用音量；mute（第 81 行）→ Prefs.mute，应用音量；
  *   quality（第 93 行）low / mid / high → 应用画质；fps（第 98 行）30 / 60 → 应用帧率；
  *   vibrate（第 125 行）→ Prefs.vibrate，打开时轻震一下；
- *   sens（第 105 行）视角灵敏度 → State.pad.sens、State.dirty；stick（第 120 行）float / fixed → State.pad.floating、State.dirty。
+ *   sens（第 105 行）视角灵敏度 → State.pad.sens、State.dirty；stick（第 120 行）float / fixed → State.pad.floating、State.dirty；
+ *   lightWall（原版 bf6a7dc 第 111 行）拆除区光墙 → Prefs.lightWall（场景里立刻全显示 / 全藏由 ui-glue 转给 LightWalls.setEnabled）。
  * 原版 Prefs 只在关设置时（Settings.Close 第 292 行）存一次；233 H5 随时可能被切走，这里每改一项就存（存档内容一样）。
  */
 export function applySetting(key: SettingKey, value: number | boolean | string): void {
@@ -228,6 +235,10 @@ export function applySetting(key: SettingKey, value: number | boolean | string):
       // 界面给 'float' | 'fixed'（Theme.Tabs 的 key）；也认布尔（true = 浮动）
       State.pad.floating = value === true || value === 'float'
       State.dirty = true
+      return
+    case 'lightWall':
+      Prefs.lightWall = value === true
+      Prefs.save()
       return
   }
 }

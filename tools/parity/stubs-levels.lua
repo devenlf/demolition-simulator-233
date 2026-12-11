@@ -50,6 +50,12 @@ function Node:CreateComponent(t)
         c.SetMaterial = function(self2, gi, m) self2.geoms[gi + 1].mat = m end
         c.Commit = function() end
         c.FillModel = function() end
+    elseif t == "Text3D" then
+        -- 原版 LightWall.lua 的「拆除区」字：只记文字，别的设置（字体、对齐、描边、朝向）一律空实现
+        setmetatable(c, { __index = function(_, k)
+            if k == "SetText" then return function(self2, s) self2.text = s end end
+            return function() end
+        end })
     end
     self.comps[t] = c
     return c
@@ -93,6 +99,30 @@ function Mat.Part(parent, model, pos, scale, mat, rot)
     return n
 end
 package.loaded["Game.Mat"] = Mat
+
+--- 拆除区光墙登记表（LightWall.List()）→ 可比较的表：归属、矩形、段数、字数、显示没有、每段网格的顶点、字的位置 / 缩放 / 文字
+function DumpLightWalls()
+    local out = {}
+    for _, w in ipairs(require("Game.LightWall").List()) do
+        local geo = w.node.comps.CustomGeometry
+        local geoms = {}
+        for gi = 1, geo.n or #geo.geoms do
+            local vs = {}
+            for _, v in ipairs(geo.geoms[gi].verts) do vs[#vs + 1] = v[1]; vs[#vs + 1] = v[2]; vs[#vs + 1] = v[3] end
+            geoms[gi] = vs
+        end
+        local texts = {}
+        for _, c in ipairs(w.node.children) do
+            if c.name == "LightWallText" then
+                local t3 = c.comps.Text3D
+                texts[#texts + 1] = { c.position.x, c.position.y, c.position.z, c.scale and c.scale.x or 1, t3 and t3.text or "" }
+            end
+        end
+        out[#out + 1] = { owner = w.owner, rect = w.rect, edges = w.edges, texts = w.texts, enabled = w.node.enabled,
+            shadow = geo.castShadows, geoms = geoms, textNodes = texts }
+    end
+    return out
+end
 
 ---------------------------------------------------------------- 统计（两边算同样的东西）
 --- 32 位滚动哈希
@@ -171,12 +201,15 @@ function DumpScene()
         s.parts[#s.parts + 1] = { model = p.model, pos = p.pos, size = p.size, mat = p.mat, castShadows = p.sm.castShadows, parent = p.parent }
     end
     for _, b in ipairs(LOG.batches) do
+        -- 拆除区光墙（原版 bf6a7dc LightWall.lua）不是长方体合批，TS 也不放进场景清单：跳过，对拍时用 LightWall.List() 单独比
+        if b.name == "LightWall" then goto continue end
         local groups = {}
         for gi = 1, b.comp.n or #b.comp.geoms do
             local g = b.comp.geoms[gi]
             groups[#groups + 1] = { boxes = g and vertsToBoxes(g.verts) or {}, mat = g and g.mat }
         end
         s.batches[#s.batches + 1] = { name = b.name, groups = groups }
+        ::continue::
     end
     for _, d in ipairs(LOG.decor) do
         s.decor[#s.decor + 1] = { model = d.model, x = d.x, y = d.y, z = d.z, yaw = d.yaw, scale = d.scale, castShadows = d.sm.castShadows }

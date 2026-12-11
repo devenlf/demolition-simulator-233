@@ -119,7 +119,7 @@ export class UiGlue {
 
     // ---------------------------------------------------------------- 首页（数据变了才重拼）
     if (v.page === 'home') {
-      const sig = [Contract_sig(), State.totalStars(), State.tutorialDone, Records.version, JSON.stringify(g.ui.daily)].join('|')
+      const sig = [Contract_sig(), State.totalStars(), State.tutorialDone, State.tutorialAsked, State.unlockAll, Records.version, JSON.stringify(g.ui.daily)].join('|')
       if (!this.homeCache || this.homeCache.sig !== sig) this.homeCache = { sig, v: V.homeView(g.ui.daily) }
       v.home = this.homeCache.v
       const iap = this.opts.iap ? this.opts.iap() : null
@@ -188,7 +188,6 @@ export class UiGlue {
     p.active = g.isMobile
     p.forced = g.padForced
     p.tool = curId
-    p.prevTool = g.prevTool && State.hasTool(g.prevTool) && g.prevTool !== State.tool ? g.prevTool : null
     p.charge = g.tools.chargeLevel()
     p.charging = g.tools.isCharging()
     p.blast = g.blast.count() > 0 && !g.blast.armed() ? g.blast.count() : 0
@@ -224,6 +223,7 @@ export class UiGlue {
         const hv = V.homeView(g.ui.daily)
         if (hv.mainMode === 'continue') { g.popups.close('home'); g.popups.resumePlay() } else go(g.requestStart(hv.contractId || CONTRACT_ORDER[0]))
       },
+      onHomeTutorialAnswer: yes => go(g.answerTutorial(yes)),
       // ---- 局内 HUD（≈ Hud.Init 的 cb）
       onToolClick: id => g.equip(id),
       onToolBuy: id => { g.tryBuyFromBar(id) },
@@ -305,7 +305,11 @@ export class UiGlue {
       onPauseSettings: () => g.openSettings(),
       onPauseHome: () => { g.saveResume(); g.openHome() },
       // ---- 设置
-      onSetting: (key, value) => applySetting(key, value),
+      onSetting: (key, value) => {
+        applySetting(key, value)
+        // 拆除区光墙：场景里立刻全显示 / 全藏（≈ Settings.lua 第 112 行 onChange → LightWall.SetEnabled）
+        if (key === 'lightWall') g.lightWalls.setEnabled(Prefs.lightWall)
+      },
       onPadEditStart: () => {
         g.popups.close('settings')
         g.ui.padEditing = true

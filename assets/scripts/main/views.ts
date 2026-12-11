@@ -16,7 +16,7 @@ import type {
 import { Achieve } from '../game/achieve'
 import { AdOffers, AdService, PLACEMENTS, type SupplyInfo } from '../game/ads'
 import { Buffs } from '../game/buffs'
-import { CFG, CONTRACT_ORDER, CONTRACTS, TOOLS, UPGRADES, type ContractDef, type ToolDef, toolDef } from '../game/config-fn'
+import { CFG, CONTRACT_ORDER, CONTRACTS, TOOLS, UPGRADES, type ContractDef, type ToolDef, sortByPower, toolDef } from '../game/config-fn'
 import { Contract, type ContractResult } from '../game/contract'
 import type { BoostInfo, OfferInfo } from '../game/crates'
 import { Flow } from '../game/flow'
@@ -60,8 +60,8 @@ const SEG_NAME = ['新手', '电动入门', '钢混', '挖掘机', '长臂', '�
 /** 工具棚网格最多几张卡（≈ Shop.lua 第 25 行 MAX_CARDS） */
 const MAX_CARDS = 9
 
-/** 触控面板按键（≈ TouchPad.lua 第 21 行 KEYS）与大小 / 透明度范围（第 26–27 行） */
-const PAD_KEYS: PadKey[] = ['stick', 'hit', 'loop', 'swap', 'blast', 'jump']
+/** 触控面板按键（≈ TouchPad.lua 第 21 行 KEYS；原版 4b7df89 去掉了「切换」）与大小 / 透明度范围（第 26–27 行） */
+const PAD_KEYS: PadKey[] = ['stick', 'hit', 'loop', 'blast', 'jump']
 const PAD_SIZE_MIN = 0.6
 const PAD_SIZE_MAX = 1.6
 const PAD_ALPHA_MIN = 0.3
@@ -127,8 +127,9 @@ function stateView(): StateView {
 
 // ============================================================================ 底部工具栏（Hud.lua）
 /**
- * 这一单工具栏上从左到右的工具 id（数字键 1–9 对应）≈ Hud.lua 第 305 行 Hud.ToolbarIds(allowBlast) / 第 325 行 Hud.ToolbarOrder：
- * 本段窗口（入门 → 顶配 · 吸渣机）、炸药（爆破单 / 训练场第 13 站起）、本单试用的武器（临时多一格，排最后），最多 9 格。
+ * 这一单工具栏上从左到右的工具 id（数字键 1–9 对应）≈ Hud.lua 第 306 行 Hud.ToolbarIds(allowBlast) / 第 326 行 Hud.ToolbarOrder：
+ * 本段窗口、炸药（爆破单 / 训练场第 13 站起）、本单试用的武器（临时多一格），最多 9 格；
+ * 原版 4b7df89 起从左到右按破坏力从低到高排（Config.SortByPower：炸药在武器后面、吸渣机最右），先截 9 格再排（同原版）。
  * allowBlast 不给 = Flow.blastAllowed()（≈ main.lua 第 541 行 blastAllowed，第 2794 行传进 Hud.Update）。
  */
 export function toolbarIds(allowBlast: boolean = Flow.blastAllowed()): string[] {
@@ -147,7 +148,7 @@ export function toolbarIds(allowBlast: boolean = Flow.blastAllowed()): string[] 
   const trial = State.trialTool
   if (trial && !seen[trial]) out.push(trial)
   while (out.length > MAX_SLOTS) out.pop()
-  return out
+  return sortByPower(out)
 }
 
 /**
@@ -330,6 +331,15 @@ export function isFirstTime(): boolean {
 }
 
 /**
+ * 该不该问「要不要开始新手教程」≈ Home.lua 第 297 行 Home.ShouldAskTutorial（原版 bf6a7dc 新加）：
+ * 新玩家（一单没验收、训练没做完）、首页主按钮不是「继续施工」、还没问过、没开「测试全开」。
+ * 原版在 Home.Open 时按这个决定弹不弹、回答 / 关首页时藏；这里每次拼首页数据都算一遍（回答后 tutorialAsked 变真，自然就藏了）。
+ */
+export function shouldAskTutorial(mainMode: HomeView['mainMode']): boolean {
+  return isFirstTime() && mainMode !== 'continue' && !State.tutorialAsked && !State.unlockAll
+}
+
+/**
  * 首页 ≈ Home.lua 第 223 行 Home.Refresh：
  *   有活在干（Contract.Working() 且有 def）→ continue「继续施工」：「#4 老公寓 · 拆除 37%」（训练场「新手训练场 · 接着练」）；
  *   第一次进游戏 → start「开始拆楼」：「第 1 单 · 路边小平房」；否则 → next「接下一单」：「#15 旧机关大院 · 价款 20,000」。
@@ -360,6 +370,7 @@ export function homeView(daily: { title: string; sub: string } | null): HomeView
   return {
     mainMode, mainSub, contractId, rank, totalStars: State.totalStars(), completed: State.completedCount(),
     trainingFresh: !State.tutorialDone, daily: daily || null, dots: { records: Records.unseenCount() > 0 },
+    askTutorial: shouldAskTutorial(mainMode),
   }
 }
 
@@ -377,7 +388,8 @@ export function briefView(seq: number, supply: SupplyInfo | null, dailyNote: num
   const entry = Run.entry(d)
   const mainId = Run.mainTool(d)
   const ids = Run.toolIds(d)
-  const tools: BriefToolView[] = ids.map(id => {
+  // 「本单工具」那一排按破坏力从低到高排（原版 4b7df89 FillBriefTools：Config.SortByPower）；推荐那句话（RecommendText）还按原顺序
+  const tools: BriefToolView[] = sortByPower(ids).map(id => {
     if (id === entry) return { id, name: shortToolName(id), entry: true }
     if (id === 'dynamite') return { id, name: shortToolName(id), price: Run.packPrice(d), perPack: true }
     return { id, name: shortToolName(id), price: Run.toolPrice(id, d) ?? 0 }
@@ -552,7 +564,10 @@ function baseTool(id: string): ShopToolView | null {
   return { id, name: def.name, tier: State.toolTier(id), desc: def.desc || '', stats: toolStats(def) }
 }
 
-/** 单内工具棚网格：本段窗口（不含炸药）+ 本单试用的武器 ≈ Shop.lua 第 155 行 gridIds */
+/**
+ * 单内工具棚网格：本段窗口（不含炸药）+ 本单试用的武器 ≈ Shop.lua 第 155 行 gridIds；
+ * 原版 4b7df89 起按破坏力从低到高排（Config.SortByPower），排完再按卡片数截（原版卡片只有 MAX_CARDS 张）
+ */
 function shopGridIds(): string[] {
   const out: string[] = []
   const seen: Record<string, boolean> = {}
@@ -563,7 +578,7 @@ function shopGridIds(): string[] {
     }
   }
   if (State.trialTool && !seen[State.trialTool]) out.push(State.trialTool)
-  return out.slice(0, MAX_CARDS)
+  return sortByPower(out).slice(0, MAX_CARDS)
 }
 
 /**
@@ -582,7 +597,7 @@ export function shopView(mode: 'shop' | 'catalog', openSeq: number, rev: number,
     for (let i = 1; i <= n; i++) {
       const w = Run.Tune.windows[i - 1]
       const tools: ShopToolView[] = []
-      for (const id of Run.windowTools(i).slice(0, MAX_CARDS)) {
+      for (const id of sortByPower(Run.windowTools(i)).slice(0, MAX_CARDS)) {   // 图鉴每段也按破坏力排（原版 4b7df89）
         const t = baseTool(id)
         if (!t) continue
         t.entry = w.entry === id
@@ -766,7 +781,7 @@ export function settingsView(openSeq: number, page: SettingsView['page'], mobile
     openSeq, page: page ?? null, mobile,
     sfx: Prefs.sfx, mute: Prefs.mute, quality: Prefs.quality,
     fps: Prefs.fps === 30 ? 30 : 60, // 原版 tostring(Prefs.fps or 60)：没设过显示 60
-    sens: p.sens ?? 1.0, floating: p.floating !== false, vibrate: Prefs.vibrate,
+    sens: p.sens ?? 1.0, floating: p.floating !== false, vibrate: Prefs.vibrate, lightWall: Prefs.lightWall !== false,
     version: GAME_VERSION, company: COMPANY,
     dev: dev ? { unlockAll: State.unlockAll } : null,
   }

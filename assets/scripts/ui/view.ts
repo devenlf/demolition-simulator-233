@@ -281,6 +281,11 @@ export interface HomeView {
   dots?: { board?: boolean; catalog?: boolean; achieve?: boolean; records?: boolean }
   /** 右上「免广告卡」小入口（233 版，PlatformApi.iap）：null / 不给 = 不显示（没配置 appKey、不在 233 里） */
   iap?: { priceText: string; owned: boolean } | null
+  /**
+   * 盖在首页上问「第一次来工地？要不要先走一遍新手教程？」（原版 bf6a7dc Home.lua ask_：新玩家、没在干活、没问过才问）；
+   * 两个按钮回调 onHomeTutorialAnswer(false / true)
+   */
+  askTutorial?: boolean
 }
 
 // ============================================================================ 合同书（Hud.ShowBrief）
@@ -576,7 +581,7 @@ export interface PauseView {
 
 // ============================================================================ 设置（Settings.lua + Prefs.lua）
 
-export type SettingKey = 'sfx' | 'mute' | 'quality' | 'fps' | 'sens' | 'stick' | 'vibrate'
+export type SettingKey = 'sfx' | 'mute' | 'quality' | 'fps' | 'sens' | 'stick' | 'vibrate' | 'lightWall'
 
 export interface SettingsView {
   openSeq: number
@@ -590,6 +595,8 @@ export interface SettingsView {
   fps: 30 | 60
   /** 视角灵敏度 0.4..2.5 */
   sens: number
+  /** 画面页「拆除区光墙」开关（Prefs.lightWall；原版 bf6a7dc） */
+  lightWall: boolean
   /** 摇杆浮动 / 固定 */
   floating: boolean
   vibrate: boolean
@@ -764,16 +771,16 @@ export interface PadSlot {
   alpha: number
 }
 
-export type PadKey = 'stick' | 'hit' | 'loop' | 'swap' | 'blast' | 'jump'
+/** 手机按键（原版 4b7df89 去掉了「切换」：换工具直接点底部工具栏） */
+export type PadKey = 'stick' | 'hit' | 'loop' | 'blast' | 'jump'
 export type PadLayout = Record<PadKey, PadSlot>
 
 export interface PadView {
   /** 启用（手机，或电脑上「在电脑上试手机按键」= forced） */
   active: boolean
   forced?: boolean
-  /** 手上的工具（出手键图标 tool_<id> 与动词）、上一件（「切换」图标） */
+  /** 手上的工具（出手键图标 tool_<id> 与动词） */
   tool: string
-  prevTool?: string | null
   /** 蓄力 */
   charge: number
   charging: boolean
@@ -828,6 +835,8 @@ export interface UiCallbacks {
   onHomeSettings(): void
   /** 今日首单补给牌 */
   onHomeDaily(): void
+  /** 「要不要开始新手教程」：false「先不用，直接开工」/ true「开始新手教程」（都记成问过；要 → 进训练场）≈ Home.AnswerTutorial */
+  onHomeTutorialAnswer(yes: boolean): void
   /** 右上「免广告卡」小入口：打开 'iap' 弹窗（233 版） */
   onIapOpen?(): void
   /** 购买弹窗里的「¥4.9 购买」/「重试保存权益」（233 版；关闭走 onPopupClose('iap')） */

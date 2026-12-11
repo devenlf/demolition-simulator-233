@@ -18,7 +18,7 @@ import { district, DistrictHost, DistrictWall } from '../game/district'
 import { LEVEL_BY_NO, LevelInfo, levelSiteInZone, levelSiteLoad, levelSiteLoaded, levelSitePlaceProps, levelSiteSlots, levelSiteUnload } from '../game/level-site'
 import { BOUNDS as STREET_BOUNDS, GRINDER_POS, GRINDER_YAW, PLAYER_START, SHED_POS, streetBuild, streetProps } from '../game/street'
 import { propsClear, propsDamage, propsDamageSphere, propsInit, propsList, propsRaycast, propsRemove, propsSetGround, propsSpawn, propsUpdate, PropInst, setPropsOnBreak, setPropsOnClear } from '../game/props'
-import { furnish, interiorReset, interiorSetGround, interiorUpdate } from '../game/interior'
+import { furnish, furnishSlotSteps, interiorReset, interiorSetGround, interiorUpdate } from '../game/interior'
 import { SeqTarget, sequenceCheck, sequenceDescribe, sequenceTargets } from '../game/sequence'
 import '../game/train-yard' // 注册 train_yard（≈ require("Game.TrainYard")）
 import { State } from '../game/state'
@@ -44,6 +44,7 @@ import { alpha as artAlpha, color as artColor } from '../game/art/mat-spec'
 import { BlastSystem } from './blast'
 import { GrinderSystem, LoopHandle } from './grinder'
 import { SiteSystem } from './site'
+import { LightWalls } from './light-walls'
 import { PropsGlue, registerCrateDecor } from './props-glue'
 import { HudState } from './hud-state'
 import { Popups, PopupName } from './popups'
@@ -66,7 +67,7 @@ export interface GameInput {
   /** 这一帧按下的键（小写 KeyboardEvent.key：'f' 'q' 'g' ' ' 'r' 'e' 'b' 'tab' 'c' 'p' 'escape' '1'..'9'） */
   keys: Set<string>
   /** 触控面板按一下的键 */
-  press?: { swap?: boolean; blast?: boolean; jump?: boolean }
+  press?: { blast?: boolean; jump?: boolean }
 }
 
 export function newGameInput(): GameInput {
@@ -116,6 +117,8 @@ export class MainGame {
   readonly player: Player
   readonly tools: Tools
   readonly site: SiteSystem
+  /** 拆除区光墙的登记表和开关（原版 bf6a7dc Game/LightWall.lua） */
+  readonly lightWalls: LightWalls
   readonly blast: BlastSystem
   readonly grinder: GrinderSystem
   readonly propsGlue: PropsGlue
@@ -236,11 +239,12 @@ export class MainGame {
     this.isMobile = !!deps.mobile
     this.player = new Player(this.walls)
     this.tools = new Tools((tool, charge) => this.onImpact(tool, charge), tool => this.onSwing(tool))
+    this.lightWalls = new LightWalls(this.world)
     this.site = new SiteSystem(this.world, this.walls, {
       addBox: (a, b, c, d, tag) => this.player.addBox(a, b, c, d, tag),
       removeBoxes: tag => this.player.removeBoxes(tag),
       log: m => this.log(m),
-    })
+    }, this.lightWalls)
     this.blast = new BlastSystem(this.world)
     this.grinder = new GrinderSystem(this.world)
     this.propsGlue = new PropsGlue(this.world, {
@@ -362,6 +366,7 @@ export class MainGame {
   leaveLevel() {
     if (levelSiteLoaded()) {
       levelSiteUnload()
+      this.lightWalls.forget('level')   // ≈ LevelSite.Unload 里的 LightWall.Forget("level")
       this.world.unloadScene('level')
       propsClear()
       this.grinder.moveTo(GRINDER_POS, GRINDER_YAW)
@@ -380,11 +385,14 @@ export class MainGame {
     this.player.removeBoxes('level_decor')
     if (this.district.loaded()) this.district.unload()
     const t0 = now()
+    this.lightWalls.forget('level')   // 原版 LevelSite.Load 先 Unload（LightWall.Forget("level")）
     const r = levelSiteLoad(no, State.contracts)
     if (!r) return null
     const info: LevelInfo & { loadMs?: number } = r.info
     this.world.unloadScene('level')
     this.world.loadScene(r.scene, 'level')
+    // 拆除区光墙（原版 bf6a7dc：HazardTape.Build 顺手立的，归属 level）
+    for (const lw of r.lightWalls) this.lightWalls.build(lw)
     for (const c of r.scene.colliders) this.player.addBox(c.minx, c.minz, c.maxx, c.maxz, c.tag ?? 'level_decor')
     this.district.load(info.list, 'level:' + no)
     info.loadMs = now() - t0
@@ -413,12 +421,13 @@ export class MainGame {
     return best
   }
 
-  /** 主楼摆室内废弃道具（换楼、重盖之后）≈ furnishMain */
+  /** 主楼摆室内废弃道具（换楼、重盖之后）≈ furnishMain；小卖部的保险柜位置留空（原版 4b7df89：opts.avoid = Site.def.safes） */
   furnishMain() {
     interiorReset()
     const m = this.site.main
     if (m && m.skin) {
-      const n = furnish(m as any, m.skin.name)
+      const safes = this.site.def && this.site.def.safes ? (this.site.def.safes as number[][]) : undefined
+      const n = furnish(m as any, m.skin.name, { avoid: safes })
       this.log(`[Interior] ${m.skin.name} 摆了 ${n} 件室内道具`)
     }
   }
@@ -438,9 +447,17 @@ export class MainGame {
     this.applyLighting(false)
     // 按栋激活
     this.district.init(this.districtHost(), this.walls as unknown as DistrictWall[])
-    this.district.onActivate = (s, w) => {
+    // 大地块的楼变成格子楼：合同主楼先摆家具（分帧，跑在按栋激活的后台任务里），再摆开箱（箱子避开家具）≈ 原版 4b7df89 main.lua
+    const self = this
+    this.district.onActivate = function* (s, w) {
       const wall = w as unknown as Wall
-      Crates.onSlotActive(s.id, this.spotGrid(wall), wall.hasStairs === true)
+      try {
+        const n = yield* furnishSlotSteps(s as any, wall as any, new Synty.YieldBatch())
+        if (n > 0) self.log(`[Interior] 大地块 ${s.label || wall.skin?.name || s.model} 摆了 ${n} 件室内道具`)
+      } catch (err) {
+        self.log('[Interior] 大地块摆家具出错：' + String(err))
+      }
+      Crates.onSlotActive(s.id, self.spotGrid(wall), wall.hasStairs === true)
     }
     // 粉碎机
     this.grinder.build(GRINDER_POS, GRINDER_YAW)
@@ -924,13 +941,16 @@ export class MainGame {
   /** 当前合同 / 模式是否允许使用并展示炸药 ≈ blastAllowed */
   blastAllowed(): boolean { return Flow.blastAllowed() }
 
-  /** 承重带来的伤害倍率与工具档位折扣 ≈ loadPenalty */
+  /**
+   * 承重带来的伤害倍率与工具档位折扣 ≈ loadPenalty。
+   * 原版 4b7df89 加强底层：重型机械 / 神装（loadCap）减伤改按 Config.Load.vehiclePer / vehicleFloor（封顶 40%；原来写死 0.12 / 0.70）
+   */
   loadPenalty(storeys: number, tool: ToolDef | null): [number, number] {
     if (storeys <= 0) return [1.0, 0]
     // 限时道具「无视承重」：手持工具不吃承重减伤、不降档（载具照旧）
     if (Buffs.ignoreLoad() && !(tool && tool.vehicle)) return [1.0, 0]
-    if (tool && (tool.vehicle || tool.loadCap)) return [max(0.70, 1.0 / (1.0 + 0.12 * storeys)), 0]
     const L = CFG.Load
+    if (tool && (tool.vehicle || tool.loadCap)) return [max(L.vehicleFloor, 1.0 / (1.0 + L.vehiclePer * storeys)), 0]
     return [1.0 / (1.0 + L.perStorey * storeys), storeys >= L.bumpStoreys ? 1 : 0]
   }
 
@@ -1886,6 +1906,18 @@ export class MainGame {
     await this.requestStart('training')
   }
 
+  /**
+   * 回答首页「要不要开始新手教程」≈ Home.AnswerTutorial（原版 bf6a7dc）：两个按钮都记成问过（存档）、记一笔点击；
+   * 要 → 和点「新手教程」一样进训练场（Home.PressTraining），不要 → 留在首页
+   */
+  async answerTutorial(yes: boolean) {
+    State.tutorialAsked = true
+    State.dirty = true
+    State.save()
+    this.event('home_click', { button: yes ? 'tutorial_ask_yes' : 'tutorial_ask_no' })
+    if (yes) await this.onHomeTraining()
+  }
+
   // ================================================================== 弹窗（≈ Hud.ShowBrief / ShowResult / ShowOvertime、Board / Home / Pause / Shop / Settings …）
   showBrief() {
     this.ui.briefSeq++
@@ -2000,7 +2032,10 @@ export class MainGame {
     }
   }
 
-  /** 「切换」：换回上一把；没有就换下一把当前可用的工具 ≈ swapTool */
+  /**
+   * 换回上一把；没有就换下一把当前可用的工具 ≈ swapTool。
+   * 原版 4b7df89 去掉了手机右侧的「切换」键（换工具直接点底部工具栏），这个函数只留给测试入口（≈ GameDebug.SwapTool）
+   */
   swapTool() {
     const cur = State.tool
     const allowBlast = this.blastAllowed()
@@ -2227,8 +2262,8 @@ export class MainGame {
       }
     }
     const held = !modal && !this.player.stunned() && (input.fire || loopHeld || this.forceHeld)
+    // 原版 4b7df89 去掉了「切换」键（TouchPad.ConsumePress("swap") 那一行删了）
     if (!modal && input.press) {
-      if (input.press.swap) this.swapTool()
       if (input.press.blast) this.detonate()
     }
     this.weakTimer = max(0, this.weakTimer - realDt)

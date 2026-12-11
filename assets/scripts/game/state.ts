@@ -38,6 +38,8 @@ export interface SaveData {
   contracts: Record<string, ContractRecord>
   achieved: Record<string, boolean>
   tutorialDone: boolean
+  /** 第一次进首页问过「要不要开始新手教程」（原版 12-11 新加；只在 true 时写，同原版 `State.tutorialAsked or nil`） */
+  tutorialAsked?: boolean
   unlockAll?: boolean
   pad: { layout: Record<string, PadSlot>; sens: number; floating: boolean }
   ads: { day: number; counts: Record<string, number> }
@@ -81,6 +83,8 @@ export const State = {
   contracts: {} as Record<string, ContractRecord>,
   achieved: {} as Record<string, boolean>,
   tutorialDone: false,
+  /** 第一次进首页问过「要不要开始新手教程」没有（≈ 原版 State.lua 第 40 行：答过就不再问；重置进度后再问） */
+  tutorialAsked: false,
   /** 测试用：所有合同直接解锁（不改星级记录） */
   unlockAll: false,
   /** 操作设置（重置进度不清掉）：手机按键布局、视角灵敏度、摇杆浮动/固定 */
@@ -512,6 +516,8 @@ export const State = {
       contracts: JSON.parse(JSON.stringify(State.contracts)),
       achieved: { ...State.achieved },
       tutorialDone: State.tutorialDone,
+      // 原版 State.Save：tutorialAsked = State.tutorialAsked or nil（没问过不写）
+      ...(State.tutorialAsked ? { tutorialAsked: true } : {}),
       pad: JSON.parse(JSON.stringify(State.pad)),
       ads: { day: State.ads.day, counts: { ...State.ads.counts } },
       daily: { day: State.daily.day, used: State.daily.used },
@@ -588,6 +594,7 @@ export const State = {
       }
     }
     State.tutorialDone = data.tutorialDone === true
+    State.tutorialAsked = data.tutorialAsked === true
     State.ads = State.parseAds(data.ads)
     State.daily = State.parseDaily(data.daily)
     State.crates = { miss: 0 }
@@ -645,6 +652,7 @@ export const State = {
     State.contracts = {}
     State.achieved = {}
     State.tutorialDone = false
+    State.tutorialAsked = false
     State.unlockAll = false
     State.ads = { day: 0, counts: {} }
     State.daily = { day: 0, used: false }

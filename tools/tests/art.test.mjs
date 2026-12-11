@@ -1,5 +1,5 @@
 // 程序模型与特效几何（assets/scripts/game/art/*）和原版对拍：
-//   原版 MeshKit / Mat / Tools / Grinder / Crates / Blast / Street / Site / HazardTape / VacuumFx / AdWeaponFx 用本机 lua 原样跑
+//   原版 MeshKit / Mat / Tools / Grinder / Crates / Blast / Street / Site / HazardTape（+ LightWall 拆除区光墙）/ VacuumFx / AdWeaponFx 用本机 lua 原样跑
 //   （tools/parity/art-urho.lua 提供真四元数和记录用的 Node / CustomGeometry / Material），
 //   逐个模型、逐个材质桶比三角形数、顶点、法线（误差 < 1e-6）、材质参数和节点树；特效逐帧比实例位置 / 旋转 / 缩放 / 材质。
 import assert from 'node:assert/strict'
@@ -9,6 +9,7 @@ import { arr, close, closeArr, closeQuat, cmpGeom, cmpInst, cmpMat, cmpMesh, cmp
 
 const A = await load(['assets/scripts/game/art/index', 'assets/scripts/game/tools'])
 const { euler, v3, Builder, node, meshChild } = A
+const LW = await load(['assets/scripts/game/light-wall'])
 const report = []
 
 // ---------------------------------------------------------------- 1. MeshKit 各图元（含 hint 翻面、倒角退化成方块、圆锥 / 倒锥、挤出顺逆时针）
@@ -174,12 +175,16 @@ HT.Build(root, -10, -8, 10, 8, { skipFn = function(x, z) return x > 4 and z > 0 
 HT.Build(root, -2, 1, 2.5, 6, { gateW = 20 })
 print(json(DumpNode(root)))`)
   const root = A.node('Root')
+  let walls = 0, texts = 0
   for (const [x0, z0, x1, z1, o] of cases) {
     const opts = o === 'skip' ? { skipFn: (x, z) => x > 4 && z > 0 } : (o ?? undefined)
     root.children.push(A.buildHazardTape(x0, z0, x1, z1, opts))
+    // 原版 bf6a7dc：HazardTape.Build 末尾顺手立光墙（同一个父节点，紧跟在警示条后面；太小的区域不立）
+    const lw = LW.lightWallForTape(x0, z0, x1, z1, opts, undefined)
+    if (lw) { root.children.push(LW.lightWallNode(lw)); walls++; texts += lw.texts.length }
   }
   const st = cmpNode(root, lua, euler)
-  report.push(`工地警示条 ${cases.length} 种围法共 ${st.tris} 个三角形一致`)
+  report.push(`工地警示条 ${cases.length} 种围法 + 拆除区光墙 ${walls} 圈（「拆除区」字 ${texts} 个）共 ${st.tris} 个三角形一致`)
 }
 
 // ---------------------------------------------------------------- 5. 开箱：四种箱子外观、头顶标记 / 光晕 / 金星、道具气泡，外观动画 90 帧
@@ -354,8 +359,17 @@ Site.protected = {}
 buildMarkers({})
 out.b = DumpNode(scene:GetChild('SiteMarkers'))
 print(json(out))`)
+  // 原版 bf6a7dc：警示条后面多一个 LightWall 子节点（光墙）；233 版光墙另走 main/light-walls.ts，这里拆出来单独比
+  const lwA = arr(lua.a.kids).filter(k => k.name === 'LightWall')
+  lua.a.kids = arr(lua.a.kids).filter(k => k.name !== 'LightWall')
+  assert.equal(lwA.length, 1, '本单警示条那一圈有光墙')
+  const r = A.siteTapeRect(walls)
+  const lw = LW.lightWallForTape(r[0], r[1], r[2], r[3], { gateX: (r[0] + r[2]) * 0.5, gateW: 5.4 }, 'site')
+  cmpNode(LW.lightWallNode(lw), lwA[0], euler, 'SiteMarkers/LightWall')
+  assert.equal(lwA[0].enabled, true, '光墙默认显示')
   const m = A.buildSiteMarkers(walls, zone, charges)
   const st = cmpNode(m, lua.a, euler, 'SiteMarkers')
+  assert.equal(arr(lua.b.kids).some(k => k.name === 'LightWall'), false, '没有可拆的楼：不围警示条也没有光墙')
   cmpNode(A.buildSiteMarkers([], null, null), lua.b, euler, 'SiteMarkers(空)')
   assert.equal(A.chargeMarkNodes(m).length, 3)
   const blocks = A.flattenParts(m)

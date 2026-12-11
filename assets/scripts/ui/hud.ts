@@ -1,6 +1,6 @@
 // 局内 HUD（≈ Hud.lua 的局内部分 + CratePanel 的开箱加倍卡片）：左上金币 / 渣土袋、准星与蓄力、连击、
 // 左侧限时道具、右上「编组 / 升级 / 脱困 / 暂停」+ 待领武器、顶部合同条（可收起成一行）、底部工具栏、
-// 底部提示、奇点炮、飘字、场景标签。全部控件建一次，之后每帧只改变了的字段。
+// 底部提示、奇点炮、飘字、场景标签（1 号是粉碎机大字招牌，原版 bf6a7dc）。全部控件建一次，之后每帧只改变了的字段。
 import {
   adButton, bar, button, C, cls, color, css, div, fmt, glyph, hazard, iconUrl, img, mmss, onTap, pct, pt, redDot, ring,
   setText, SHORT_TOOL, shortPriceBar, show, span, tintIcon, toolIcon, type AdBtn, type Btn,
@@ -106,6 +106,8 @@ export class HudLayer {
   // 飘字 / 标签
   private readonly floats = new Map<number, HTMLDivElement>()
   private readonly labels = new Map<number, HTMLDivElement>()
+  /** 场景标签 1 号 = 粉碎机招牌（≈ Hud.lua Init 里 worldLabels_[1]：深底黄边牌子、大字 + 一行小字、下面小箭头） */
+  readonly sign: { root: HTMLDivElement; title: HTMLSpanElement; sub: HTMLSpanElement; text: string | null }
   private mobile = false
   private time = 0
 
@@ -279,6 +281,25 @@ export class HudLayer {
     span('', this.ctFold, '收起').style.fontSize = pt(10)
     onTap(this.ctFold, () => this.cb.onContractMini(true))
     show(this.ctWrap, false)
+
+    // ---- 粉碎机招牌（场景标签 1 号；原版 bf6a7dc：大字「粉碎机」26 号金色粗体 + 小字 12 号奶白（「处理中…」），
+    //      深底（18,20,24,205）黄边 2 像素小切角，下面 14 号金色「▼」指着机器；整块宽 220，不吃点击）
+    const sRoot = div('col', this.worldLayer)
+    sRoot.id = 'hud_grinder_sign'
+    sRoot.style.cssText = 'position:absolute;left:0;top:0;width:220px;align-items:center;pointer-events:none;'
+    const sBox = div('col bv bvs', sRoot)
+    sBox.style.cssText += `align-items:center;padding:1px 14px 3px;--bg:rgba(18,20,24,0.80);--bd:${C.yellow};--bw:2px;`
+    const sTitle = span('b ts', sBox, '粉碎机')
+    sTitle.id = 'hud_grinder_title'
+    sTitle.style.cssText += `font-size:${pt(26)};color:${C.gold};line-height:1.25;white-space:nowrap;`
+    const sSub = span('ts', sBox, '')
+    sSub.id = 'hud_grinder_sub'
+    sSub.style.cssText += `font-size:${pt(12)};color:${C.text};white-space:nowrap;`
+    show(sSub, false)
+    const sArrow = span('ts', sRoot, '▼')
+    sArrow.style.cssText += `font-size:${pt(14)};color:${C.gold};line-height:1.1;`
+    show(sRoot, false)
+    this.sign = { root: sRoot, title: sTitle, sub: sSub, text: null }
   }
 
   private clickSlot(s: Slot) {
@@ -559,7 +580,13 @@ export class HudLayer {
       }
     }
     const seenL = new Set<number>()
+    let signOn = false
     for (const l of v.labels) {
+      if (l.id === 1) {
+        signOn = true
+        this.placeSign(l.text, l.color, l.x * k, l.y * k, k)
+        continue
+      }
       seenL.add(l.id)
       let e = this.labels.get(l.id)
       if (!e) {
@@ -572,6 +599,39 @@ export class HudLayer {
       css(e, 'transform', `translate(${(l.x * k - 110).toFixed(1)}px,${(l.y * k - 10).toFixed(1)}px)`)
     }
     for (const [id, e] of this.labels) if (!seenL.has(id)) show(e, false)
+    if (!signOn) show(this.sign.root, false)
+  }
+
+  /**
+   * 粉碎机招牌 ≈ Hud.SetWorldLabel 的招牌分支（原版 bf6a7dc）：文字按「大字 · 小字」拆开（没有「 · 」就只有大字）；
+   * 整块在锚点上方、箭头尖对着锚点（x、y 是锚点的基准像素坐标）；走近了招牌投到屏幕顶上时别钻到顶部合同条底下——
+   * 和合同条横向有重叠（招牌中心 ±85）且顶边高过合同条底边 + 4 时，往下让到合同条下面。k = 1 / scale。
+   */
+  private placeSign(text: string, col: string | undefined, x: number, y: number, k: number) {
+    const sg = this.sign
+    if (sg.text !== text) {
+      sg.text = text
+      const i = text.indexOf(' · ')
+      const big = i >= 0 ? text.slice(0, i) : text
+      const small = i >= 0 ? text.slice(i + 3) : ''
+      setText(sg.title, big)
+      setText(sg.sub, small)
+      show(sg.sub, i >= 0 && small !== '')
+    }
+    css(sg.title, 'color', color(col, C.gold))
+    show(sg.root, true)
+    const h0 = sg.root.offsetHeight
+    const h = h0 > 0 ? h0 : 74
+    let top = y - h
+    if (this.contractVisible) {
+      const wl = this.worldLayer.getBoundingClientRect()
+      const r = this.ct.getBoundingClientRect()
+      if (r.height > 0) {
+        const bx = (r.left - wl.left) * k, by = (r.top - wl.top) * k, bw = r.width * k, bh = r.height * k
+        if (x + 85 > bx && x - 85 < bx + bw && top < by + bh + 4) top = by + bh + 4
+      }
+    }
+    css(sg.root, 'transform', `translate(${(x - 110).toFixed(1)}px,${top.toFixed(1)}px)`)
   }
 
   /** 首页 / 全屏面板开着时收起全部场景标签和飘字 */

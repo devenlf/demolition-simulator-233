@@ -1,6 +1,7 @@
 // 手机横屏操作面板（≈ TouchPad.lua：暖棕圆盘 + 金边 + 图标 + 文字，画在一块全屏 canvas 上，压在界面下面）。
 // 左手：摇杆（默认浮动：左下区域按哪儿哪儿就是摇杆中心）
-// 右手拇指区：出手（按住连打，按住拖动还能转视角）、连续、切换工具、跳、引爆（贴了炸药才出现）
+// 右手拇指区：出手（按住连打，按住拖动还能转视角）、连续、跳、引爆（贴了炸药才出现）；换工具直接点底部工具栏
+// （原版 4b7df89 去掉了右侧「切换」键；老存档里存的「切换」位置读出来直接不用）
 // 其余区域拖动 = 转视角。自定义布局：拖动位置、调每个按键的大小和透明度（编辑条是 DOM，挂在界面舞台上）。
 // 电脑上「在电脑上试手机按键」（forced）：鼠标左键就是一根手指（指针事件天然统一）。
 // 坐标：设计单位，屏幕短边 = 1080（和原版一样，所以 ConsumeLook 的结果乘 Config.Player.touchSens × 灵敏度 就是度数）。
@@ -11,9 +12,9 @@ import type { PadKey, PadLayout, PadSlot, PadView } from './view'
 const S = 1.3
 const DESIGN_SHORT = 1080
 
-export const PAD_KEYS: PadKey[] = ['stick', 'hit', 'loop', 'swap', 'blast', 'jump']
-export const PAD_NAMES: Record<PadKey, string> = { stick: '移动摇杆', hit: '出手键', loop: '连续', swap: '切换工具', blast: '引爆', jump: '跳' }
-const BASE_R: Record<PadKey, number> = { stick: 150, hit: 132, loop: 66, swap: 78, blast: 80, jump: 78 }
+export const PAD_KEYS: PadKey[] = ['stick', 'hit', 'loop', 'blast', 'jump']
+export const PAD_NAMES: Record<PadKey, string> = { stick: '移动摇杆', hit: '出手键', loop: '连续', blast: '引爆', jump: '跳' }
+const BASE_R: Record<PadKey, number> = { stick: 150, hit: 132, loop: 66, blast: 80, jump: 78 }
 const HIT_RING = 1.18
 const SIZE_MIN = 0.6, SIZE_MAX = 1.6
 const ALPHA_MIN = 0.3
@@ -23,8 +24,8 @@ export const PAD_DEFAULT: PadLayout = {
   stick: { ax: 'l', ay: 'b', x: 255, y: 250, size: 1.0, alpha: 1.0 },
   hit: { ax: 'r', ay: 'b', x: 225, y: 215, size: 1.0, alpha: 1.0 },
   loop: { ax: 'r', ay: 'b', x: 172, y: 478, size: 1.0, alpha: 1.0 },
-  swap: { ax: 'r', ay: 'b', x: 505, y: 330, size: 1.0, alpha: 1.0 },
   blast: { ax: 'r', ay: 'b', x: 360, y: 505, size: 1.0, alpha: 1.0 },
+  // 出手键左边（和出手键外圈不重叠）
   jump: { ax: 'r', ay: 'b', x: 455, y: 120, size: 1.0, alpha: 1.0 },
 }
 
@@ -216,7 +217,7 @@ export class TouchPad {
   }
 
   private liveButtons(): PadKey[] {
-    const l: PadKey[] = ['hit', 'loop', 'swap', 'jump']
+    const l: PadKey[] = ['hit', 'loop', 'jump']
     if (this.status.blast > 0) l.push('blast')
     return l
   }
@@ -426,8 +427,8 @@ export class TouchPad {
     return r
   }
 
-  /** 切换 / 引爆 / 跳 这类「按一下」的按键 */
-  consumePress(key: 'swap' | 'blast' | 'jump' | 'loop'): boolean {
+  /** 引爆 / 跳 这类「按一下」的按键 */
+  consumePress(key: 'blast' | 'jump' | 'loop'): boolean {
     const p = !!this.presses[key]
     delete this.presses[key]
     return p
@@ -524,8 +525,6 @@ export class TouchPad {
       ctx.fillRect(0, 0, this.W, this.H)
     }
     this.drawStick()
-    const prev = this.status.prevTool
-    this.drawSmall('swap', prev ? 'tool_' + prev : 'ui_look', '切换', false, prev ? 1 : 0.5)
     this.drawSmall('loop', 'ui_loop', '连续', this.loop, 1)
     this.drawSmall('jump', 'ui_jump', '跳', false, this.status.canJump === false ? 0.45 : 1)
     if (this.status.blast > 0 || this.editing) this.drawBlast()

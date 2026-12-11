@@ -200,8 +200,11 @@ export class District {
   /** 这几种楼型的解析缓存不放（当前场地的主楼等） */
   keep: Record<string, boolean> = {}
   near: Record<string, boolean> = {}
-  /** 一栋楼刚变成可拆的格子楼（第一次激活或冻结后复原）：(槽, 楼, 是不是复原)。楼内开箱在这里摆箱子。出错不影响建楼 */
-  onActivate: ((s: DistrictSlot, w: DistrictWall, restored: boolean) => void) | null = null
+  /**
+   * 一栋楼刚变成可拆的格子楼（第一次激活或冻结后复原）：(槽, 楼, 是不是复原)。合同主楼摆家具、楼内开箱在这里摆箱子。出错不影响建楼。
+   * 可以返回一个生成器：接着在建楼的后台任务里分帧跑完（≈ 原版回调跑在 District 的协程里，Interior.FurnishSlot 里 Yield.tick 让出）
+   */
+  onActivate: ((s: DistrictSlot, w: DistrictWall, restored: boolean) => void | Generator<void, void, void>) | null = null
 
   private host_: DistrictHost | null = null
   private walls_: DistrictWall[] = []
@@ -598,7 +601,8 @@ export class District {
       this.step_ = 'activate'
       if (s.wall === w) {
         try {
-          this.onActivate(s, w, wasFrozen)
+          const job = this.onActivate(s, w, wasFrozen)
+          if (job && typeof job.next === 'function') yield* job
         } catch (err) {
           this.log('[District] 激活回调出错：' + String(err))
         }

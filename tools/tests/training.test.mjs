@@ -43,6 +43,7 @@ package.loaded['Game.Crates'] = { Opened = function() return opened end, Bubbles
 local T = require('Game.Training'); local TY = require('Game.TrainYard')
 local S = require('Game.State'); local K = require('Game.Contract'); local U = require('Game.Upkeep'); local R = require('Game.Run'); local C = require('Game.Config')
 R.Reset(C.Contracts.training)
+T.state.ctx.grinderPos = function() return Vector3(-9, 3, -4.6) end   -- 粉碎机站的目标：料斗那一截（原版 bf6a7dc）
 local steps = {}
 for i, s in ipairs(T.STEPS) do steps[i] = { key = s.key, title = s.title, pc = s.pc, mobile = s.mobile, button = s.button, skip = s.skip ~= nil, setup = s.setup ~= nil } end
 local res = {}
@@ -72,7 +73,7 @@ close(TRAIN_STEPS.map(s => ({ key: s.key, title: s.title, pc: s.pc, mobile: s.mo
 close(TRAIN_YARD, luaData.yard, 'TrainYard')
 
 Training._resetForTest()
-Training.init({ player: () => ({ x: 0, y: 0, z: 0, grounded: true, vehicle: false }) })
+Training.init({ player: () => ({ x: 0, y: 0, z: 0, grounded: true, vehicle: false }), grinderPos: () => ({ x: -9, y: 3, z: -4.6 }) })
 Run.reset(CONTRACTS.training)
 scenarios.forEach((sc, j) => {
   TRAIN_STEPS.forEach((s, i) => {
@@ -86,8 +87,6 @@ scenarios.forEach((sc, j) => {
     State.tool = sc.tool || 'hammer'
     const t = s.target ? s.target() : null
     const row = { check: s.check(), progress: s.progress ? s.progress() : '', target: t ? [t.pos.x, t.pos.y, t.pos.z, t.text] : 'none' }
-    // 粉碎机站：原版目标是 grinderPos()，这里两边都没有
-    if (s.key === 'sell') { row.target = 'none'; luaData.res[j][i].target = 'none' }
     close(row, luaData.res[j][i], `场景 #${j} 第 ${i + 1} 站 ${s.key}`)
   })
 })

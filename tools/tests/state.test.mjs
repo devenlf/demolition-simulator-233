@@ -195,6 +195,7 @@ const dirty = {
   },
   achieved: { first_job: true, big_hit: false, combo: 1 },
   tutorialDone: true,
+  tutorialAsked: true,
   rankPending: { shack: true },
   unlockAll: 'no',
   pad: { sens: 9, floating: false, layout: { hit: { ax: 'r', ay: 'b', x: '12', y: 30, size: 'big' }, bad: 3 } },
@@ -204,7 +205,7 @@ const dirty = {
 }
 
 function freshTs() {
-  State.stats = M.newStats(); State.contracts = {}; State.achieved = {}; State.tutorialDone = false; State.unlockAll = false
+  State.stats = M.newStats(); State.contracts = {}; State.achieved = {}; State.tutorialDone = false; State.tutorialAsked = false; State.unlockAll = false
   State.pad = { layout: {}, sens: 1.0, floating: true }; State.ads = { day: 0, counts: {} }; State.daily = { day: 0, used: false }
   State.crates = { miss: 0 }
 }

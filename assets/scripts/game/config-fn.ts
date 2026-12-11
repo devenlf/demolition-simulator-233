@@ -150,3 +150,20 @@ export function upgradeDef(id: string): UpgradeDef | undefined {
   for (const u of UPGRADES) if (u.id === id) return u
   return undefined
 }
+
+/**
+ * 破坏力从低到高（原版 4b7df89 Config.ToolPowerOrder / ToolPowerRank）：底部工具栏、合同书「本单工具」、工具棚都按这个顺序从左往右排。
+ * 手工 → 电动 → 液压 → 机械 → 神装，炸药排在武器后面；吸渣机不算破坏工具，固定放最右。
+ */
+export const TOOL_POWER_ORDER: string[] = CONFIG.ToolPowerOrder
+export const TOOL_POWER_RANK: Record<string, number> = CONFIG.ToolPowerRank
+
+/**
+ * 按破坏力从低到高排一份工具 id（不改原表）≈ Config.SortByPower：
+ * 不认识的 id 当 15.5（排在武器后、吸渣机前）；同名次保持原来的相对顺序（原版 table.sort 比较 a.i < b.i，等于稳定排序）。
+ */
+export function sortByPower(ids: readonly string[]): string[] {
+  const out = ids.map((id, i) => ({ id, i, r: TOOL_POWER_RANK[id] ?? 15.5 }))
+  out.sort((a, b) => (a.r !== b.r ? a.r - b.r : a.i - b.i))
+  return out.map(e => e.id)
+}

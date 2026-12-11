@@ -15,12 +15,12 @@ import { urhoQuat } from './coords'
 
 /** 摆出来的东西的句柄 */
 export interface NodeHandle {
-  kind: 'synty' | 'mesh' | 'frozen' | 'builtmesh'
+  kind: 'synty' | 'mesh' | 'frozen' | 'builtmesh' | 'lightwall'
   node: Node
   group: string
   /** 独占的网格（删的时候一起释放） */
   owned?: Mesh[]
-  /** 自己的释放办法（冻结外观：交回 WallView 销毁） */
+  /** 自己的释放办法（冻结外观：交回 WallView 销毁；光墙：交回 LightWallView 销毁并从每帧转字的表里拿掉） */
   dispose?: () => void
 }
 

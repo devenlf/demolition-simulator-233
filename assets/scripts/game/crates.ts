@@ -725,13 +725,14 @@ export function wantsFor(b: CrateBuilding, plan: CratePlan, hasStairs: boolean):
 }
 
 /** 一栋楼按计划摆箱子（箱子键 = 楼键:序号，1 起） */
-function placeBuilding(b: CrateBuilding, grid: SpotGrid, hasStairs: boolean, isSlot: boolean) {
+function placeBuilding(b: CrateBuilding, grid: SpotGrid, hasStairs: boolean, _isSlot: boolean) {   // _isSlot：原版 4b7df89 起不再用（都避开道具）
   const plan = plan_
   if (!plan || placed_[b.key]) return
   placed_[b.key] = true
   const r = rng(seedFor(plan.no, b.key))
   const want = wantsFor(b, plan, hasStairs)
-  const spots = findSpots(grid, r, want, { region: b.region, avoidProps: !isSlot })
+  // 原版 4b7df89：大地块的主楼也摆家具了，一样避开道具（原来只有街边单避开：avoidProps = slot == nil）
+  const spots = findSpots(grid, r, want, { region: b.region, avoidProps: true })
   spots.forEach((sp, i) => {
     if (!sp) return
     const key = b.key + ':' + (i + 1)

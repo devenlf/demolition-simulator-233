@@ -5,7 +5,8 @@
 //   · 第五章（town 清河镇 536×396m）：整张持久小镇总图——20 片区纵横镇街、南边国道、536m 蜿蜒清河水面与石砌护岸、
 //     沿河树列、视野内未拆邻片的真实镇景代理 + 已验收片区永久保持拆平空地
 //
-// 这里不建节点：levelSiteLoad 返回 { info（楼列表、出生点、活动范围、粉碎机……）, scene（场景清单，见 scene-spec.ts）}，
+// 这里不建节点：levelSiteLoad 返回 { info（楼列表、出生点、活动范围、粉碎机……）, scene（场景清单，见 scene-spec.ts），
+// lightWalls（拆除区光墙，原版 bf6a7dc：HazardTape.Build 顺手立的 LightWall，归属 "level"）}，
 // 渲染层照 scene 建地面 / 道路 / 合批 / 装饰 / 代理 / 碰撞盒；levelSitePlaceProps 返回要摆的可砸街边道具清单。
 // 关卡坐标：x 沿马路，y 朝北（= 世界 z）；世界坐标 = 关卡坐标 + (OX, OZ)。
 import { LEVELS } from './data/levels'
@@ -15,6 +16,7 @@ import { assignVariants, variantPoint } from './districts'
 import { genSetOnPodium } from './gen'
 import { decorInfo, footprint } from './decor'
 import { hazardTape, tapeBatch } from './hazard-tape'
+import { lightWallForTape, LightWallGeom } from './light-wall'
 import { BatchSpec, Box6, emptyScene, matColor, MatSpec, SceneSpec } from './scene-spec'
 
 /** 关卡场景的世界偏移（米） */
@@ -190,6 +192,8 @@ function isClearForDecor(lv: any, lx: number, lz: number, pad?: number): boolean
 //////////////////////////////////////////////////////////////// 场景清单的小工具
 class SceneBuilder {
   s: SceneSpec = emptyScene()
+  /** 拆除区光墙（警示条顺手立的，原版 LightWall.Build owner = "level"） */
+  lightWalls: LightWallGeom[] = []
   /** 薄板（地面、路、标线）：关卡坐标的矩形，顶面在 y，0.1 米厚；不投影 */
   slab(x0: number, z0: number, x1: number, z1: number, y: number, mat: MatSpec, group = 'site') {
     if (x1 <= x0 || z1 <= z0) return
@@ -304,12 +308,16 @@ function zonesAndTape(sb: SceneBuilder, lv: any, yellow: MatSpec, tapeFirst: boo
     }
   }
   const tape = () => {
-    const t = hazardTape(OX + rx0 - 0.45, OZ + rz0 - 0.45, OX + rx1 + 0.45, OZ + rz1 + 0.45, {
+    const tapeOpts = {
       gateX: OX + (lv.start ? lv.start[0] : (rx0 + rx1) * 0.5),
       gateW: 8.0,
       skipFn: skip,
-    })
+    }
+    const t = hazardTape(OX + rx0 - 0.45, OZ + rz0 - 0.45, OX + rx1 + 0.45, OZ + rz1 + 0.45, tapeOpts)
     sb.batch(tapeBatch(t, 'site'))
+    // 原版 bf6a7dc：HazardTape.Build 末尾沿同一圈立「拆除区」光墙（owner = "level"）
+    const lw = lightWallForTape(t.x0, t.z0, t.x1, t.z1, tapeOpts, 'level')
+    if (lw) sb.lightWalls.push(lw)
   }
   if (tapeFirst) { tape(); zones() } else { zones(); tape() }
 }
@@ -748,9 +756,10 @@ export interface LevelInfo {
  * 装一单（≈ LevelSite.Load）
  * @param no 合同号 21–80
  * @param clearedSet 已拆平的合同记录（存档里的 contracts：键 "lv<号>"）
- * @returns info + scene（场景清单，渲染层照着建；碰撞盒在 scene.colliders，tag "level_decor"）；没有这一单 = null
+ * @returns info + scene（场景清单，渲染层照着建；碰撞盒在 scene.colliders，tag "level_decor"）+ lightWalls（拆除区光墙，主循环交给
+ *   main/light-walls.ts 建显示）；没有这一单 = null
  */
-export function levelSiteLoad(no: number, clearedSet?: Record<string, any> | null): { info: LevelInfo, scene: SceneSpec } | null {
+export function levelSiteLoad(no: number, clearedSet?: Record<string, any> | null): { info: LevelInfo, scene: SceneSpec, lightWalls: LightWallGeom[] } | null {
   levelSiteUnload()
   const lv = LEVEL_BY_NO[no]
   if (!lv) return null
@@ -776,5 +785,5 @@ export function levelSiteLoad(no: number, clearedSet?: Record<string, any> | nul
     region: [OX + lv.region[0], OZ + lv.region[1], OX + lv.region[0] + lv.region[2], OZ + lv.region[1] + lv.region[3]],
     crushers,
   }
-  return { info, scene: sb.s }
+  return { info, scene: sb.s, lightWalls: sb.lightWalls }
 }

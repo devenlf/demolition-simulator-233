@@ -12,6 +12,7 @@ import type { SceneSpec } from './game/scene-spec'
 import type { ModelNode, BuiltMesh } from './game/art/meshkit'
 import type { FxInst } from './game/art/fx-common'
 import type { MeshData } from './game/geom'
+import type { LightWallGeom } from './game/light-wall'
 
 /** 渲染层对象的句柄（主循环只拿着、传回来，不看里面） */
 export type Handle = { readonly __handle: true } | any
@@ -121,4 +122,11 @@ export interface GameWorld {
   removeGroup?(group: string): void
   /** 不会再动的程序模型整棵摊平成静态网格（场地标记、街道方块：比 addModel 省绘制次数）；返回句柄（setVisible / remove） */
   addStaticModel?(node: ModelNode, group?: string): Handle
+  /**
+   * （主循环加，同步原版 bf6a7dc 的 Game/LightWall.lua：LightWall.Build 建的节点）拆除区光墙：
+   * w.mesh 是 9 段半透明自发光网格（8 层下深上浅 + 贴地亮线；世界坐标、双面都有三角形、不投影、不挡人）；
+   * w.texts 是「拆除区」字的中心（原版 Text3D：白字青边、绕竖轴看向镜头，样子见 game/light-wall.ts LIGHT_WALL_TEXT）。
+   * 返回一个句柄管整圈（setVisible / remove）。没实现时主循环退回 addBuiltMesh(w.mesh)（只有墙、没有字）。
+   */
+  addLightWall?(w: LightWallGeom, group?: string): Handle
 }

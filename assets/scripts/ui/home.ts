@@ -1,7 +1,8 @@
 // 首页（≈ Home.lua）：背景是进度所在的场地（主循环让镜头慢慢摇），左边压暗放标题和按钮。
 //   主按钮：继续施工 / 开始拆楼 / 接下一单；次按钮：合同板、工具图鉴、成就、成绩（原版排行榜的位置）；
-//   右上资质 / 总星、设置（233 版在它们左边加「免广告卡」小入口）；主按钮上面「新手教程」（没做完带红点 + 一句话）；右下今日首单补给牌。
-import { C, div, glyph, hazard, onTap, redDot, setText, show, span, tintIcon } from './dom'
+//   右上资质 / 总星、设置（233 版在它们左边加「免广告卡」小入口）；主按钮上面「新手教程」（没做完带红点 + 一句话）；右下今日首单补给牌；
+//   新玩家第一次进首页盖一层问「要不要先走一遍新手教程」（原版 bf6a7dc Home.lua ask_，view.home.askTutorial）。
+import { button, C, div, glyph, hazard, onTap, pt, redDot, setText, show, span, tintIcon } from './dom'
 import type { HomeView, UiCallbacks } from './view'
 
 /** 公司名（原版 Hud.COMPANY） */
@@ -21,6 +22,8 @@ export class HomeLayer {
   private readonly dots: Record<string, HTMLSpanElement> = {}
   private readonly iapBtn: HTMLDivElement
   private readonly iapPrice: HTMLSpanElement
+  /** 「要不要先玩新手教程」（盖在首页上面） */
+  readonly tutAsk: HTMLDivElement
   private mode: HomeView['mainMode'] = 'start'
   private contractId: string | null = null
 
@@ -105,6 +108,30 @@ export class HomeLayer {
     redDot(this.daily, true)
     onTap(this.daily, () => this.cb.onHomeDaily())
     show(this.daily, false)
+
+    // 第一次进游戏：问要不要先玩新手教程（≈ Home.lua ask_.root：黑 160 底盖满首页、居中卡片 470 宽；两个按钮都算答过）
+    // 样式写在这里不进 style.ts（只有这一处用）
+    const ask = div('', this.root)
+    ask.id = 'home_tut_ask'
+    ask.style.cssText = 'position:absolute;left:0;top:0;right:0;bottom:0;background:rgba(0,0,0,0.63);display:flex;align-items:center;' +
+      'justify-content:center;pointer-events:auto;z-index:5;'
+    const card = div('col', ask)
+    card.id = 'home_tut_card'
+    card.style.cssText = `width:470px;max-width:92%;padding:20px;box-sizing:border-box;align-items:center;background:${C.panelDark};` +
+      `border:2px solid ${C.yellow};border-radius:4px;gap:14px;`
+    hazard(8, 10, card)
+    const t1 = div('b', card, '第一次来工地？')
+    t1.style.cssText = `font-size:${pt(20)};color:${C.yellow};font-weight:700;`
+    const t2 = div('', card, '要不要先走一遍新手教程？\n5 分钟学会砸墙、卖渣、买工具，随时能退出。')
+    t2.style.cssText = `font-size:${pt(13)};color:${C.text};white-space:pre-line;text-align:center;width:100%;line-height:1.5;`
+    const btns = div('row', card)
+    btns.style.gap = '12px'
+    button('先不用，直接开工', 'secondary', 'md', () => this.cb.onHomeTutorialAnswer(false), btns).root.id = 'home_tut_no'
+    button('开始新手教程', 'primary', 'md', () => this.cb.onHomeTutorialAnswer(true), btns).root.id = 'home_tut_yes'
+    const t3 = div('', card, '以后也能点首页左下的「新手教程」进去')
+    t3.style.cssText = `font-size:${pt(12)};color:${C.textDim};`
+    show(ask, false)
+    this.tutAsk = ask
   }
 
   /** 「新手教程」按钮（训练指引 / 测试用） */
@@ -131,5 +158,6 @@ export class HomeLayer {
     const iap = v.iap
     show(this.iapBtn, !!iap)
     if (iap) setText(this.iapPrice, iap.owned ? '已拥有' : iap.priceText)
+    show(this.tutAsk, !!v.askTutorial)
   }
 }
