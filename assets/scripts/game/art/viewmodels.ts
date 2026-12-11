@@ -1,14 +1,17 @@
 // 第一人称手持工具的程序模型 ≈ 原版 Game/Tools.lua 的 palette() 与 18 个 build*（建模部分；出手节奏与姿态在 ../tools.ts）。
-// 每个 build* 返回一棵 ModelNode 树，节点名字和原版一致，渲染层按名字找子部件做动画（对应 tools.ts 的 ViewPose）：
-//   spin      电锤钻头 / 切割机锯片 / 脉冲钻钻矛：电锤和脉冲钻 rotation = Quaternion(90,0,0)·Quaternion(0,spin,0)，切割机 = (0, spin, 0)
-//   rotor     吸渣器前口风扇 / 蓝焰炮加速环：(0, 0, rotor)
-//   midRotor  中 / 高级吸渣器中段涡轮：(0, 0, midRotor)
-//   jawR/jawL 液压剪双刃：jawR = (0, jaw, 0)，jawL = (0, -jaw, 0)
-//   arm       挖掘机 / 长臂机动臂：(arm, 0, 0)
-//   boom      铁球吊车桁架吊臂：(boom, 0, 0)；其下 pendulum 摆锤：(pendulum, 0, 0)
+// 每个 build* 返回一棵 ModelNode 树，节点名字和原版一致，渲染层按名字找子部件做动画（对应 tools.ts 的 ViewPose，
+// 每帧用文件末尾的 poseViewModel 摆，规则见那里）：
+//   spin      电锤钻头 / 切割机锯片 / 脉冲钻钻矛（钻头建模时沿 +Y，靠 (90,0,0) 转到朝前）
+//   rotor     吸渣器前口风扇 / 蓝焰炮加速环
+//   midRotor  中 / 高级吸渣器中段涡轮
+//   jawR/jawL 液压剪双刃
+//   arm       挖掘机 / 长臂机动臂
+//   boom      铁球吊车桁架吊臂；其下 pendulum 摆锤（枢轴在滑轮中心）
 //   muzzle    吸口 / 炮口（空节点，只有位置：特效起点、Tools.MuzzleWorldPos）
+// 层级：相机 → ViewModel 根（等比微缩 pose.scale）→ 工具节点（pose 位置 / 旋转；大锤 0.72、撬棍 0.78 缩放）→ Body 网格 + 子部件。
 // 坐标沿用原版 UrhoX 左手系（见 meshkit.ts 文件头的换算说明）。所有网格节点原版都不投影（Tools.Init 里统一关掉）。
-import { Builder, ModelNode, child, euler, meshChild, node, v3, Vec3, Quat } from './meshkit'
+import { Builder, ModelNode, child, euler, findChild, meshChild, node, v3, Vec3, Quat } from './meshkit'
+import type { ViewPose } from '../tools'
 import { MatSpec, color, alpha, unlit } from './mat-spec'
 
 const { sin, cos, min, PI: pi } = Math
@@ -907,4 +910,48 @@ export function buildViewModel(id: string): ModelNode | null {
   const m = b(holder, palette())
   if (id === 'sledge') m.scale = [0.72, 0.72, 0.72]
   return m
+}
+
+/**
+ * 把 tools.ts 每帧算好的 ViewPose 摆到节点上（≈ Tools.lua 的 applyPose + Update 里的子部件旋转）：
+ *   root（ViewModel 根节点，挂在相机下）等比缩放 pose.scale；m（当前工具）位置 / 旋转；
+ *   子部件只在原版会转它的模式下转（tool = 工具定义，要 id / mode / vehicle）：
+ *     连续出手（auto）：spin（切割机 (0,spin,0)，其余 (90,0,0)·(0,spin,0)）、rotor (0,0,rotor)、液压剪双刃 jaw
+ *     远程吸渣（suck）：rotor (0,0,rotor)、midRotor (0,0,midRotor)
+ *     铁球吊车：boom (boom,0,0)、pendulum (pendulum,0,0)；挖掘机 / 长臂机：arm (arm,0,0)
+ *   其余模式子部件一直保持建模时的角度（比如液压剪现在是挥击工具，双刃一直合着）。
+ * 注意：原版换工具后 0.18 秒的切换动画里也不转子部件（停在上次的角度，第一次拿电锤时钻头会朝上一闪），这里切换时照样按 pose 摆。
+ */
+export function poseViewModel(root: ModelNode | null, m: ModelNode, tool: { id: string; mode?: string; vehicle?: boolean }, p: ViewPose) {
+  const id = tool.id
+  if (root) root.scale = [p.scale, p.scale, p.scale]
+  m.position = [p.x, p.y, p.z]
+  m.rotation = [p.pitch, p.yaw, p.roll]
+  if (tool.mode === 'suck') {
+    const rotor = findChild(m, 'rotor', true)
+    if (rotor) rotor.rotation = [0, 0, p.rotor]
+    const midRotor = findChild(m, 'midRotor', true)
+    if (midRotor) midRotor.rotation = [0, 0, p.midRotor]
+  } else if (tool.mode === 'auto') {
+    const spin = findChild(m, 'spin', true)
+    if (spin) {
+      if (id === 'cutter') { spin.rotation = [0, p.spin, 0]; spin.quat = undefined }
+      else spin.quat = euler(90, 0, 0).mul(euler(0, p.spin, 0)).toArray()
+    }
+    const rotor = findChild(m, 'rotor', true)
+    if (rotor) rotor.rotation = [0, 0, p.rotor]
+    const jawR = findChild(m, 'jawR', false), jawL = findChild(m, 'jawL', false)
+    if (jawR && jawL) { jawR.rotation = [0, p.jaw, 0]; jawL.rotation = [0, -p.jaw, 0] }
+  }
+  if (id === 'ball') {
+    const boom = findChild(m, 'boom', false)
+    if (boom) {
+      boom.rotation = [p.boom, 0, 0]
+      const pend = findChild(boom, 'pendulum', false)
+      if (pend) pend.rotation = [p.pendulum, 0, 0]
+    }
+  } else if (tool.vehicle) {
+    const arm = findChild(m, 'arm', false)
+    if (arm) arm.rotation = [p.arm, 0, 0]
+  }
 }

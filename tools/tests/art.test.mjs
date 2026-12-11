@@ -8,7 +8,7 @@ import { runLua } from '../parity/run-lua.mjs'
 import { arr, close, closeArr, closeQuat, cmpGeom, cmpInst, cmpMat, cmpMesh, cmpNode, lcg, luaLit } from './_art-cmp.mjs'
 
 const A = await load(['meshkit', 'mat-spec', 'viewmodels', 'grinder-model', 'hazard-tape', 'crates-model', 'blast-model', 'site-marks',
-  'street-model', 'fx-common', 'vacuum-fx', 'ad-weapon-fx'].map(m => 'assets/scripts/game/art/' + m))
+  'street-model', 'fx-common', 'vacuum-fx', 'ad-weapon-fx'].map(m => 'assets/scripts/game/art/' + m).concat(['assets/scripts/game/tools']))
 const { euler, v3, Builder, node, meshChild } = A
 const report = []
 
@@ -576,6 +576,60 @@ print(json({ frames = frames, trees = trees, burstTrees = burstTrees, dust = dus
   assert.deepEqual([fx.projectileCount(), fx.isBeamActive()], lua.afterClear)
   report.push(`激励武器特效：光环 ${ringTris}△ 网格、光束 / 闪光 ${script.length} 帧、${launched} 发弹（撞墙 / 落地 / 飞满射程）${projFrames} 弹帧、` +
     `${burstIdx} 次爆炸、扬尘 ${dust.length} 次、命中 ${hits.length} 次逐帧一致`)
+}
+
+// ---------------------------------------------------------------- 11. tools.ts 的姿态摆到模型上（poseViewModel）= 原版 Tools.Update 摆出来的节点
+{
+  const IDS = ['hammer', 'sledge', 'drill', 'cutter', 'shears', 'vac_mid', 'vac_pro', 'ad_plasma', 'ad_pulse', 'excavator', 'longarm', 'ball', 'jackhammer', 'dynamite']
+  const script = []
+  for (const id of IDS) for (let i = 0; i < 90; i++) script.push([id, i % 4 === 0 ? 1 / 30 : 1 / 60, (i % 50) < 32 ? 1 : 0, 0.6, i * 0.13, i % 9 === 0 ? 1 : 0, i % 41 === 0 ? 0.3 : 10])
+  const PARTS = ['spin', 'rotor', 'midRotor', 'jawR', 'jawL', 'arm', 'boom', 'pendulum']
+  const lua = runLua(`
+require('art-urho')
+math.random = Lcg(5)
+local Tools = require('Game.Tools')
+local cam = NewNode('Camera')
+Tools.Init(cam, function() end, function() end)
+local root = cam:GetChild('ViewModel', false)
+local frames = {}
+for f, s in ipairs(${luaLit(script)}) do
+  Tools.Equip(s[1])
+  Tools.SetWallClearance(s[7])
+  Tools.Update(s[2], s[3] == 1, s[4], s[5], s[6] == 1)
+  local m = root:GetChild(s[1], false)
+  local parts = {}
+  for i, name in ipairs(${luaLit(PARTS)}) do
+    local n = m:GetChild(name, true)
+    parts[i] = n and DumpQ(n.rotation) or false
+  end
+  frames[f] = { root.scale.x, DumpV(m.position), DumpQ(m.rotation), parts }
+end
+print(json(frames))`)
+  const { models, root } = A.buildViewModels()
+  const t = new A.Tools(() => {}, () => {})
+  t.rand = lcg(5)
+  let cur = null, since = 0, checked = 0
+  script.forEach(([id, dt, held, bob, ph, weak, clr], i) => {
+    if (id !== cur) { cur = id; since = 0 }
+    const before = since   // 这一帧之前切换动画走了多久（原版 switchT_）
+    since += dt
+    t.equip(id)
+    t.setWallClearance(clr)
+    t.update(dt, !!held, bob, ph, !!weak)
+    const m = models[id]
+    A.poseViewModel(root, m, t.cur, t.pose)
+    const [sc, pos, rot, parts] = lua[i]
+    close(root.scale[0], sc, `第 ${i + 1} 帧 ${id} 微缩`)
+    closeArr(m.position, pos, `第 ${i + 1} 帧 ${id} 位置`)
+    closeQuat(euler(...m.rotation).toArray(), rot, `第 ${i + 1} 帧 ${id} 旋转`)
+    if (before < 0.18) return   // 切换动画（含走完的那一帧）里原版不转子部件
+    PARTS.forEach((name, k) => {
+      const n = A.findChild(m, name, true)
+      assert.equal(!!n, !!parts[k], `${id} 有没有 ${name}`)
+      if (n) { closeQuat(A.nodeQuat(n).toArray(), parts[k], `第 ${i + 1} 帧 ${id}/${name}`); checked++ }
+    })
+  })
+  report.push(`tools.ts 姿态 → poseViewModel 摆节点：${IDS.length} 把工具 ${script.length} 帧的位置 / 旋转 / 微缩、${checked} 次子部件角度与原版一致`)
 }
 
 console.log('art ok：\n  ' + report.join('\n  '))

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>拆楼模拟器 · 程序模型预览</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; overflow: hidden; font: 14px/1.4 -apple-system, "PingFang SC", sans-serif; }
+  canvas { display: block; }
+  #t { position: fixed; left: 10px; top: 8px; color: #fff; text-shadow: 0 1px 2px #000; }
+  #nav { position: fixed; right: 8px; top: 8px; max-width: 46%; text-align: right; }
+  #nav a { color: #9cf; margin-left: 6px; text-decoration: none; font-size: 12px; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="t"></div>
+<div id="nav"></div>
+<script src="bundle.js"></script>
+<script>
+  // 打开 index.html#场景名 看某个模型；不带 # 默认第一个；?shot 时不画导航（截图用）
+  const name = decodeURIComponent(location.hash.slice(1)) || ART.scenes[0]
+  if (!/shot/.test(location.search)) {
+    document.getElementById('nav').innerHTML = ART.scenes.map(s => `<a href="#${s}">${s}</a>`).join('')
+    window.addEventListener('hashchange', () => location.reload())
+  }
+  ART.render(name)
+</script>
+</body>
+</html>
