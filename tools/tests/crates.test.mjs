@@ -69,6 +69,16 @@ end
 out[#out + 1] = { neg = { rng(0)(), rng(-5)(), rng(2147483647)(), rng(2147483648)() } }
 print(json(out))`)
 assert.deepStrictEqual(rngTs, rngLua)
+// 种子：0–120 单 × 一批楼键（含长键、中文键，乘积超过 2^53 的情况）
+const seedKeys = ['plan', 's1', 's1#n', 'w1r2', 'w12r9#n', 'debug:3', '长长的楼键'.repeat(5), 'x'.repeat(200)]
+const seedTs = []
+for (let no = 0; no <= 120; no++) for (const k of seedKeys) seedTs.push(seedFor(no, k))
+const seedLua = runLua(LUA_PRELUDE + `
+local seedFor = upv(Crates.BeginContract, 'seedFor')
+local out = {}
+for no = 0, 120 do for _, k in ipairs(${toLua(seedKeys)}) do out[#out + 1] = seedFor(no, k) end end
+print(json(out))`)
+assert.deepStrictEqual(seedTs, seedLua)
 
 // ---------------------------------------------------------------- CountsFor / RollReward / RollGold
 let seed = 4242

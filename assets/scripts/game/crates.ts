@@ -101,15 +101,20 @@ function utf8(s: string): number[] {
   return out
 }
 
-/** 64 位整数乘法取低 31 位（Lua 整数乘法会溢出回绕，这里用 BigInt 照算） */
-function mulLow31(a: number, b: number): bigint {
-  return BigInt.asIntN(64, BigInt(a) * BigInt(b))
+/** x × y 的低 31 位（Lua 整数乘法是 64 位，最后只留 & 0x7fffffff，所以只要低 31 位；拆成 16 位两半保证 double 精确，不用 BigInt） */
+function mulLow31(x: number, y: number): number {
+  const M31 = 2147483648
+  x %= M31
+  y %= M31
+  const yh = Math.floor(y / 65536), yl = y % 65536
+  const p1 = (((x * yh) % M31) * 65536) % M31
+  const p2 = (x * yl) % M31
+  return (p1 + p2) % M31
 }
 
 /** 这一单这一栋的种子：((no × 73856093) ~ (hash × 19349663) ~ 0x5bd1e995) & 0x7fffffff */
 export function seedFor(no: number, key: string): number {
-  const v = mulLow31(no, 73856093) ^ mulLow31(strHash(key), 19349663) ^ BigInt(0x5bd1e995)
-  return Number(v & BigInt(0x7fffffff))
+  return (mulLow31(no, 73856093) ^ mulLow31(strHash(key), 19349663) ^ 0x5bd1e995) & 0x7fffffff
 }
 
 /** 按权重抽：list = [[名字, 权重], ...] */
