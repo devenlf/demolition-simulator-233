@@ -49,7 +49,7 @@
 // 9. 触控面板：view.mobile = platform.isMobile()（设置里「在电脑上试手机按键」另算）
 import { ACTIVE_PLACEMENTS, disabledAds, loadRewardedAds, type AdPlacement, type RewardedAds } from './Ads'
 import {
-  logGameEvent, markBackground, markForeground, markPageHide, markPageShow, startSession, tickSession, trackAdSupport, trackIap,
+  logGameEvent, markBackground, markForeground, markPageHide, markPageShow, startSession, tickSession, trackAdSupport, trackFatal, trackIap,
   trackPage as trackPageView,
 } from './Analytics'
 import { AD_FREE_PRODUCT, H5IapClient, type IapRecovery, type IapStorage } from './Iap'
@@ -104,6 +104,8 @@ export interface PlatformApi {
   onChange(fn: () => void): void
   /** 看视频、切后台时要暂停的音频（Sfx 实现了 setPaused）；null 解绑 */
   bindAudio(audio: { setPaused(paused: boolean): void } | null): void
+  /** 游戏没法继续（Boot 的出错兜底，迁移验收 P4）：上报 flow/fatal/<类型>_<阶段>，音频从此一直停着 */
+  fatal(kind: 'oom' | 'gl_lost' | 'js'): void
 }
 
 const hasWindow = () => typeof window !== 'undefined' && typeof window.addEventListener === 'function'
@@ -185,8 +187,9 @@ export function initPlatform(): PlatformApi {
   let audio: { setPaused(paused: boolean): void } | null = null
   let visible = !hasDocument() || document.visibilityState !== 'hidden'
   let adActive = false
+  let halted = false // 出错兜底弹出来以后：一直静音
   const syncAudio = () => {
-    try { audio?.setPaused(adActive || !visible) } catch { /* 音频出错不影响广告 */ }
+    try { audio?.setPaused(halted || adActive || !visible) } catch { /* 音频出错不影响广告 */ }
   }
 
   // ---------------------------------------------------------------- 激励视频
@@ -341,6 +344,11 @@ export function initPlatform(): PlatformApi {
     bindAudio: a => {
       audio = a
       syncAudio()
+    },
+    fatal: kind => {
+      halted = true
+      syncAudio()
+      trackFatal(kind)
     },
   }
   return instance_
