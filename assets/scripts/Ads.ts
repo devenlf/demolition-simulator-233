@@ -1,48 +1,19 @@
 import { DOUYIN_REWARDED_AD_UNIT_ID, IS_DOUYIN } from './platform'
 
+// 拆楼 233 版的 7 个激励视频点位（和 TapTap 版 AdService.PLACEMENTS 一致，id 照原版）
 export type AdPlacement =
-  | 'coin-support'
-  | 'boom-supply'
-  | 'boom-firepower'
-  | 'escape-supply'
-  | 'endless-revive'
-  | 'disaster-aid'
-  | 'mecha-trial'
-  | 'storm-trial'
-  | 'rogue-fire-supply'
-  | 'rogue-god-unlock'
-  | 'rogue-free-upgrade'
-  | 'rogue-revive'
+  | 'crate_weapon'   // 金色军火箱：本单试用武器（买了免广告卡直接领）
+  | 'crate_boost'    // 开箱加倍：铁皮工具箱道具时长 ×3 / 保险柜金币 ×2（买了免广告卡直接领）
+  | 'overtime'       // 超时救援：工期 +120 秒
+  | 'free_upgrade'   // 工具棚免费升一级
+  | 'free_upkeep'    // 免耗材 3 分钟（含炸药）
+  | 'start_supply'   // 合同书「开工补给」
+  | 'tool_short'     // 工具栏「金币不够」补差价买工具
 
 export type RewardedAdResult = 'completed' | 'dismissed' | 'unavailable' | 'failed'
 
-export const coinSupport: AdPlacement = 'coin-support'
-export const boomSupply: AdPlacement = 'boom-supply'
-export const boomFirepower: AdPlacement = 'boom-firepower'
-export const escapeSupply: AdPlacement = 'escape-supply'
-export const endlessRevive: AdPlacement = 'endless-revive'
-export const disasterAid: AdPlacement = 'disaster-aid'
-export const mechaTrial: AdPlacement = 'mecha-trial'
-export const stormTrial: AdPlacement = 'storm-trial'
-/** 海草塔开局火种补给：1.0.16 起看 1 次直接领喷火神器，quantity 固定为 4（旧版的 2 / 3 仍视为合法）。 */
-export const rogueFireSupply: AdPlacement = 'rogue-fire-supply'
-/** 海草塔宝箱开出的神装：看视频永久解锁。 */
-export const rogueGodUnlock: AdPlacement = 'rogue-god-unlock'
-/** 海草塔每层一次：看视频免费升级一次。 */
-export const rogueFreeUpgrade: AdPlacement = 'rogue-free-upgrade'
-export const rogueRevive: AdPlacement = 'rogue-revive'
-
 export const ACTIVE_PLACEMENTS: readonly AdPlacement[] = [
-  coinSupport,
-  boomSupply,
-  boomFirepower,
-  escapeSupply,
-  endlessRevive,
-  disasterAid,
-  mechaTrial,
-  stormTrial,
-  rogueFireSupply, rogueGodUnlock, rogueFreeUpgrade,
-  rogueRevive,
+  'crate_weapon', 'crate_boost', 'overtime', 'free_upgrade', 'free_upkeep', 'start_supply', 'tool_short',
 ]
 
 const REWARD_VIDEO = 1
@@ -216,15 +187,7 @@ const CHEST_TIERS = [
   [16, 200],
 ] as const
 
-const VALID_COIN_REWARDS = new Set<number>([5, 10, 20, 30, 50, 55, 85, 100, 130, 200, 280, 300, 400])
 
-export function coinSupportAmount(clearedRatio: number) {
-  let amount: number = CHEST_TIERS[0][1]
-  for (const [percent, reward] of CHEST_TIERS) {
-    if (clearedRatio * 100 + 1e-8 >= percent) amount = reward
-  }
-  return amount
-}
 
 export interface AdRewardRequest {
   requestId: string
@@ -240,37 +203,13 @@ function generateRequestId(): string {
   return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
 }
 
+/** 发奖请求的数量合法性（防止存档被改出离谱的奖励）：拆楼每个点位一次只发 1 份，超时救援固定 120 秒 */
 function validateAdRewardQuantity(rewardCode: AdPlacement, quantity: number) {
   if (ACTIVE_PLACEMENTS.indexOf(rewardCode) < 0 || !Number.isSafeInteger(quantity) || quantity <= 0) {
     throw Error('Invalid ad reward request')
   }
-  if (rewardCode === coinSupport && !VALID_COIN_REWARDS.has(quantity)) {
-    throw Error('Invalid coin support reward')
-  }
-  if ((rewardCode === boomSupply || rewardCode === escapeSupply || rewardCode === disasterAid) && (quantity < 1 || quantity > 3)) {
-    throw Error('Invalid step reward quantity')
-  }
-  if (rewardCode === boomFirepower && quantity !== 30) {
-    throw Error('Invalid boom firepower duration')
-  }
-  if (rewardCode === endlessRevive && quantity !== 60 && quantity !== 45) {
-    throw Error('Invalid endless revive duration')
-  }
-  if (rewardCode === mechaTrial && quantity !== 60) {
-    throw Error('Invalid mecha trial duration')
-  }
-  if (rewardCode === stormTrial && quantity !== 60) {
-    throw Error('Invalid storm trial duration')
-  }
-  if (rewardCode === rogueFireSupply && (quantity < 2 || quantity > 4)) {
-    throw Error('Invalid rogue fire supply step')
-  }
-  if ((rewardCode === rogueGodUnlock || rewardCode === rogueFreeUpgrade) && quantity !== 1) {
-    throw Error('Invalid rogue reward quantity')
-  }
-  if (rewardCode === rogueRevive && quantity !== 60) {
-    throw Error('Invalid rogue revive duration')
-  }
+  if (rewardCode === 'overtime' && quantity !== 120) throw Error('Invalid overtime seconds')
+  if (rewardCode !== 'overtime' && quantity !== 1) throw Error('Invalid ad reward quantity')
 }
 
 export function newAdRewardRequest(rewardCode: AdPlacement, quantity: number): AdRewardRequest {
