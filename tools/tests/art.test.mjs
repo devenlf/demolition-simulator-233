@@ -7,8 +7,7 @@ import { load } from './_bundle.mjs'
 import { runLua } from '../parity/run-lua.mjs'
 import { arr, close, closeArr, closeQuat, cmpGeom, cmpInst, cmpMat, cmpMesh, cmpNode, lcg, luaLit } from './_art-cmp.mjs'
 
-const A = await load(['meshkit', 'mat-spec', 'viewmodels', 'grinder-model', 'hazard-tape', 'crates-model', 'blast-model', 'site-marks',
-  'street-model', 'fx-common', 'vacuum-fx', 'ad-weapon-fx'].map(m => 'assets/scripts/game/art/' + m).concat(['assets/scripts/game/tools']))
+const A = await load(['assets/scripts/game/art/index', 'assets/scripts/game/tools'])
 const { euler, v3, Builder, node, meshChild } = A
 const report = []
 
@@ -425,6 +424,11 @@ print(json({ frames = frames, ring = ring, chunk = chunk, active = VacuumFx.IsAc
     n += all.filter(x => x.visible).length
   })
   assert.equal(fx.isActive(), lua.active)
+  // 纯函数版：同一累计时间、同一档位直接算出来的实例和逐帧 update 的一样（最后一帧）
+  const last = script[script.length - 1]
+  const tierLast = Math.max(1, Math.min(3, last[2]))
+  A.vacuumFrame(fx.time, tierLast, [last[3], last[4], last[5]], [last[6], last[7], last[8]], last[9], last[10])
+    .forEach((inst, k) => cmpInst(inst, lua.frames[script.length - 1][k], `纯函数 vacuumFrame 实例 ${k + 1}`))
   fx.clear()
   assert.ok(fx.all().every(x => !x.visible))
   report.push(`吸渣旋风：气环 ${ringTris}△、碎石 ${chunkTris}△ 网格一致，三档 ${script.length} 帧共 ${n} 个可见实例逐个一致`)

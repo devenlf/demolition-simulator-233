@@ -178,15 +178,18 @@ export class VacuumFx {
       return
     }
     tier = max(1, min(3, tier ?? 1))
-    const cfg = VAC_TIER_CFG[tier]
     if (!this.on) {
       this.on = true
       this.tier = 0
     }
     this.applyTier(tier)
     this.time += dt
-    const time = this.time
+    this.layout(this.time, tier, origin, aimDir, reachDist, coneR)
+  }
 
+  /** 按累计时间 time 摆好这一档全部实例（update 的后半段；tier 已夹到 1..3） */
+  layout(time: number, tier: number, origin: V3T, aimDir: V3T, reachDist?: number | null, coneR?: number | null) {
+    const cfg = VAC_TIER_CFG[tier]
     const o = v3(origin[0], origin[1], origin[2])
     const fwd = v3(aimDir[0], aimDir[1], aimDir[2]).normalized()
     const { right, up } = basis(fwd)
@@ -261,4 +264,18 @@ export class VacuumFx {
       this.setAllVisible(false)
     }
   }
+}
+
+/**
+ * 纯函数版：旋风开着、累计走了 time 秒时这一帧的全部实例（风丝 36 + 碎石 32 + 气环 4 + 核心 1，顺序同 VacuumFx.all()）。
+ * 和 VacuumFx 逐帧 update 到同一个 time 的结果一样（风丝方向在段长 ≤ 1 毫米时原版沿用上一帧，这里没有上一帧就是默认朝向；实际段长不会这么短）。
+ */
+export function vacuumFrame(time: number, tier: number, origin: V3T, aimDir: V3T, reachDist?: number | null, coneR?: number | null): FxInst[] {
+  const fx = new VacuumFx()
+  tier = max(1, min(3, tier ?? 1))
+  fx.on = true
+  ;(fx as any).applyTier(tier)
+  fx.time = time
+  fx.layout(time, tier, origin, aimDir, reachDist, coneR)
+  return fx.all()
 }

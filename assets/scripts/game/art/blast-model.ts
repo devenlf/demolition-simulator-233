@@ -19,8 +19,8 @@ export const FIRE_MATS: MatSpec[] = [0.85, 0.65, 0.45, 0.25, 0.1].map((a, i0) =>
 /** 爆炸火球参数：出现在贴点沿法线 0.3 米、向上 0.2 米处，初始缩放 0.3，0.45 秒内长到 3.4 */
 export const FIREBALL = { life: 0.45, size: 3.4, along: 0.3, up: 0.2, start: 0.3 }
 
-/** 一包炸药的网格（≈ Blast.Place 里的 mb：本地 +Z 朝墙外，原点贴在墙面外 0.08 米处） */
-export function chargeBundleMesh(group: number) {
+/** 一包炸药的建模器（build() 出网格；≈ Blast.Place 里的 mb：本地 +Z 朝墙外，原点贴在墙面外 0.08 米处） */
+export function chargeBundle(group: number): Builder {
   const gc = GROUP_RGB[group - 1] ?? GROUP_RGB[0]
   const red = color(0.80, 0.12, 0.09, 0.42, 0.18)
   const cap = color(0.42, 0.25, 0.12, 0.72, 0.0)
@@ -57,7 +57,7 @@ export function buildCharge(pos: V3T, normal: V3T, group: number): ModelNode {
   const p = v3(pos[0], pos[1], pos[2]), nr = v3(normal[0], normal[1], normal[2])
   n.position = p.add(nr.mul(0.08)).toArray()
   n.quat = fromTo(new Vec3(0, 0, 1), nr).toArray()
-  meshChild(n, 'Bundle', chargeBundleMesh(group), true)
+  meshChild(n, 'Bundle', chargeBundle(group), true)
   part(n, 'Sphere', [0.034, 0.004, -0.072], [0.036, 0.036, 0.036], LIGHT_OFF)
   return n
 }
