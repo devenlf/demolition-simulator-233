@@ -556,7 +556,7 @@ export const Training = {
       no: `新手训练 ${T.i}/${n}`,
       barPct: Math.floor(((T.i - 1) * 100) / n + 0.5),
       title: s.title,
-      body: mobile() && s.mobile ? s.mobile : s.pc,
+      body: AdService.adWording(mobile() && s.mobile ? s.mobile : s.pc), // 233 版：不支持激励视频时去掉「看视频」说法
       progress: s.progress ? s.progress() : '',
       done: T.okT >= 0,
       button: s.button || null,

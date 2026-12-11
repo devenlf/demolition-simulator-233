@@ -185,7 +185,8 @@ function specialClause(d: BriefView): string {
     case 'tutorial':
       return '新手第一单：砸墙、收碎渣、去粉碎机卖钱，拆到达标线就能收工。不熟悉操作可以先回首页点「新手教程」练一遍。'
     case 'training':
-      return '练习单：钱不够训练场补，广告免费领；不计星、不记成绩。'
+      // 233 版：不支持激励视频时不提广告（训练场的按钮照样免费领）
+      return d.noAds ? '练习单：钱不够训练场补；不计星、不记成绩。' : '练习单：钱不够训练场补，广告免费领；不计星、不记成绩。'
     case 'precision':
       return `两边居民楼必须保留：每碰坏 1 格从合同价款里扣 ${d.penalty || 0} 金币，零损伤才能拿满三星。从顶层往下拆，别让楼整栋塌到邻居身上。`
     case 'topple':

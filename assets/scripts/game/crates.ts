@@ -657,7 +657,9 @@ function giveFallback(why: string) {
   let coins = 0
   if (plan && plan.cash) coins = Math.floor(plan.pay * FALLBACK_PAY + 0.5)
   if (coins > 0) giveCoins(coins, null, '替代奖励')
-  hooks.toast(`广告暂时不可用：改发「力量增幅 ${fb.seconds} 秒」${coins > 0 ? '+ 价款 3% 金币 ' + formatNum(coins) : ''}`, 'gold', 3.2)
+  // 233 版：环境本来就不支持激励视频时不提「广告」（迁移验收 P3：不支持时引导文案隐藏）；支持但这次没填充照原版
+  const head = AdService.adsSupported() ? '广告暂时不可用：改发' : '金色军火箱：'
+  hooks.toast(`${head}「力量增幅 ${fb.seconds} 秒」${coins > 0 ? '+ 价款 3% 金币 ' + formatNum(coins) : ''}`, 'gold', 3.2)
   AdService.logEvent('crate_reward', { type: 'gold', reward: 'fallback:' + why })
 }
 
@@ -992,7 +994,7 @@ export const Crates = {
       watchText: free === 'training' ? '免费领取（训练场）' : free === 'ad_free' ? '免费领取（免广告卡）' : undefined,
       free,
       desc: free === 'training'
-        ? `${def.desc || ''}\n平时要看一段视频，训练场免费领；这一单都能用（结算、换单时收回）`
+        ? AdService.adWording(`${def.desc || ''}\n平时要看一段视频，训练场免费领；这一单都能用（结算、换单时收回）`)
         : free === 'ad_free'
           ? `${def.desc || ''}\n已开通永久免广告卡，直接领；这一单都能用（试用期间免耗材；结算、放弃、换单时收回）`
           : `${def.desc || ''}\n看一段视频，这一单都能用（试用期间免耗材；结算、放弃、换单时收回）`,
@@ -1105,6 +1107,8 @@ export const Crates = {
   /** 气泡头顶的字 */
   bubbleText(b: CrateBubble): string {
     if (b.kind === 'weapon') {
+      // 233 版：不支持激励视频时捡起来是替代奖励（startOffer → giveFallback），不写武器名和「看视频领」
+      if (!AdService.adsSupported() && !AdService.coveredByCard('crate_weapon') && !AdService.freeMode) return '金色军火箱'
       const how = AdService.coveredByCard('crate_weapon') ? '免广告卡直接领' : '看视频领'
       return `金色军火箱 · ${toolName(b.tool || '')}（${how}）`
     }
@@ -1171,7 +1175,9 @@ export const Crates = {
       if (hintT_ <= 0 && plan_ && Contract.working()) {
         hintShown_ = true
         const how = AdService.coveredByCard('crate_weapon') ? '砸开直接领（免广告卡）' : '砸开看视频'
-        hooks.toast(plan_.gold ? `这单藏着金色军火箱！${how}，高级武器本单可用` : '楼里藏着箱子，砸开有金币和限时道具', 'gold', 3.4)
+        // 233 版：不支持激励视频（也没免广告卡）时金色箱只发替代奖励，提示用普通箱子那句（不提看视频）
+        const goldTip = plan_.gold && (AdService.adsSupported() || AdService.coveredByCard('crate_weapon'))
+        hooks.toast(goldTip ? `这单藏着金色军火箱！${how}，高级武器本单可用` : '楼里藏着箱子，砸开有金币和限时道具', 'gold', 3.4)
       }
     }
 

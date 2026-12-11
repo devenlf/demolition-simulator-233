@@ -67,6 +67,12 @@ interface AdRequest {
   resolve: (r: AdShowResult) => void
 }
 
+/** 不支持激励视频时要删掉的引导短语（原文 → 替换）；见 AdService.adWording */
+const AD_WORDING: [string, string][] = [
+  ['，看视频本单能用（训练场免费）', '，本单能用（训练场免费）'], // 训练场「金色军火箱」任务卡（原版 Training.lua 第 245 行）
+  ['\n平时要看一段视频，训练场免费领；', '\n训练场免费领；'],           // 训练场金色箱领取弹窗说明
+]
+
 let contractCounts_: Record<string, number> = {}
 let activeReq_: AdRequest | null = null
 
@@ -193,6 +199,25 @@ export const AdService = {
   hasProvider(): boolean {
     if (AdService.provider) return true
     return AdService.mockAllowed()
+  },
+
+  /**
+   * 233 版：当前环境支持激励视频没有（不在 233 乐园里、旧版 App、SDK 没加载上 → provider 为 null）。
+   * 不支持时所有看视频按钮本来就不出（canShow 为假）；提到「看视频」的引导文案再用 adWording 换掉（迁移验收 P3 / D1）。
+   */
+  adsSupported(): boolean {
+    return AdService.hasProvider()
+  },
+
+  /**
+   * 不支持激励视频时，把引导文案里「看视频 / 广告」的说法去掉（只删短语、不加新说法；支持时原样返回）。
+   * 用在：训练场任务卡、金色箱提示 / 气泡 / 领取说明。训练场里的「免费领」按钮不受影响（训练场本来就不放视频）。
+   */
+  adWording(text: string): string {
+    if (AdService.adsSupported() || !text) return text
+    let s = text
+    for (const [from, to] of AD_WORDING) s = s.split(from).join(to)
+    return s
   },
 
   /** 这个点位现在由免广告卡直接发奖（不放视频） */

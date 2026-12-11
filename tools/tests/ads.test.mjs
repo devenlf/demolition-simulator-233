@@ -275,5 +275,23 @@ assert.equal(events.filter(e => e[0] === 'tool_buy').pop()[1].via, 'bar')
 Run.active = false
 State.coins = Math.ceil(Run.toolPrice('excavator') * 0.95)
 assert.equal(AdOffers.canCoverGap('excavator'), false)
+// 233 版：不支持激励视频（没有通道、不模拟）时：7 个点位按钮全不出，引导文案去掉「看视频」；支持时原样
+{
+  const keep = [AdService.provider, AdService.allowMock, AdService.freeMode]
+  AdService.provider = null
+  AdService.allowMock = false
+  AdService.freeMode = false
+  AdService.adFree = () => false
+  AdService.resetContract()
+  for (const id of Object.keys(PLACEMENTS)) assert.equal(AdService.canShow(id), false, `不支持激励视频时 ${id} 不出`)
+  assert.equal(AdService.adsSupported(), false)
+  const tip = '金色箱开出高级武器，看视频本单能用（训练场免费）。砸开它领「火箭筒」，对着岗亭打一发！'
+  assert.equal(AdService.adWording(tip), '金色箱开出高级武器，本单能用（训练场免费）。砸开它领「火箭筒」，对着岗亭打一发！')
+  assert.equal(AdService.adWording('x\n平时要看一段视频，训练场免费领；这一单都能用'), 'x\n训练场免费领；这一单都能用')
+  AdService.provider = async () => ({ ok: true })
+  assert.equal(AdService.adsSupported(), true)
+  assert.equal(AdService.adWording(tip), tip, '支持激励视频时文案不变')
+  ;[AdService.provider, AdService.allowMock, AdService.freeMode] = keep
+}
 setHooks({ logEvent: () => {} })
 console.log(`ads ok：点位表、${ops.length} 步次数 / 上限 / 提示和原版一致；免广告卡（金色箱、开箱加倍直接发、占次数、via=ad_free，其余照旧）；超时 / 正忙；AdOffers 六个点位发奖`)

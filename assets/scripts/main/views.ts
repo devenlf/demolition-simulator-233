@@ -419,6 +419,7 @@ export function briefView(seq: number, supply: SupplyInfo | null, dailyNote: num
       ? { text: supply.text || '开工补给', remain: supply.remain, total: supply.total, done: supply.done === true, adFree: AdService.coveredByCard('start_supply') }
       : null,
     daily: dailyNote > 0 ? dailyNote : 0,
+    noAds: !AdService.adsSupported(), // 233 版：不支持激励视频时合同书不提广告
   }
 }
 
