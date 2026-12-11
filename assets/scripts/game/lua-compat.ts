@@ -13,6 +13,11 @@ export function luaIdiv(a: number, b: number): number {
   return Math.floor(a / b)
 }
 
+/** Lua 的 math.rad / math.deg（乘的是预先算好的系数，和先乘后除的舍入不一样） */
+const RAD = Math.PI / 180.0, DEG = 180.0 / Math.PI
+export function rad(d: number): number { return d * RAD }
+export function deg(r: number): number { return r * DEG }
+
 /** 导出的关卡表里，Lua 的空表 {} 导成了 JSON 对象 {}：当数组用之前先规整 */
 export function arr<T = any>(v: any): T[] {
   return Array.isArray(v) ? v : []

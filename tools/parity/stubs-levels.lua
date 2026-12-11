@@ -40,6 +40,7 @@ end
 function Node:CreateComponent(t)
     local c = { type = t, node = self, castShadows = true }
     if t == "CustomGeometry" then
+        LOG.batches[#LOG.batches + 1] = { name = self.name, comp = c }
         c.geoms = {}
         c.SetNumGeometries = function(self2, n) self2.n = n end
         c.BeginGeometry = function(self2, gi) self2.cur = { gi = gi, verts = {} }; self2.geoms[gi + 1] = self2.cur end
@@ -131,4 +132,78 @@ function genStats(g, d, place, mats, names)
         kc = kc, pc = pc, hk = h, hg = hg, ht = ht, hp = hp, hpo = hpo,
         place = { place.x, place.y, place.z }, mats = mats, wallColor = d.wallColor, roofColor = d.roofColor,
     }
+end
+
+---------------------------------------------------------------- 场景记录 → 可比较的数据
+--- 清空记录
+function ResetLog()
+    LOG = { parts = {}, decor = {}, proxies = {}, batches = {}, tapes = {}, colliders = {}, props = {} }
+end
+
+--- 一组顶点（每 36 个是一个长方体）还原成长方体 [x0, y0, z0, x1, y1, z1]
+local function vertsToBoxes(verts)
+    local out = {}
+    for b = 0, #verts // 36 - 1 do
+        local x0, y0, z0, x1, y1, z1 = math.huge, math.huge, math.huge, -math.huge, -math.huge, -math.huge
+        for k = 1, 36 do
+            local v = verts[b * 36 + k]
+            if v[1] < x0 then x0 = v[1] end
+            if v[2] < y0 then y0 = v[2] end
+            if v[3] < z0 then z0 = v[3] end
+            if v[1] > x1 then x1 = v[1] end
+            if v[2] > y1 then y1 = v[2] end
+            if v[3] > z1 then z1 = v[3] end
+        end
+        out[#out + 1] = { x0, y0, z0, x1, y1, z1 }
+    end
+    return out
+end
+
+--- 场景记录（LOG）→ 和 TS 的 SceneSpec 同形的表（不含 group）
+function DumpScene()
+    local s = { parts = {}, batches = {}, decor = {}, proxies = {}, colliders = {} }
+    for _, p in ipairs(LOG.parts) do
+        s.parts[#s.parts + 1] = { model = p.model, pos = p.pos, size = p.size, mat = p.mat, castShadows = p.sm.castShadows }
+    end
+    for _, b in ipairs(LOG.batches) do
+        local groups = {}
+        for gi = 1, b.comp.n or #b.comp.geoms do
+            local g = b.comp.geoms[gi]
+            groups[#groups + 1] = { boxes = g and vertsToBoxes(g.verts) or {}, mat = g and g.mat }
+        end
+        s.batches[#s.batches + 1] = { name = b.name, groups = groups }
+    end
+    for _, d in ipairs(LOG.decor) do
+        s.decor[#s.decor + 1] = { model = d.model, x = d.x, y = d.y, z = d.z, yaw = d.yaw, scale = d.scale, castShadows = d.sm.castShadows }
+    end
+    for _, p in ipairs(LOG.proxies) do
+        s.proxies[#s.proxies + 1] = { model = p.model, x = p.x, z = p.z, rot = p.rot, mirror = p.mirror, pal = p.pal, castShadows = p.sm.castShadows }
+    end
+    for _, c in ipairs(LOG.colliders) do s.colliders[#s.colliders + 1] = c end
+    return s
+end
+
+--- 摆装饰 / 代理：不建网格，只记录（和原版一样：没有数据文件就不摆、返回 nil）
+function StubSyntyPlacement()
+    local Synty = require("Game.Synty")
+    Synty.AtlasMaterial = function() return {} end
+    Synty.PlaceDecor = function(_, parent, name, x, z, yaw, scale, y)
+        if not Synty.LoadDecor(name) then return nil end
+        local n = parent:CreateChild(name)
+        local sm = n:CreateComponent("StaticModel")
+        sm.castShadows = true
+        LOG.decor[#LOG.decor + 1] = { model = name, x = x, y = y or 0, z = z, yaw = yaw, scale = scale, sm = sm }
+        return n
+    end
+    Synty.PlaceProxy = function(_, parent, name, x, z, v)
+        if not cache:GetFile("Data/Synty/Proxy/" .. name .. ".json") then return nil end
+        local n = parent:CreateChild("Proxy_" .. name)
+        local sm = n:CreateComponent("StaticModel")
+        sm.castShadows = true
+        LOG.proxies[#LOG.proxies + 1] = { model = name, x = x, z = z, rot = v and v.rot or 0, mirror = v and v.mirror or false,
+            pal = v and v.pal or 0, sm = sm }
+        return n
+    end
+    local Gen = require("Game.Gen")
+    Gen.SkinModel = function() return {} end
 end
