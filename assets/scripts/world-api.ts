@@ -38,7 +38,11 @@ export interface SyntyPlace {
 
 export interface GameWorld {
   // ---------------------------------------------------------------- 资源
-  /** 预读城市包二进制（建楼 / 摆装饰之前；读好后 synty.load / loadDecor 能同步拿到） */
+  /**
+   * 预读城市包二进制（建楼 / 摆装饰之前；读好后 synty.load / loadDecor 能同步拿到）。
+   * 主循环说明：二进制由主循环自己读（开机读 decor / proxy 整个目录，楼型进单前按需读），Synty.setLoader 也由主循环设，
+   * 渲染层不要再设 loader；这个方法目前主循环不调，留给渲染层以后预热网格 / 贴图用。
+   */
   preload(req: { bld?: string[]; decor?: string[]; proxy?: string[] }): Promise<void>
 
   // ---------------------------------------------------------------- 相机、光照
