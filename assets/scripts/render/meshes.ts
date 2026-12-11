@@ -120,3 +120,58 @@ export class DynamicMeshSlot {
 
   destroy() { this.node.destroy() }
 }
+
+// ---------------------------------------------------------------- 原版网格数据（game/geom.ts 的 MeshData）→ 可渲染数组
+
+interface MeshDataLike {
+  positions: Float32Array
+  normals: Float32Array
+  colors: Float32Array | null
+  uvs: Float32Array | null
+  indices: Uint16Array | Uint32Array
+  vertexCount: number
+  indexCount: number
+}
+
+/**
+ * 原版坐标的网格 → Cocos 坐标：z 取反、绕序翻转；明暗按法线烘进顶点色。
+ *   有顶点色（格子面）：颜色 × 明暗；没有（外壳贴图）：生成灰度明暗色，渲染时乘贴图。
+ *   tint：额外乘一个颜色（比如开裂变暗、夜色）。
+ */
+export function geoFromMeshData(md: MeshDataLike, tint?: [number, number, number]): GeoArrays {
+  const nv = md.vertexCount
+  const P = md.positions, N = md.normals
+  const positions = new Float32Array(nv * 3)
+  const colors = new Float32Array(nv * 4)
+  const C = md.colors
+  const tr = tint ? tint[0] : 1, tg = tint ? tint[1] : 1, tb = tint ? tint[2] : 1
+  for (let v = 0; v < nv; v++) {
+    const p = v * 3
+    positions[p] = P[p]; positions[p + 1] = P[p + 1]; positions[p + 2] = -P[p + 2]
+    const s = shade(N[p], N[p + 1], -N[p + 2])
+    const c = v * 4
+    if (C) {
+      colors[c] = C[c] * s * tr; colors[c + 1] = C[c + 1] * s * tg; colors[c + 2] = C[c + 2] * s * tb; colors[c + 3] = C[c + 3]
+    } else {
+      colors[c] = s * tr; colors[c + 1] = s * tg; colors[c + 2] = s * tb; colors[c + 3] = 1
+    }
+  }
+  const ni = md.indexCount
+  const indices = new Uint32Array(ni)
+  const I = md.indices
+  for (let i = 0; i + 2 < ni; i += 3) {
+    indices[i] = I[i]; indices[i + 1] = I[i + 2]; indices[i + 2] = I[i + 1]
+  }
+  return { positions, colors, uvs: md.uvs ? md.uvs.slice(0, nv * 2) : undefined, indices }
+}
+
+/** 一次性网格（塌落整块、外壳碎块）：用动态网格接口建，直接吃 TypedArray，不用转普通数组 */
+export function meshFromGeo(g: GeoArrays): Mesh {
+  const b = bounds(g.positions)
+  const geo: any = { positions: g.positions, indices32: g.indices, minPos: b.min, maxPos: b.max }
+  if (g.colors) geo.colors = g.colors
+  if (g.uvs) geo.uvs = g.uvs
+  return utils.MeshUtils.createDynamicMesh(0, geo, undefined, {
+    maxSubMeshes: 1, maxSubMeshVertices: Math.max(4, g.positions.length / 3), maxSubMeshIndices: Math.max(6, g.indices.length),
+  })
+}
