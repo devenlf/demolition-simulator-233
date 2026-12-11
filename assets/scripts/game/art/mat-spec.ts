@@ -73,6 +73,17 @@ export function glow(r: number, g: number, b: number, a: number): MatSpec {
   })
 }
 
+/**
+ * ≈ Game/LightWall.lua 的 lightMat（原版 bf6a7dc 拆除区光墙）：半透明 PBR + 自定自发光
+ * （MatDiffColor = r,g,b,a；MatSpecColor 0；MatEmissiveColor = er,eg,eb；粗糙 1、金属 0）。渲染层按 glow 画（受光 + 自发光）。
+ */
+export function emissiveAlpha(r: number, g: number, b: number, a: number, er: number, eg: number, eb: number): MatSpec {
+  return make(`e${f(r, 3)}_${f(g, 3)}_${f(b, 3)}_${f(a, 3)}_${f(er, 3)}_${f(eg, 3)}_${f(eb, 3)}`, {
+    kind: 'glow', r, g, b, a, roughness: 1, metallic: 0, unlit: false, alpha: true, additive: false,
+    emissive: [er, eg, eb], specular: 0, technique: 'Techniques/PBR/PBRNoTextureAlpha.xml',
+  })
+}
+
 /** ≈ Mat.Unlit：不受光纯色 */
 export function unlit(r: number, g: number, b: number): MatSpec {
   return make(`u${f(r, 3)}_${f(g, 3)}_${f(b, 3)}`, {

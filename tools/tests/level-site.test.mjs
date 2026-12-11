@@ -1,7 +1,8 @@
 // 第三至五章 60 单大地块（level-site.ts / district.ts / districts.ts / hazard-tape.ts）和原版 LevelSite / District / Districts / HazardTape 对拍：
 //   每单：楼列表（模型、位置、朝向 / 镜像 / 配色、生成楼的参数）、按栋激活的每栋外接框 / 格子数 / 体积、出生点、活动范围、地块、粉碎机、
 //   整张场景清单（地面 / 道路 / 标线零件、合批长方体（铁路 / 围墙 / 河道 / 远处剪影 / 警示条）、装饰楼 / 树 / 远景、邻地代理、碰撞盒）、
-//   街边可砸道具摆位、邻地统计；另外 28 栋小镇样机 / 变体样机的布局
+//   街边可砸道具摆位、邻地统计、拆除区光墙（原版 bf6a7dc LightWall：沿警示带一圈、门口 / 河面不立，逐顶点 + 「拆除区」字的位置）；
+//   另外 28 栋小镇样机 / 变体样机的布局
 // 原版的场景节点用 tools/parity/stubs-levels.lua 的假节点记录下来
 import assert from 'node:assert/strict'
 import { load } from './_bundle.mjs'
@@ -39,7 +40,7 @@ for (const no of nos) {
   genMs += performance.now() - tg
   ts.push({
     no, list: slotDefs(info.list), start: [info.start.x, info.start.y, info.start.z], bounds: info.bounds, region: info.region,
-    crushers: info.crushers.map(c => [c.x, c.y, c.z]), scene: norm(r.scene), props: levelSitePlaceProps(info),
+    crushers: info.crushers.map(c => [c.x, c.y, c.z]), scene: norm(r.scene), props: levelSitePlaceProps(info), lightWalls: r.lightWalls,
     stats: levelSiteNeighborStats(), slots: slotGeo(d.slots()), ext,
   })
 }
@@ -63,6 +64,7 @@ for _, no in ipairs(${luaTable(nos)}) do
   local scene = FakeScene()
   local info = LevelSite.Load(scene, no, function(a, b, c, d, tag) LOG.colliders[#LOG.colliders + 1] = { minx = a, minz = b, maxx = c, maxz = d, tag = tag } end, cleared)
   local dump = DumpScene()
+  local lightWalls = DumpLightWalls()
   local list = {}
   for _, b in ipairs(info.list) do
     if b.gen then
@@ -85,7 +87,7 @@ for _, no in ipairs(${luaTable(nos)}) do
   end
   out[#out + 1] = { no = no, list = list, start = { info.start.x, info.start.y, info.start.z }, bounds = info.bounds, region = info.region,
     crushers = (function() local t = {} for _, v in ipairs(info.crushers) do t[#t + 1] = { v.x, v.y, v.z } end return t end)(),
-    scene = dump, props = props, stats = { map = stats.map, activeNo = stats.activeNo, clearedPlots = stats.clearedPlots,
+    scene = dump, lightWalls = lightWalls, props = props, stats = { map = stats.map, activeNo = stats.activeNo, clearedPlots = stats.clearedPlots,
       standingPlots = stats.standingPlots, neighborModels = stats.neighborModels }, slots = slots, ext = { a, b, c, d } }
 end
 print(json(out))
@@ -93,7 +95,7 @@ print(json(out))
 const luaMs = performance.now() - tl
 
 assert.equal(lua.length, ts.length)
-let nParts = 0, nDecor = 0, nProxy = 0, nBoxes = 0, nSlots = 0, nProps = 0
+let nParts = 0, nDecor = 0, nProxy = 0, nBoxes = 0, nSlots = 0, nProps = 0, nWalls = 0, nWallTexts = 0
 for (let i = 0; i < ts.length; i++) {
   const a = ts[i], b = lua[i]
   stripParent(b.scene)
@@ -111,10 +113,32 @@ for (let i = 0; i < ts.length; i++) {
     assert.equal(a.scene[k].length, Array.isArray(b.scene[k]) ? b.scene[k].length : 0, `${tag} 场景 ${k} 个数`)
   }
   same(a.scene, b.scene, `${tag} 场景`)
+  // 拆除区光墙：每单一圈（归属 level），逐段逐顶点、字的位置 / 缩放 / 文字一致，默认显示、不投影
+  const lb = Array.isArray(b.lightWalls) ? b.lightWalls : []
+  assert.equal(a.lightWalls.length, lb.length, `${tag} 光墙圈数`)
+  a.lightWalls.forEach((w, k) => {
+    const l = lb[k]
+    assert.equal(w.owner, l.owner, `${tag} 光墙归属`)
+    same(w.rect, l.rect, `${tag} 光墙矩形`)
+    assert.equal(w.edges.length, l.edges, `${tag} 光墙段数`)
+    assert.equal(w.texts.length, l.texts, `${tag} 光墙字数`)
+    assert.equal(l.enabled, true, `${tag} 光墙默认显示`)
+    assert.equal(!!l.shadow, false, `${tag} 光墙不投影`)
+    assert.equal(w.mesh.parts.length, l.geoms.length, `${tag} 光墙网格段数`)
+    w.mesh.parts.forEach((p, gi) => {
+      const lv = l.geoms[gi]
+      assert.equal(p.positions.length, lv.length, `${tag} 光墙第 ${gi} 段顶点数`)
+      for (let q = 0; q < lv.length; q++) {
+        if (!(Math.abs(p.positions[q] - lv[q]) <= Math.max(1e-6, Math.abs(lv[q]) * 1.2e-7))) throw new Error(`${tag} 光墙第 ${gi} 段顶点[${q}]：TS ${p.positions[q]} vs Lua ${lv[q]}`)
+      }
+    })
+    same(w.texts.map(t => [t[0], t[1], t[2], 1.4, '拆除区']), l.textNodes, `${tag} 光墙的字`)
+    nWalls++; nWallTexts += w.texts.length
+  })
   nParts += a.scene.parts.length; nDecor += a.scene.decor.length; nProxy += a.scene.proxies.length; nSlots += a.slots.length; nProps += a.props.length
   for (const bt of a.scene.batches) for (const g of bt.groups) nBoxes += g.boxes.length
 }
-console.log(`level-site 对拍：60 单全部一致（楼 ${nSlots} 栋、零件 ${nParts}、合批长方体 ${nBoxes}、装饰 ${nDecor}、邻地代理 ${nProxy}、街边道具 ${nProps}）`)
+console.log(`level-site 对拍：60 单全部一致（楼 ${nSlots} 栋、零件 ${nParts}、合批长方体 ${nBoxes}、装饰 ${nDecor}、邻地代理 ${nProxy}、街边道具 ${nProps}、拆除区光墙 ${nWalls} 圈 / 字 ${nWallTexts} 个）`)
 console.log(`  60 单全部装一遍（场景清单 + 楼列表 + 按栋激活的 ${nSlots} 栋，含生成全部 gen 楼）：TS ${tsMs.toFixed(0)} ms（其中生成楼 ${genMs.toFixed(0)} ms），原版 Lua ${luaMs.toFixed(0)} ms`)
 
 // InZone：第一单有落区的，落区中心在、远处不在
