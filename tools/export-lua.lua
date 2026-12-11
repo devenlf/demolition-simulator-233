@@ -1,5 +1,5 @@
 -- 从原版 Maker 工程导出数据表给 TS 用（数值、合同、工具、材料、关卡、物价、收入、城市包索引）。
--- 用法（工程根目录）：lua tools/export-lua.lua ../TapTap/maker工程 assets/scripts/game/data
+-- 用法（工程根目录）：lua tools/export-lua.lua ../TapTap/maker工程 assets/scripts/game/data   （写成 <名字>.ts）
 -- 原版只读；这里只 require 纯数据模块（Config 及其依赖的 Data.*、SyntyIndex、SyntyVariants），函数字段跳过。
 local src, out = arg[1], arg[2]
 assert(src and out, "用法：lua tools/export-lua.lua <原版工程> <输出目录>")
@@ -81,12 +81,18 @@ encode = function(v, indent, seen)
     return "{" .. pad .. table.concat(parts, "," .. pad) .. pad0 .. "}"
 end
 
+--- 写成 TS 模块（Cocos 的脚本系统不直接收 .json import）：export const <常量名> = <JSON>
+local CONST = { config = "CONFIG", levels = "LEVELS", runtune = "RUN_TUNE", income = "INCOME_RAW",
+    ["synty-index"] = "SYNTY_INDEX", ["synty-variants"] = "SYNTY_VARIANTS", source = "SOURCE" }
 local function write(name, value)
-    local path = out .. "/" .. name .. ".json"
+    local path = out .. "/" .. name .. ".ts"
+    local body = encode(value, 1)
     local f = assert(io.open(path, "w"))
-    f:write(encode(value, 1), "\n")
+    f:write("// 由 tools/export-lua.lua 从原版 Maker 工程导出，勿手改（改原版后重新导出）\n")
+    f:write("/* eslint-disable */\n")
+    f:write("export const ", CONST[name] or name:upper(), ": any = ", body, "\n")
     f:close()
-    print(string.format("  %-20s %8d 字节", name .. ".json", #encode(value, 1)))
+    print(string.format("  %-20s %8d 字节", name .. ".ts", #body))
 end
 
 ---------------------------------------------------------------- 导出

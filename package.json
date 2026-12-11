@@ -1,17 +1,16 @@
 {
-  "name": "dahailaozhen",
+  "name": "chailou-233",
   "version": "1.0.0",
   "private": true,
-  "uuid": "ce6c5c78-4127-4f8c-8146-72a42eeeabaa",
+  "uuid": "aa0a728f-b14e-4736-b28a-5ef88e3d0cce",
   "creator": {
     "version": "3.8.8"
   },
   "scripts": {
-    "sync": "node tools/sync.mjs",
-    "test": "node tools/test.mjs && node tools/test-storm-season.mjs && node tools/test-rogue-tower.mjs && node tools/test-profile.mjs && node tools/test-hay.mjs && node tools/test-ads.mjs && node tools/test-analytics.mjs && npm run test:iap",
-    "test:iap": "node tools/test-iap.mjs && node tools/test-iap-flow.mjs",
+    "test": "node tools/run-tests.mjs",
     "build": "node tools/build.mjs",
-    "check": "tsc --noEmit"
+    "check": "tsc --noEmit",
+    "export-lua": "lua tools/export-lua.lua ../TapTap/maker工程 assets/scripts/game/data"
   },
   "devDependencies": {
     "esbuild": "^0.25.12",
