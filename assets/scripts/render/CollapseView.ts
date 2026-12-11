@@ -1,9 +1,11 @@
-// 塌落整块 / 倾倒体（game/collapse.ts）的显示：每个 body 一个节点（实心 / 玻璃 / 外壳三份网格），每帧照 rx/ry/rz + rot 摆。
+// 塌落整块 / 倾倒体（game/collapse.ts）的显示：每个 body 一个节点（实心 / 玻璃 / 外壳最多三份网格），每帧照 rx/ry/rz + rot 摆。
 // ≈ 原版 Collapse.lua 里给每个 FallingChunk / ToppleBody 建的 CustomGeometry 节点。
+// 明暗在建的时候按当时的朝向烘（之后跟着整块转，倒下去的楼顶面还是亮的——一两秒的事，看不出来）。
 import { MeshRenderer, Node, Quat } from 'cc'
 import type { CollapseSystem, FallingChunk, ToppleBody } from '../game/collapse'
-import { geoFromMeshData, meshFromGeo } from './meshes'
+import { meshFromMerged } from './meshes'
 import { wallMaterials } from './WallView'
+import { chunkGeo, concatGeos } from './wallgeo'
 
 type Body = FallingChunk | ToppleBody
 
@@ -24,24 +26,33 @@ export class CollapseView {
     const n = new Node(`${b.kind}_${b.id}`)
     n.setParent(this.node)
     const m = wallMaterials()
-    const parts: [any, any][] = [[b.mesh.solid, m.solid], [b.mesh.alpha, m.alpha], [b.mesh.skin, m.skin]]
-    for (const [md, mat] of parts) {
+    const parts: [any, any, boolean][] = [[b.mesh.solid, m.solid, false], [b.mesh.alpha, m.alpha, false], [b.mesh.skin, m.skin, true]]
+    for (const [md, mat, tex] of parts) {
       if (!md) continue
-      const r = n.addComponent(MeshRenderer)
-      r.mesh = meshFromGeo(geoFromMeshData(md))
-      r.material = mat
-      r.shadowCastingMode = 0
+      for (const g of concatGeos([chunkGeo(md, tex)])) {
+        const c = new Node('m')
+        c.setParent(n)
+        const r = c.addComponent(MeshRenderer)
+        r.mesh = meshFromMerged(g)
+        r.material = mat
+        r.shadowCastingMode = 0
+        r.receiveShadow = 0
+      }
     }
     this.nodes.set(b.id, n)
     this.place(b, n)
   }
 
+  private release(n: Node) {
+    // 网格是这一个节点独占的：连同网格一起释放
+    for (const r of n.getComponentsInChildren(MeshRenderer)) r.mesh?.destroy()
+    n.destroy()
+  }
+
   private remove(b: Body) {
     const n = this.nodes.get(b.id)
     if (!n) return
-    // 网格是这一个节点独占的：连同网格一起释放
-    for (const r of n.getComponents(MeshRenderer)) r.mesh?.destroy()
-    n.destroy()
+    this.release(n)
     this.nodes.delete(b.id)
   }
 
@@ -64,11 +75,10 @@ export class CollapseView {
     }
   }
 
+  get count(): number { return this.nodes.size }
+
   clear() {
-    for (const [, n] of this.nodes) {
-      for (const r of n.getComponents(MeshRenderer)) r.mesh?.destroy()
-      n.destroy()
-    }
+    for (const [, n] of this.nodes) this.release(n)
     this.nodes.clear()
   }
 }

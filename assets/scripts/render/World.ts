@@ -1,30 +1,70 @@
-// 3D 场景（≈ 原版 main.lua CreateScene 的渲染部分）：相机、天色与雾、地面、格子楼、塌落整块、碎渣。
-// 逻辑都在 game/ 里（原版坐标）；这里只负责「照逻辑的状态摆东西」，坐标换算统一走 coords.ts（z 取反）。
-import { Camera, Color, Node, Scene, director, renderer } from 'cc'
-import type { Wall } from '../game/wall'
+// 3D 场景（≈ 原版 main.lua CreateScene / applyLighting 的渲染部分）：实现 world-api.ts 的 GameWorld。
+// 逻辑都在 game/ 里（原版坐标）；这里只负责「照逻辑的状态摆东西」，坐标换算统一 z 取反（coords.ts）。
+//   相机、天色 / 雾 / 光照（light.ts 烘进顶点色；夜班压暗 + 头灯走材质）
+//   格子楼（WallView：分块转好按 2×2×2 拼组）、塌落整块（CollapseView）、碎渣（DebrisView，每帧合批）
+//   场景清单 / 城市包摆放 / 整栋外壳（SceneView：静态的按 64 米格子合成大网格）
+//   程序模型（ModelView：节点树 1:1，网格按混合方式合并）、特效实例（FxView：每层每帧合批）
+import { BufferAsset, Camera, Color, Mesh, MeshRenderer, Node, Scene, director, game, renderer } from 'cc'
+import type { Wall, ChunkMesh } from '../game/wall'
 import type { CollapseSystem } from '../game/collapse'
 import type { DebrisSystem } from '../game/debris'
 import type { CameraPose } from '../game/player'
+import type { SceneSpec } from '../game/scene-spec'
+import type { ModelNode, BuiltMesh } from '../game/art/meshkit'
+import type { FxInst } from '../game/art/fx-common'
+import type { MeshData } from '../game/geom'
+import * as Synty from '../game/synty'
+import type { GameWorld, Handle, SyntyPlace } from '../world-api'
 import { urhoQuat } from './coords'
 import { WallView } from './WallView'
 import { CollapseView } from './CollapseView'
 import { DebrisView } from './DebrisView'
+import { SceneView, NodeHandle } from './SceneView'
+import { ModelInst } from './ModelView'
+import { FxView } from './FxView'
+import { applyRig, getMaterial, loadRenderRes, loadRes, materialCount, meshFromMerged } from './meshes'
+import { LIGHT_DAY, LIGHT_NIGHT, LightRig, lightRig, setLightRig } from './light'
+import { projectToScreen } from './proj'
+import { flattenModel } from './model-geo'
+import { SceneBuildStats } from './scene-build'
 
-/** 原版 applyLighting 的白天 / 夜班雾色、雾距 */
-const SKY = {
-  day: { fog: [0.66, 0.80, 0.95], start: 55, end: 185 },
-  night: { fog: [0.09, 0.12, 0.22], start: 36, end: 145 },
+/** 城市包二进制（synty/{bld,decor,proxy}/<名>.bin），Synty.load / loadDecor 同步查这张表 */
+const bins = new Map<string, Uint8Array>()
+const syntyLoader = (dir: string, name: string) => bins.get(dir + '/' + name) ?? null
+
+export interface RenderStats {
+  /** 上一帧引擎的绘制次数 / 三角形数 */
+  drawCalls: number
+  tris: number
+  /** 各部分 */
+  walls: number
+  wallDraws: number
+  wallVerts: number
+  sceneDraws: number
+  sceneVerts: number
+  synty: number
+  models: number
+  fxDraws: number
+  debrisDraws: number
+  collapse: number
+  materials: number
+  rebuildMs: number
 }
 
-export class World {
+export class World implements GameWorld {
   readonly root: Node
   readonly camNode: Node
   readonly cam: Camera
   readonly walls = new Map<Wall, WallView>()
+  readonly scene: SceneView
+  readonly fx: FxView
+  readonly models = new Set<ModelInst>()
   collapse: CollapseView | null = null
   debris: DebrisView | null = null
+  night = false
   /** 上一帧墙网格重建花的毫秒 */
   rebuildMs = 0
+  private pose: CameraPose = { x: 0, y: 1.6, z: 0, pitch: 0, yaw: 0, roll: 0, fov: 72 }
 
   constructor(parent: Node) {
     this.root = new Node('World')
@@ -36,23 +76,91 @@ export class World {
     this.cam.near = 0.02
     this.cam.far = 260
     this.cam.clearFlags = Camera.ClearFlag.SOLID_COLOR
+    this.scene = new SceneView(this.root)
+    this.fx = new FxView(this.root)
+    Synty.setLoader(syntyLoader)
+    // HDR 关掉：不受光材质不走色调映射，顶点色就是屏幕色
+    const sc = director.getScene() as Scene | null
+    const sky = sc?.globals?.skybox
+    if (sky) sky.useHDR = false
     this.setNight(false)
+    void loadRenderRes()
   }
 
-  /** 天色：清屏色 = 雾色（原版 Zone 雾色就是天色） */
+  // ---------------------------------------------------------------- 资源
+
+  /** 预读城市包二进制（读好后 synty.load / loadDecor 能同步拿到）；顺便等 effect 和贴图集 */
+  async preload(req: { bld?: string[]; decor?: string[]; proxy?: string[] }): Promise<void> {
+    // 别处（旧的 Boot）可能换过取数据的函数：每次预读都把这张表重新挂上
+    Synty.setLoader(syntyLoader)
+    const jobs: Promise<any>[] = [loadRenderRes()]
+    for (const dir of ['bld', 'decor', 'proxy'] as const) {
+      for (const n of new Set(req[dir] || [])) {
+        const key = dir + '/' + n
+        if (bins.has(key)) continue
+        jobs.push(loadRes<BufferAsset>('synty/' + key, BufferAsset).then(a => { if (a) bins.set(key, new Uint8Array(a.buffer())) }))
+      }
+    }
+    await Promise.all(jobs)
+  }
+
+  /** 这份二进制读过没有 */
+  hasBin(dir: 'bld' | 'decor' | 'proxy', name: string): boolean {
+    return bins.has(dir + '/' + name)
+  }
+
+  // ---------------------------------------------------------------- 相机、光照
+
+  /** 摆相机（原版 ApplyCamera：位置 + Quaternion(pitch, yaw, roll) + fov） */
+  setCamera(p: CameraPose) {
+    const o = this.pose
+    o.x = p.x; o.y = p.y; o.z = p.z; o.pitch = p.pitch; o.yaw = p.yaw; o.roll = p.roll; o.fov = p.fov
+    this.camNode.setPosition(p.x, p.y, -p.z)
+    this.camNode.setRotation(urhoQuat(p.pitch, p.yaw, p.roll))
+    this.cam.fov = p.fov
+  }
+
+  /** 原版 applyLighting(isNight)：天色 / 雾、烘焙光照、夜班整体压暗 + 头灯。已建的静态网格按新光照重烘（墙整栋重建） */
   setNight(night: boolean) {
-    const s = night ? SKY.night : SKY.day
-    this.cam.clearColor = new Color(s.fog[0] * 255, s.fog[1] * 255, s.fog[2] * 255, 255)
+    const changed = night !== this.night
+    this.night = night
+    this.applyLight(night ? LIGHT_NIGHT : LIGHT_DAY, changed)
+  }
+
+  /** 换一套光照参数（预览调参用；rebake = 已建的墙按新光照重烘） */
+  applyLight(rig: LightRig, rebake = true) {
+    setLightRig(rig)
+    const c = rig.clear, f = rig.fog
+    this.cam.clearColor = new Color(c[0] * 255, c[1] * 255, c[2] * 255, 255)
     const scene = director.getScene() as Scene | null
     const fog = scene?.globals?.fog
     if (fog) {
       fog.enabled = true
+      // 逐片元算雾：几百米的地面 / 马路长方体只有 4 个角点，逐顶点雾会把整块染成雾色
+      fog.accurate = true
       fog.type = renderer.scene.FogType.LINEAR
-      fog.fogColor = new Color(s.fog[0] * 255, s.fog[1] * 255, s.fog[2] * 255, 255)
-      fog.fogStart = s.start
-      fog.fogEnd = s.end
+      fog.fogColor = new Color(f[0] * 255, f[1] * 255, f[2] * 255, 255)
+      fog.fogStart = rig.fogStart
+      fog.fogEnd = rig.fogEnd
     }
+    applyRig(rig)
+    if (rebake) for (const [, v] of this.walls) v.rebuildAll()
   }
+
+  get light(): LightRig { return lightRig() }
+
+  /** 世界点 → 屏幕 CSS 像素（左上角原点）；在相机背后返回 null */
+  worldToScreen(x: number, y: number, z: number): { x: number; y: number } | null {
+    const canvas = game.canvas as HTMLCanvasElement | null
+    if (!canvas) return null
+    const rect = canvas.getBoundingClientRect()
+    const aspect = canvas.width / Math.max(1, canvas.height)
+    const s = projectToScreen(this.pose, aspect, x, y, z, this.cam.near)
+    if (!s) return null
+    return { x: rect.left + s.x * rect.width, y: rect.top + s.y * rect.height }
+  }
+
+  // ---------------------------------------------------------------- 格子楼
 
   attachSystems(collapse: CollapseSystem, debris: DebrisSystem) {
     this.collapse = new CollapseView(this.root, collapse)
@@ -76,19 +184,179 @@ export class World {
     }
   }
 
-  /** 摆相机（原版 ApplyCamera：位置 + Quaternion(pitch, yaw, roll) + fov） */
-  setCamera(p: CameraPose) {
-    this.camNode.setPosition(p.x, p.y, -p.z)
-    this.camNode.setRotation(urhoQuat(p.pitch, p.yaw, p.roll))
-    this.cam.fov = p.fov
+  /** 显示 / 隐藏（District 分帧建楼时先藏着建，建好再显示；藏着的楼 sync 不重建，留给 District 一块一块交） */
+  setWallVisible(w: Wall, on: boolean) {
+    let v = this.walls.get(w)
+    if (!v) {
+      if (on) { this.addWall(w); return }
+      v = new WallView(this.root, w, false)
+      this.walls.set(w, v)
+    }
+    v.setVisible(on)
   }
 
-  /** 每帧：重建脏墙块、摆塌落整块、合并碎渣 */
-  sync() {
+  rebuildWall(w: Wall) {
+    const v = this.walls.get(w)
+    if (v) v.rebuildAll()
+    else this.addWall(w)
+  }
+
+  /** （加的）District 的 applyChunk：外面已经建好的一块网格直接换上（还没有这栋的显示就先建个空的） */
+  applyChunk(w: Wall, mesh: ChunkMesh) {
+    let v = this.walls.get(w)
+    if (!v) {
+      v = new WallView(this.root, w, false)
+      this.walls.set(w, v)
+    }
+    v.applyChunks([mesh])
+  }
+
+  /** 按栋激活冻结：把这栋当前的显示留成静态外观（之后 setVisible / remove），格子墙本身从表里拿掉 */
+  freezeWall(w: Wall): Handle {
+    let v = this.walls.get(w)
+    if (!v) v = this.addWall(w)
+    // 冻结前把还没画的脏块画上
+    v.sync()
+    this.walls.delete(w)
+    const view = v
+    const h: NodeHandle = { kind: 'frozen', node: v.node, group: 'frozen', dispose: () => view.destroy() }
+    this.scene.adopt(h)
+    return h
+  }
+
+  // ---------------------------------------------------------------- 场景清单、城市包
+
+  loadScene(spec: SceneSpec, tag: string): SceneBuildStats {
+    return this.scene.loadScene(spec, tag)
+  }
+
+  unloadScene(tag: string) {
+    this.scene.unloadScene(tag)
+  }
+
+  placeSynty(p: SyntyPlace): Handle {
+    return this.scene.placeSynty(p)
+  }
+
+  placeMesh(mesh: MeshData, origin: { x: number; y: number; z: number }, textured: boolean, group?: string): Handle {
+    return this.scene.placeMesh(mesh, origin, textured, group)
+  }
+
+  /** （加的）整组显示 / 隐藏：placeSynty / placeMesh 的 group，和清单里同名的 group */
+  setGroupVisible(group: string, on: boolean) {
+    this.scene.setGroupVisible(group, on)
+  }
+
+  /** （加的）删掉一组 placeSynty / placeMesh 摆的东西（换单时清街边道具、室内家具） */
+  removeGroup(group: string) {
+    this.scene.removeGroup(group)
+  }
+
+  // ---------------------------------------------------------------- 程序模型
+
+  addModel(node: ModelNode, parent: 'world' | 'camera' = 'world'): Handle {
+    const m = new ModelInst(parent === 'camera' ? this.camNode : this.root, node)
+    this.models.add(m)
+    return m
+  }
+
+  updateModel(h: Handle, node: ModelNode) {
+    if (h instanceof ModelInst) h.update(node)
+  }
+
+  placeModel(h: Handle, pos: [number, number, number], quat?: [number, number, number, number] | null, scale?: [number, number, number] | null) {
+    if (h instanceof ModelInst) { h.placeAt(pos, quat, scale); return }
+    const nh = h as NodeHandle
+    if (!nh || !nh.node) return
+    nh.node.setPosition(pos[0], pos[1], -pos[2])
+    if (quat) nh.node.setRotation(quat[1] * -1, quat[2] * -1, quat[3], quat[0])
+    if (scale) nh.node.setScale(scale[0], scale[1], scale[2])
+  }
+
+  setVisible(h: Handle, on: boolean) {
+    if (!h) return
+    if (h instanceof ModelInst) { h.setVisible(on); return }
+    if (h.node) h.node.active = on
+  }
+
+  remove(h: Handle) {
+    if (!h) return
+    if (h instanceof ModelInst) { h.destroy(); this.models.delete(h); return }
+    this.scene.remove(h as NodeHandle)
+  }
+
+  /** 一次性的程序网格（≈ CustomGeometry，比如警示条）：世界坐标，按混合方式合成几份 */
+  addBuiltMesh(mesh: BuiltMesh, group = 'builtmesh'): Handle {
+    const n = new Node('built')
+    const owned: Mesh[] = []
+    for (const g of flattenModel({ name: 'built', position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1], mesh, children: [] })) {
+      const m = meshFromMerged(g.geo)
+      owned.push(m)
+      const c = new Node(g.blend)
+      c.setParent(n)
+      const r = c.addComponent(MeshRenderer)
+      r.mesh = m
+      r.material = getMaterial(g.blend)
+      r.shadowCastingMode = 0
+      r.receiveShadow = 0
+    }
+    const h: NodeHandle = { kind: 'builtmesh', node: n, group, owned }
+    this.scene.adopt(h)
+    return h
+  }
+
+  /** （加的）不动的程序模型整棵摊平成静态网格（场地标记、街道方块这类，比 addModel 省绘制次数） */
+  addStaticModel(node: ModelNode, group = 'static'): Handle {
+    const n = new Node('static_' + node.name)
+    const owned: Mesh[] = []
+    for (const g of flattenModel(node)) {
+      const m = meshFromMerged(g.geo)
+      owned.push(m)
+      const c = new Node(g.blend)
+      c.setParent(n)
+      const r = c.addComponent(MeshRenderer)
+      r.mesh = m
+      r.material = getMaterial(g.blend)
+      r.shadowCastingMode = 0
+      r.receiveShadow = 0
+    }
+    const h: NodeHandle = { kind: 'builtmesh', node: n, group, owned }
+    this.scene.adopt(h)
+    return h
+  }
+
+  // ---------------------------------------------------------------- 特效
+
+  drawFx(layer: string, list: readonly FxInst[]) {
+    this.fx.set(layer, list)
+  }
+
+  // ---------------------------------------------------------------- 每帧
+
+  /** 每帧：重建脏墙块、摆塌落整块、合并碎渣、合并特效 */
+  sync(_dt?: number) {
     const t0 = performance.now()
-    for (const [, v] of this.walls) v.sync()
+    for (const [, v] of this.walls) if (v.node.active) v.sync()
     this.rebuildMs = performance.now() - t0
     this.collapse?.sync()
     this.debris?.sync()
+    this.fx.sync(this.pose)
+  }
+
+  /** 性能统计（预览面板 / 汇报用） */
+  stats(): RenderStats {
+    const dev: any = director.root?.device
+    let wallDraws = 0, wallVerts = 0
+    for (const [, v] of this.walls) { const s = v.stats(); wallDraws += s.draws; wallVerts += s.verts }
+    const sc = this.scene.stats()
+    const fx = this.fx.stats()
+    const db = this.debris?.stats()
+    return {
+      drawCalls: dev?.numDrawCalls ?? 0, tris: dev?.numTris ?? 0,
+      walls: this.walls.size, wallDraws, wallVerts,
+      sceneDraws: sc.draws, sceneVerts: sc.verts, synty: sc.synty,
+      models: this.models.size, fxDraws: fx.draws, debrisDraws: db?.draws ?? 0,
+      collapse: this.collapse?.count ?? 0, materials: materialCount(), rebuildMs: this.rebuildMs,
+    }
   }
 }

@@ -6,7 +6,7 @@
 // （场景清单），三种都按各自的 key / 字段缓存成 Cocos 材质。
 //
 // 不够用就在这里加方法（写清楚原版出处），两边同步。
-import type { Wall } from './game/wall'
+import type { Wall, ChunkMesh } from './game/wall'
 import type { CameraPose } from './game/player'
 import type { SceneSpec } from './game/scene-spec'
 import type { ModelNode, BuiltMesh } from './game/art/meshkit'
@@ -89,4 +89,18 @@ export interface GameWorld {
   // ---------------------------------------------------------------- 每帧
   /** 主循环每帧最后调：重建脏墙块、摆塌落整块、合并碎渣、同步特效 */
   sync(dt: number): void
+
+  // ---------------------------------------------------------------- 渲染层加的（可选；NullWorld 不实现也行，调之前判断一下）
+  /**
+   * 按栋激活分帧建楼：District 每建好一块（wall.buildChunk 的返回）交过来（≈ 原版 District.lua 的建楼协程里逐块 Wall:BuildChunk）。
+   * 还没有这栋的显示会先建一个空的；setWallVisible(w, false) 期间 sync 不替它重建脏块，建好再 setWallVisible(w, true)。
+   * 现成的 DistrictHost 见 render/district-host.ts 的 makeDistrictHost(world)。
+   */
+  applyChunk?(w: Wall, mesh: ChunkMesh): void
+  /** 整组显示 / 隐藏：placeSynty / placeMesh / addBuiltMesh 的 group，加上场景清单里同名的 group（≈ 原版对父节点 SetEnabled） */
+  setGroupVisible?(group: string, on: boolean): void
+  /** 删掉一组 placeSynty / placeMesh 摆的东西（≈ 原版 Props.Clear / Interior.Reset 删掉 root 下的全部子节点） */
+  removeGroup?(group: string): void
+  /** 不会再动的程序模型整棵摊平成静态网格（场地标记、街道方块：比 addModel 省绘制次数）；返回句柄（setVisible / remove） */
+  addStaticModel?(node: ModelNode, group?: string): Handle
 }
