@@ -493,6 +493,37 @@ export const Flow = {
   noteToppleZone() { State.stats.toppleZone = (State.stats.toppleZone || 0) + 1; Records.version++ },
 
   // ------------------------------------------------------------------ 每帧
+  /**
+   * 工期和限时道具倒计时 ≈ main HandleUpdate 第 2663–2677 行。paused = 有弹窗（合同板、超时救援、从首页 / 暂停菜单进的工具棚…）时暂停；
+   * 局内直接开的工具棚不暂停。返回 reached（达标，已提示）/ offerOvertime（集成层弹超时救援，之后算弹窗）/ settleTimeout（集成层直接按超时收工）
+   */
+  tickContract(realDt: number, paused: boolean): 'reached' | 'offerOvertime' | 'settleTimeout' | undefined {
+    if (paused) return undefined
+    if (Contract.working()) Buffs.tick(realDt) // 限时道具倒计时（和工期一样，弹窗时暂停）
+    const ev = Contract.tick(realDt)
+    if (ev === 'reached' && Contract.special() !== 'training') {
+      hooks.toast('达标了！随时可以收工结算——多清运、早收工星更多', 'good', 3.0)
+      hooks.sfx('coin_ding')
+      return 'reached'
+    }
+    if (ev === 'timeout') return Flow.onTimeout() === 'offer' ? 'offerOvertime' : 'settleTimeout'
+    return undefined
+  },
+
+  /**
+   * 每帧一站式（规则这一半，≈ main HandleUpdate 里不碰场景的部分）：广告超时、首页补给牌跨零点、工期 / 道具倒计时、训练场、
+   * 每秒查成就称号、8 秒一存档。开箱（Crates.update，要玩家位置）集成层另调
+   */
+  frame(realDt: number, paused: boolean): { event?: 'reached' | 'offerOvertime' | 'settleTimeout'; achievements: AchieveDef[]; titles: string[] } {
+    AdService.update(realDt)
+    AdOffers.update(realDt)
+    const event = Flow.tickContract(realDt, paused)
+    Training.update(realDt)
+    const got = Flow.update(realDt)
+    State.tick(realDt)
+    return { event, ...got }
+  },
+
   /** 每帧（realDt）：计时器、每秒查一次成就和称号；返回新达成的（集成层弹提示） */
   update(realDt: number): { achievements: AchieveDef[]; titles: string[] } {
     upkeepToastT_ = Math.max(0, upkeepToastT_ - realDt)

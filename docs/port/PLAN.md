@@ -76,4 +76,4 @@ assets/scripts/
 
 ## 6. 原版问题记录（照搬，待用户决定）
 
-（暂无）
+- 【经济与规则】`Resume.ApplyWall`（Resume.lua 第 116 行）：存档位图比楼短时中途 `return gone`，不扣 `w.solid`、不标脏；正常存档不会触发（只有楼的蓝图变了才会）。`game/resume.ts` 照搬。

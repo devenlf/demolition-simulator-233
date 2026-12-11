@@ -236,5 +236,23 @@ assert.equal(Contract.timeLeft, t0 + 60, '加时沙漏：工期 +60 秒')
 const hud = Flow.contractHud()
 assert.equal(hud.title, '路边小平房')
 assert.equal(hud.met, false)
+
+// ---------------------------------------------------------------- 每帧：工期 / 道具倒计时、达标、超时（救援 / 直接收工）
+State.contracts = { shack: { stars: 1, best: 1, runs: 1 } }
+start('bungalow')
+Buffs.add('speed', 30)
+let f = Flow.frame(10, true)
+assert.equal(Buffs.remain('speed'), 30, '弹窗时暂停')
+f = Flow.frame(10, false)
+assert.equal(Buffs.remain('speed'), 20)
+assert.equal(f.event, undefined)
+Contract.measure = () => ({ total: 1000, gone: 900, mainTotal: 1000, mainGone: 900 })
+assert.equal(Flow.frame(0.1, false).event, 'reached')
+assert.equal(Flow.frame(0.1, false).event, undefined, '达标只报一次')
+Contract.measure = () => ({ total: 1000, gone: 100, mainTotal: 1000, mainGone: 100 })
+Contract.timeLeft = 0.05
+assert.equal(Flow.frame(0.1, false).event, 'offerOvertime', '没达标、救援能出')
+Contract.overtimeUsed = true
+assert.equal(Flow.frame(0.1, false).event, 'settleTimeout')
 setHooks({ toast: () => {}, logEvent: () => {}, float: () => {} })
-console.log('flow ok：工具栏直接买 / 金币不够 / 收回试用（对拍）/ 炸药许可 / 付耗材 / 炸药钱 / 压缩折现 / 进账 / 换单确认 / 首页背景（对拍）/ 每秒查成就称号')
+console.log('flow ok：工具栏直接买 / 金币不够 / 收回试用（对拍）/ 炸药许可 / 付耗材 / 炸药钱 / 压缩折现 / 进账 / 换单确认 / 首页背景（对拍）/ 每秒查成就称号 / 每帧工期与超时')
