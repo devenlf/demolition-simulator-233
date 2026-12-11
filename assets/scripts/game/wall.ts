@@ -1,5 +1,32 @@
-// ≈ 原版 scripts/Game/Wall.lua（施工中：先放 synty.ts 要用的类型）
+// ≈ 原版 scripts/Game/Wall.lua：可破坏结构（墙 / 整栋楼）。轴对齐格子网格（每格 cell 米，默认 CONFIG.CELL = 0.25），
+// 每格可以是不同材质；伤害、射线、失去支撑的判定（支撑力传播，见 solveSupport）、取上方、拆完重砌，
+// 以及按 8³ 分块生成网格数据（原版用 CustomGeometry 建，这里返回顶点数组给渲染层，见 buildChunk / ChunkMesh）。
+// 纯逻辑，不 import 'cc'；不建场景节点（原版 self.node 的位置 = 格子原点 (ox, oy, oz)，渲染层自己建）。
+//
+// ---------------- 0 基 / 1 基换算（重要） ----------------
+//   格子线性下标 i   Lua: 1 + x + nx*(y + ny*z)   →  TS: x + nx*(y + ny*z)（index(x, y, z)）
+//   hp               Lua: 表 hp[i]                →  TS: Float64Array hp[i]（双精度，和原版伤害算术逐位一致）
+//   cellb            Lua: 字符串 byte(cellb, i)    →  TS: Uint8Array cellb[i]（调色板号 ×4 + 色调 0–3；<4 = 蓝图里本来就没有）
+//   pal              Lua: 1 基表 pal[b >> 2]       →  TS: pal[b >> 2] 同样写法（pal[0] 占位为 null）
+//   mat[i]           Lua: 每格材质键表            →  TS: 不单存，matAt(i) 按 cellb 现查（建好后不会变，同原版）
+//   kinds / pieceOf  见 synty.ts 文件头（0 基；碎块号 0 基，-1 = 不在碎块里）
+//   anchors          Lua: 表 i → true / 2         →  TS: Map<0 基下标, 1 | 2>（1 = 原版 true：连着别的格；2 = 开局孤立的小装饰）
+//   attach[].i       Lua: 1 基                     →  TS: 0 基
+//   chunks           Lua: 1 基数组，ch.index 1 基  →  TS: 0 基数组，ch.index 0 基；块号 cx + ncx*(cy + ncy*cz)
+//   FACES / 面号 fi  Lua: 1–6                      →  TS: 0–5（FACES[0] = +x … FACES[5] = -z，顺序同原版）
+//   tone（色调）     两边都是 1 基（1..#tones），WallCellRef.tone 也是 1 基
+//   index() / Index  Lua 返回 1 基；TS 返回 0 基
+//
+// 原版里的 Yield.tick（分帧让出）去掉了；热点（支撑求解、分块网格）全用 TypedArray，不按格建对象。
+import { CONFIG } from './data/config'
+import * as Synty from './synty'
 import type { SyntyData } from './synty'
+import { MeshBuf, MeshData } from './geom'
+import { matDef, slotMaterial, keyBytes, MatSpec } from './mat'
+
+const C: number = CONFIG.CELL
+/** 分块边长（格）；原版 Wall.lua 第 11 行 */
+export const CHUNK = 8
 
 /** 蓝图里放一格：mat 为材质键，false / null = 这格挖空 */
 export type WallSetFn = (x: number, y: number, z: number, mat: string | false | null) => void
@@ -19,7 +46,7 @@ export interface WallDef {
   seed?: number
   contract?: boolean
   protected?: boolean
-  /** 格子边长（米，默认 CONFIG.CELL = 0.25） */
+  /** 格子边长（米，默认 CONFIG.CELL = 0.25；大楼 0.5 / 1） */
   cell?: number
   build?: (set: WallSetFn) => void
   /** 城市包外壳 */
@@ -28,3 +55,1185 @@ export interface WallDef {
   innerMat?: string
   [k: string]: any
 }
+
+/** 一个被打掉 / 掉落的格子（≈ 原版 WallCellRef；i 是 TS 加的 0 基下标，方便查表） */
+export interface WallCellRef {
+  x: number
+  y: number
+  z: number
+  /** 材质键 */
+  mat: string
+  /** 色调（1 基） */
+  tone: number
+  /** 0 基线性下标 */
+  i: number
+}
+
+/** 分块（8³ 格） */
+export interface WallChunk {
+  /** 0 基块号 = cx + ncx*(cy + ncy*cz) */
+  index: number
+  x0: number
+  y0: number
+  z0: number
+  /** 含 */
+  x1: number
+  y1: number
+  z1: number
+  /** 需要重建网格 */
+  dirty: boolean
+}
+
+/**
+ * 一块的网格数据（≈ 原版 BuildChunk / BuildChunkSkin 写进 CustomGeometry 的东西）。坐标相对墙的格子原点（米）。
+ * 三份都为 null = 这块空了（原版 node:SetEnabled(false)）。
+ *   solid：不透明格子面 / 断面，带顶点色（材质色调 × 开裂变暗）；groups 每段 = 原版一个子几何（一个材质槽）：
+ *          { start, count, slot, mat, tone, cracked, smooth, spec }，spec 是该槽的材质规格（粗糙度、金属度…）
+ *   alpha：半透明（玻璃），格式同 solid
+ *   skin ：城市包外壳三角形（贴图集 uv，无顶点色）；groups 每段一个碎块 { piece, start, count }
+ */
+export interface ChunkMesh {
+  chunk: WallChunk
+  solid: MeshData | null
+  alpha: MeshData | null
+  skin: MeshData | null
+}
+
+/** 射线命中：t 距离（米）、格子坐标、命中面法线 */
+export interface RayHit { t: number; x: number; y: number; z: number; nx: number; ny: number; nz: number }
+
+/** applyDamage 的结果（原版四个返回值：destroyed, damagedCount, blocked, 命中格材质） */
+export interface DamageResult {
+  /** 被打碎的格子（有外壳的楼含整块带下来的） */
+  destroyed: WallCellRef[]
+  /** 吃到伤害的格数 */
+  damaged: number
+  /** 有格子因工具不够硬被削弱 */
+  blocked: boolean
+  /** 直击格的材质（没有直击格 = 墙的默认材质） */
+  matKey: string
+}
+
+/** 跨楼支撑（District 挂上去的）：i 为 0 基格子下标 */
+export interface WallAttach { i: number; host: any; px: number; py: number; pz: number; dx: number; dy: number; dz: number }
+
+/** 六个方向：法线 n、面基点 base、切向 u / v（u × v = n，绕序朝外）≈ Wall.FACES（0 基） */
+export const FACES: { n: number[]; base: number[]; u: number[]; v: number[] }[] = [
+  { n: [1, 0, 0], base: [1, 0, 0], u: [0, 1, 0], v: [0, 0, 1] },
+  { n: [-1, 0, 0], base: [0, 0, 0], u: [0, 0, 1], v: [0, 1, 0] },
+  { n: [0, 1, 0], base: [0, 1, 0], u: [0, 0, 1], v: [1, 0, 0] },
+  { n: [0, -1, 0], base: [0, 0, 0], u: [1, 0, 0], v: [0, 0, 1] },
+  { n: [0, 0, 1], base: [0, 0, 1], u: [1, 0, 0], v: [0, 1, 0] },
+  { n: [0, 0, -1], base: [0, 0, 0], u: [0, 1, 0], v: [1, 0, 0] },
+]
+// 拍平的方向表（热点里用）
+const FN = new Int32Array(18), FB = new Int32Array(18), FU = new Int32Array(18), FV = new Int32Array(18)
+FACES.forEach((f, k) => {
+  for (let a = 0; a < 3; a++) { FN[k * 3 + a] = f.n[a]; FB[k * 3 + a] = f.base[a]; FU[k * 3 + a] = f.u[a]; FV[k * 3 + a] = f.v[a] }
+})
+
+/** 原版 Wall.lua 第 91–96 行 hash（64 位整数运算取低 32 位；Math.imul 结果相同） */
+function hash(n: number): number {
+  n = Math.imul(n, 2654435761) >>> 0
+  n = (n ^ (n >>> 15)) >>> 0
+  n = Math.imul(n, 2246822519) >>> 0
+  return (n ^ (n >>> 13)) >>> 0
+}
+
+/** 每种材质横走一格的支撑衰减（跨度按 0.25 米格子定；cs = 格子边长 / 0.25）≈ Wall.lua lossOf */
+export function lossOf(matKey: string, cs: number): number {
+  const def = matDef(matKey)
+  return Math.max(1, Math.ceil(CONFIG.Support.max * cs / (def.span || 8)))
+}
+
+// ---------------------------------------------------------------- 支撑求解的公用暂存（同步调用，不会重入）
+let val_ = new Uint8Array(0)
+const bucket_: Int32Array[] = []
+const blen_ = new Int32Array(256)
+function bpush(v: number, i: number): void {
+  let a = bucket_[v]
+  const n = blen_[v]
+  if (n >= a.length) {
+    const b = new Int32Array(a.length * 2)
+    b.set(a)
+    bucket_[v] = a = b
+  }
+  a[n] = i
+  blen_[v] = n + 1
+}
+
+const J_ = [0, 0, 0]
+const solidBuf_ = new MeshBuf({ color: true }, 4096, 6144)
+const alphaBuf_ = new MeshBuf({ color: true }, 1024, 1536)
+const skinBuf_ = new MeshBuf({ uv: true }, 4096, 4096)
+
+/** 分组中的一个材质槽（生成网格时用） */
+interface SlotGroup {
+  slot: number
+  mat: string
+  tone: number
+  cracked: boolean
+  smooth: boolean
+  spec: MatSpec
+  /** 面列表：fi, x, y, z, fi, x, y, z… */
+  list: number[]
+}
+
+export class Wall {
+  static FACES = FACES
+  static CHUNK = CHUNK
+
+  name: string
+  label: string
+  ox: number
+  oy: number
+  oz: number
+  nx: number
+  ny: number
+  nz: number
+  material: string
+  pattern: string | undefined
+  patterns: Record<string, string>
+  seed: number
+  contract: boolean
+  protected: boolean
+  /** 格子边长（米） */
+  cell: number
+  /** 边长 / 0.25 */
+  cs: number
+  /** 血量倍率（截面 cs²） */
+  hpMul: number
+  /** 碎渣倍率（体积 cs³） */
+  vol: number
+  rebuildTimer = -1
+  rebuildRow = -1
+  cleared = false
+  /** 按栋激活：属于哪个地块槽（District 用） */
+  district: any = null
+  /** 碎渣卖价系数（第三章按单压价，默认 1） */
+  incomeMul: number | undefined
+  /** 架空的楼：底层不算地面，靠 attach 挂在别的楼上 */
+  elevated: boolean | undefined
+  attach: WallAttach[] | undefined
+  attachProbe: ((a: WallAttach) => boolean) | undefined
+  attachChanged: boolean | undefined
+  _settling: boolean | undefined
+  _expanding = false
+
+  /** 每格血量（0 = 没了） */
+  hp: Float64Array
+  /** 每格 1 字节：蓝图材质（调色板号 ×4，0 = 本来就没有）+ 色调（低 2 位） */
+  cellb: Uint8Array
+  /** 这栋楼用到的材质（调色板，下标 1..63；pal[0] = null） */
+  pal: (string | null)[]
+  /** 蓝图实心格数 */
+  total: number
+  /** 现在还在的实心格数 */
+  solid = 0
+  ncx: number
+  ncy: number
+  ncz: number
+  chunks: WallChunk[]
+  /** 开局钉住的悬空格：0 基下标 → 1（连着别的格，四周打空了就松开）/ 2（开局就孤立的小装饰，一直钉着） */
+  anchors = new Map<number, number>()
+  /** 断面角点打乱幅度（米） */
+  jitter = 0
+  /** 城市包外壳（有外壳的楼按碎块掉落、断面打乱） */
+  skin: SyntyData | undefined
+  kinds: Uint8Array | undefined
+  pieceOf: Int32Array | undefined
+  /** 碎块 → 格子（CSR：pieceCells[pieceStart[p] .. pieceStart[p+1])，格子按下标从小到大） */
+  pieceStart: Int32Array | undefined
+  pieceCells: Int32Array | undefined
+  /** 块号 → 锚点落在这块里的碎块号列表 */
+  chunkPieces: number[][] | undefined
+  innerMat: string | undefined
+  /** 有没有楼梯（上不去楼的楼，承重规则放宽） */
+  hasStairs: boolean | undefined
+
+  // 调色板缓存（下标 = 调色板号）
+  private palHp = new Float64Array(64)
+  private palCrack = new Float64Array(64)
+  private palLoss = new Int32Array(64)
+  private palSlot = new Float64Array(64)
+  private palSlotSkin = new Float64Array(64)
+  private palAlpha = new Uint8Array(64)
+  private seenStamp: Int32Array | null = null
+  private seenGen = 0
+
+  constructor(def: WallDef) {
+    this.name = def.name
+    this.label = def.label ?? def.name
+    this.ox = def.origin.x; this.oy = def.origin.y; this.oz = def.origin.z
+    this.nx = def.nx; this.ny = def.ny; this.nz = def.nz
+    this.material = def.material || 'brick'
+    this.pattern = def.pattern
+    this.patterns = def.patterns || {}
+    this.seed = def.seed ?? 7
+    this.contract = !!def.contract
+    this.protected = !!def.protected
+    // 格子边长：城市包楼 0.25；大楼 0.5 / 1（M2）。cs = 边长 / 0.25；血量按截面 cs²，碎渣按体积 cs³
+    this.cell = def.cell ?? C
+    this.cs = this.cell / C
+    this.hpMul = this.cs * this.cs
+    this.vol = this.cs * this.cs * this.cs
+    this.incomeMul = undefined
+
+    const nx = this.nx, ny = this.ny, nz = this.nz
+    const n = nx * ny * nz
+    // 蓝图：先按 set 的顺序给材质临时编号，再按下标顺序重新编调色板（和原版“按格子顺序第一次出现”一致）
+    const base = new Uint16Array(n)
+    const tmpPal: string[] = ['']
+    const tmpIdx = new Map<string, number>()
+    if (def.build) {
+      def.build((x, y, z, matKey) => {
+        if (x >= 0 && y >= 0 && z >= 0 && x < nx && y < ny && z < nz) {
+          let k = 0
+          if (matKey) {
+            k = tmpIdx.get(matKey) || 0
+            if (!k) { k = tmpPal.length; tmpPal.push(matKey); tmpIdx.set(matKey, k) }
+          }
+          base[x + nx * (y + ny * z)] = k
+        }
+      })
+    } else {
+      tmpPal.push(this.material)
+      base.fill(1)
+    }
+    const remap = new Int32Array(tmpPal.length)
+    const pal: (string | null)[] = [null]
+    const cellb = new Uint8Array(n)
+    let total = 0
+    let x = 0, y = 0, z = 0
+    for (let i = 0; i < n; i++) {
+      const m = base[i]
+      if (m) {
+        total++
+        let k = remap[m]
+        if (!k) {
+          k = pal.length
+          if (k > 63) throw new Error('一栋楼最多 63 种材质')
+          pal.push(tmpPal[m])
+          remap[m] = k
+        }
+        const t = this.toneFor(x, y, z, tmpPal[m])
+        cellb[i] = k * 4 + (t - 1) % 4
+      }
+      if (++x === nx) { x = 0; if (++y === ny) { y = 0; z++ } }
+    }
+    this.cellb = cellb
+    this.pal = pal
+    this.total = total
+    this.solid = 0
+    this.hp = new Float64Array(n)
+    this.refreshPalette()
+
+    this.ncx = Math.ceil(nx / CHUNK)
+    this.ncy = Math.ceil(ny / CHUNK)
+    this.ncz = Math.ceil(nz / CHUNK)
+    this.chunks = []
+    for (let cz = 0; cz < this.ncz; cz++) {
+      for (let cy = 0; cy < this.ncy; cy++) {
+        for (let cx = 0; cx < this.ncx; cx++) {
+          this.chunks.push({
+            index: this.chunks.length,
+            x0: cx * CHUNK, y0: cy * CHUNK, z0: cz * CHUNK,
+            x1: Math.min((cx + 1) * CHUNK, nx) - 1,
+            y1: Math.min((cy + 1) * CHUNK, ny) - 1,
+            z1: Math.min((cz + 1) * CHUNK, nz) - 1,
+            dirty: true,
+          })
+        }
+      }
+    }
+    if (def.skin) {
+      const d = def.skin
+      this.skin = d
+      this.kinds = d.kinds
+      this.pieceOf = d.pieceOf
+      this.jitter = def.jitter ?? 0
+      this.innerMat = def.innerMat
+      this.hasStairs = d.kinds.indexOf(Synty.K_STAIR) >= 0
+      const np = d.pieceAnchor.length
+      const po = d.pieceOf
+      const start = new Int32Array(np + 1)
+      for (let i = 0; i < po.length; i++) if (po[i] >= 0) start[po[i] + 1]++
+      for (let p = 0; p < np; p++) start[p + 1] += start[p]
+      const cells = new Int32Array(start[np])
+      const fill = start.slice(0, np)
+      for (let i = 0; i < po.length; i++) if (po[i] >= 0) cells[fill[po[i]]++] = i
+      this.pieceStart = start
+      this.pieceCells = cells
+      const cp: number[][] = []
+      for (let p = 0; p < np; p++) {
+        const a = d.pieceAnchor[p]
+        const ax = a % nx, ay = Math.floor(a / nx) % ny, az = Math.floor(a / (nx * ny))
+        const ci = (ax >> 3) + this.ncx * ((ay >> 3) + this.ncy * (az >> 3))
+        ;(cp[ci] || (cp[ci] = [])).push(p)
+      }
+      this.chunkPieces = cp
+      this.seenStamp = new Int32Array(np)
+    }
+    this.fill(this.ny)
+  }
+
+  /** 按调色板重算血量、裂纹阈值、支撑衰减、分组槽号（CONFIG.Materials 改过时可再调） */
+  refreshPalette(): void {
+    for (let k = 1; k < this.pal.length; k++) {
+      const m = this.pal[k]!
+      const def = CONFIG.Materials[m] || matDef(m)
+      this.palHp[k] = def.hp * this.hpMul
+      this.palCrack[k] = def.hp * this.hpMul * CONFIG.CRACK_RATIO
+      this.palLoss[k] = lossOf(m, this.cs)
+      const kb = keyBytes(m)
+      this.palSlot[k] = (kb.len * 1000 + kb.first) * 100
+      this.palSlotSkin[k] = (kb.len * 1000 + kb.first + kb.last * 7) * 100
+      this.palAlpha[k] = def.alpha ? 1 : 0
+    }
+  }
+
+  // ---------------------------------------------------------------- 查表
+
+  /** 0 基线性下标（原版 Index 返回 1 基） */
+  index(x: number, y: number, z: number): number {
+    return x + this.nx * (y + this.ny * z)
+  }
+
+  /** 这一格的材质键（原版 self.mat[i]：蓝图材质，蓝图里没有的格子 = 墙的默认材质） */
+  matAt(i: number): string {
+    const b = this.cellb[i]
+    return b >= 4 ? this.pal[b >> 2]! : this.material
+  }
+
+  /** 蓝图里这一格是不是实心的（不管现在拆没拆）≈ InBlueprint */
+  inBlueprint(i: number): boolean {
+    return this.cellb[i] >= 4
+  }
+
+  /** 蓝图里这一格的材质（本来就没有返回 null）≈ BaseMat */
+  baseMat(i: number): string | null {
+    const b = this.cellb[i]
+    return b >= 4 ? this.pal[b >> 2] : null
+  }
+
+  /** 这一格的色调（1 基）≈ Tone */
+  tone(i: number): number {
+    return (this.cellb[i] & 3) + 1
+  }
+
+  /** 总格数（含空气）≈ CellCount */
+  cellCount(): number {
+    return this.cellb.length
+  }
+
+  private ref(i: number, x: number, y: number, z: number): WallCellRef {
+    const b = this.cellb[i]
+    return { x, y, z, mat: b >= 4 ? this.pal[b >> 2]! : this.material, tone: (b & 3) + 1, i }
+  }
+
+  /** 色调（1 基）：按花纹（brick / plank / floor / block / sheet / concrete / solid）分块再哈希 ≈ ToneFor */
+  toneFor(x: number, y: number, z: number, matKey: string): number {
+    const def = matDef(matKey)
+    const ntones = def.tones.length
+    const pattern = this.patterns[matKey] || this.pattern || def.pattern || 'brick'
+    const a = x + z
+    const fl = Math.floor
+    let id: number
+    if (pattern === 'plank') {
+      id = y * 31 + fl(a / 10)
+    } else if (pattern === 'floor') {          // 楼板：沿 X 铺的木板
+      id = z * 37 + fl(x / 12) + y * 101
+    } else if (pattern === 'block') {
+      const row = fl(y / 2)
+      const off = (row % 2 === 1) ? 1 : 0
+      id = row * 97 + fl((a + off) / 3)
+    } else if (pattern === 'sheet') {          // 瓦楞铁皮：竖条纹
+      return fl(a % ntones) + 1
+    } else if (pattern === 'concrete') {       // 大块模板浇筑
+      id = fl(a / 6) * 7 + fl(y / 5) * 13 + fl(x / 6) * 3
+    } else if (pattern === 'solid') {
+      id = fl(a / 4) + fl(y / 4) * 5
+    } else {                                   // brick：两格一块，隔行错半块
+      id = y * 131 + fl((a + (y % 2)) / 2)
+    }
+    return (hash(id + this.seed * 7919 + keyBytes(matKey).len * 13) % ntones) + 1
+  }
+
+  /** 按蓝图填满前 rows 行（rows = ny 即整栋）≈ Fill */
+  fill(rows: number): void {
+    const nx = this.nx, ny = this.ny, n = this.cellb.length
+    const cb = this.cellb, hp = this.hp, palHp = this.palHp
+    let solid = 0
+    let x = 0, y = 0
+    for (let i = 0; i < n; i++) {
+      const b = cb[i]
+      if (b >= 4 && y < rows) {
+        hp[i] = palHp[b >> 2]
+        solid++
+      } else {
+        hp[i] = 0
+      }
+      if (++x === nx) { x = 0; if (++y === ny) y = 0 }
+    }
+    this.solid = solid
+    this.markAllDirty()
+  }
+
+  isSolid(x: number, y: number, z: number): boolean {
+    if (x < 0 || y < 0 || z < 0 || x >= this.nx || y >= this.ny || z >= this.nz) return false
+    return this.hp[x + this.nx * (y + this.ny * z)] > 0
+  }
+
+  /** 世界坐标这一点所在的格子是不是实心的 ≈ SolidAt */
+  solidAt(wx: number, wy: number, wz: number): boolean {
+    const c = this.cell
+    const x = Math.floor((wx - this.ox) / c)
+    const y = Math.floor((wy - this.oy) / c)
+    const z = Math.floor((wz - this.oz) / c)
+    if (x < 0 || y < 0 || z < 0 || x >= this.nx || y >= this.ny || z >= this.nz) return false
+    return this.hp[x + this.nx * (y + this.ny * z)] > 0
+  }
+
+  /** 世界坐标点是否在实心格子里 ≈ IsSolidAt */
+  isSolidAt(wx: number, wy: number, wz: number): boolean {
+    const lx = wx - this.ox, ly = wy - this.oy, lz = wz - this.oz
+    if (lx < 0 || ly < 0 || lz < 0) return false
+    return this.isSolid(Math.floor(lx / this.cell), Math.floor(ly / this.cell), Math.floor(lz / this.cell))
+  }
+
+  /** 格子中心（世界坐标）≈ CellCenter；out 可传入复用 */
+  cellCenter(x: number, y: number, z: number, out: { x: number; y: number; z: number } = { x: 0, y: 0, z: 0 }): { x: number; y: number; z: number } {
+    out.x = this.ox + (x + 0.5) * this.cell
+    out.y = this.oy + (y + 0.5) * this.cell
+    out.z = this.oz + (z + 0.5) * this.cell
+    return out
+  }
+
+  /** 有外壳的楼：这个邻格方向要不要画断面（被打掉的格子，或楼里的房间）≈ CrossVisible */
+  crossVisible(ax: number, ay: number, az: number): boolean {
+    if (ax < 0 || ay < 0 || az < 0 || ax >= this.nx || ay >= this.ny || az >= this.nz) return false
+    const j = ax + this.nx * (ay + this.ny * az)
+    if (this.hp[j] > 0) return false
+    if (this.cellb[j] >= 4) return true
+    return this.kinds !== undefined && Synty.isRoomAir(this.kinds[j])
+  }
+
+  /** 碎块分组用的键（同一碎块的格子一定落在同一组）≈ GroupKey */
+  groupKey(c: { x: number; y: number; z: number }, B: number): number {
+    if (this.pieceOf && this.skin) {
+      const p = this.pieceOf[c.x + this.nx * (c.y + this.ny * c.z)]
+      if (p >= 0) {
+        const a0 = this.skin.pieceAnchor[p]
+        const x = a0 % this.nx, y = Math.floor(a0 / this.nx) % this.ny, z = Math.floor(a0 / (this.nx * this.ny))
+        return Math.floor(x / B) + 64 * (Math.floor(y / B) + 64 * Math.floor(z / B))
+      }
+    }
+    return Math.floor(c.x / B) + 64 * (Math.floor(c.y / B) + 64 * Math.floor(c.z / B))
+  }
+
+  // ---------------------------------------------------------------- 脏块
+
+  private markChunk(cx: number, cy: number, cz: number): void {
+    if (cx < 0 || cy < 0 || cz < 0 || cx >= this.ncx || cy >= this.ncy || cz >= this.ncz) return
+    this.chunks[cx + this.ncx * (cy + this.ncy * cz)].dirty = true
+  }
+
+  /** 这一格变了：所在块要重建，贴着块边时邻块也要（邻块的面朝向它）≈ MarkDirty */
+  markDirty(x: number, y: number, z: number): void {
+    const cx = x >> 3, cy = y >> 3, cz = z >> 3
+    this.markChunk(cx, cy, cz)
+    const rx = x & 7, ry = y & 7, rz = z & 7
+    if (rx === 0) this.markChunk(cx - 1, cy, cz); else if (rx === CHUNK - 1) this.markChunk(cx + 1, cy, cz)
+    if (ry === 0) this.markChunk(cx, cy - 1, cz); else if (ry === CHUNK - 1) this.markChunk(cx, cy + 1, cz)
+    if (rz === 0) this.markChunk(cx, cy, cz - 1); else if (rz === CHUNK - 1) this.markChunk(cx, cy, cz + 1)
+  }
+
+  /** 全部块标脏（原版好几处直接 for ch in chunks do ch.dirty = true） */
+  markAllDirty(): void {
+    for (const ch of this.chunks) ch.dirty = true
+  }
+
+  // ---------------------------------------------------------------- 碎块、钉子
+
+  /** 有外壳的楼：一格掉了，它所在的碎块整块掉（追加到 list 末尾）≈ ExpandPieces */
+  expandPieces(list: WallCellRef[]): WallCellRef[] {
+    const pieceOf = this.pieceOf, start = this.pieceStart, cells = this.pieceCells
+    if (!pieceOf || !start || !cells || !this.seenStamp) return list
+    const hp = this.hp, nx = this.nx, ny = this.ny
+    const seen = this.seenStamp
+    const gen = ++this.seenGen
+    const n = list.length
+    for (let k = 0; k < n; k++) {
+      const c = list[k]
+      const p = pieceOf[c.x + nx * (c.y + ny * c.z)]
+      if (p >= 0 && seen[p] !== gen) {
+        seen[p] = gen
+        for (let q = start[p]; q < start[p + 1]; q++) {
+          const j = cells[q]
+          if (hp[j] > 0) {
+            hp[j] = 0
+            this.solid--
+            const x = j % nx, y = Math.floor(j / nx) % ny, z = Math.floor(j / (nx * ny))
+            list.push(this.ref(j, x, y, z))
+            this.markDirty(x, y, z)
+          }
+        }
+      }
+    }
+    return list
+  }
+
+  private hasSolidNeighbor(i: number): boolean {
+    const nx = this.nx, ny = this.ny, nz = this.nz, hp = this.hp, nxy = nx * ny
+    const x = i % nx, y = Math.floor(i / nx) % ny, z = Math.floor(i / nxy)
+    return (x > 0 && hp[i - 1] > 0) || (x < nx - 1 && hp[i + 1] > 0)
+      || (y > 0 && hp[i - nx] > 0) || (y < ny - 1 && hp[i + nx] > 0)
+      || (z > 0 && hp[i - nxy] > 0) || (z < nz - 1 && hp[i + nxy] > 0)
+  }
+
+  /** 开局：失去支撑的装饰件（屋顶广告牌、挑出的雨棚等）钉住，算作有支撑；返回钉住的格子数 ≈ AnchorLoose */
+  anchorLoose(): number {
+    const loose = this.solveSupport()
+    // 钉子不往外传支撑：钉完再算一遍，新冒出来的悬空格也钉上（最多几轮）
+    for (let r = 0; r < 3; r++) {
+      if (loose.length === 0) break
+      for (const c of loose) if (!this.anchors.has(c.i)) this.anchors.set(c.i, 1)
+      const more = this.solveSupport()
+      if (more.length === 0) break
+      for (const c of more) loose.push(c)
+    }
+    for (const c of loose) {
+      // 1：连着别的格（四周打空了就松开）；2：开局就孤零零的小装饰，一直钉着
+      this.anchors.set(c.i, this.hasSolidNeighbor(c.i) ? 1 : 2)
+    }
+    if (loose.length > 0) this.fill(this.ny)
+    return loose.length
+  }
+
+  // ---------------------------------------------------------------- 射线、伤害
+
+  /** 射线检测（世界坐标，d 为单位向量）；没打中返回 null ≈ Raycast */
+  raycast(o: { x: number; y: number; z: number }, d: { x: number; y: number; z: number }, maxDist: number): RayHit | null {
+    const lx = o.x - this.ox, ly = o.y - this.oy, lz = o.z - this.oz
+    const dx = d.x, dy = d.y, dz = d.z
+    const cell = this.cell
+    const sx = this.nx * cell, sy = this.ny * cell, sz = this.nz * cell
+    let tmin = 0.0, tmax = maxDist
+    let enterAxis = 0
+    const slab = (oc: number, dc: number, size: number, axis: number): boolean => {
+      if (Math.abs(dc) < 1e-9) return !(oc < 0 || oc > size)
+      let t1 = (0 - oc) / dc, t2 = (size - oc) / dc
+      if (t1 > t2) { const s = t1; t1 = t2; t2 = s }
+      if (t1 > tmin) { tmin = t1; enterAxis = axis }
+      if (t2 < tmax) tmax = t2
+      return tmin <= tmax
+    }
+    if (!slab(lx, dx, sx, 1)) return null
+    if (!slab(ly, dy, sy, 2)) return null
+    if (!slab(lz, dz, sz, 3)) return null
+    let t = tmin
+    const px = lx + dx * (t + 1e-5), py = ly + dy * (t + 1e-5), pz = lz + dz * (t + 1e-5)
+    let ix = Math.min(Math.max(Math.floor(px / cell), 0), this.nx - 1)
+    let iy = Math.min(Math.max(Math.floor(py / cell), 0), this.ny - 1)
+    let iz = Math.min(Math.max(Math.floor(pz / cell), 0), this.nz - 1)
+    const stepX = dx > 0 ? 1 : -1
+    const stepY = dy > 0 ? 1 : -1
+    const stepZ = dz > 0 ? 1 : -1
+    const huge = Infinity
+    let tMaxX = Math.abs(dx) > 1e-9 ? (((ix + (stepX > 0 ? 1 : 0)) * cell - lx) / dx) : huge
+    let tMaxY = Math.abs(dy) > 1e-9 ? (((iy + (stepY > 0 ? 1 : 0)) * cell - ly) / dy) : huge
+    let tMaxZ = Math.abs(dz) > 1e-9 ? (((iz + (stepZ > 0 ? 1 : 0)) * cell - lz) / dz) : huge
+    const tDX = Math.abs(dx) > 1e-9 ? (cell / Math.abs(dx)) : huge
+    const tDY = Math.abs(dy) > 1e-9 ? (cell / Math.abs(dy)) : huge
+    const tDZ = Math.abs(dz) > 1e-9 ? (cell / Math.abs(dz)) : huge
+    let nxv = 0, nyv = 0, nzv = 0
+    if (enterAxis === 1) nxv = -stepX; else if (enterAxis === 2) nyv = -stepY; else if (enterAxis === 3) nzv = -stepZ
+    for (let k = 0; k < 1024; k++) {
+      if (this.isSolid(ix, iy, iz)) return { t, x: ix, y: iy, z: iz, nx: nxv, ny: nyv, nz: nzv }
+      if (tMaxX < tMaxY && tMaxX < tMaxZ) {
+        t = tMaxX; tMaxX = tMaxX + tDX; ix = ix + stepX
+        nxv = -stepX; nyv = 0; nzv = 0
+      } else if (tMaxY < tMaxZ) {
+        t = tMaxY; tMaxY = tMaxY + tDY; iy = iy + stepY
+        nxv = 0; nyv = -stepY; nzv = 0
+      } else {
+        t = tMaxZ; tMaxZ = tMaxZ + tDZ; iz = iz + stepZ
+        nxv = 0; nyv = 0; nzv = -stepZ
+      }
+      if (t > maxDist) return null
+      if (ix < 0 || iy < 0 || iz < 0 || ix >= this.nx || iy >= this.ny || iz >= this.nz) return null
+    }
+    return null
+  }
+
+  /**
+   * 按球形范围造成伤害 ≈ ApplyDamage。cx/cy/cz 世界坐标中心；hitX/Y/Z 是直接命中的格子（一定吃满伤害；不传表示没有直击格）。
+   * power 低于材质硬度时伤害 × WEAK_MUL（blocked = true）；bonus：对特定材质键的伤害倍率。
+   */
+  applyDamage(cx: number, cy: number, cz: number, radius: number, damage: number, power: number,
+    hitX?: number | null, hitY?: number | null, hitZ?: number | null, bonus?: Record<string, number> | null): DamageResult {
+    const destroyed: WallCellRef[] = []
+    let damaged = 0
+    let blocked = false
+    const cell = this.cell
+    const r = Math.max(radius, 0.001)
+    const lx = cx - this.ox, ly = cy - this.oy, lz = cz - this.oz
+    const x0 = Math.max(Math.floor((lx - r) / cell), 0), x1 = Math.min(Math.floor((lx + r) / cell), this.nx - 1)
+    const y0 = Math.max(Math.floor((ly - r) / cell), 0), y1 = Math.min(Math.floor((ly + r) / cell), this.ny - 1)
+    const z0 = Math.max(Math.floor((lz - r) / cell), 0), z1 = Math.min(Math.floor((lz + r) / cell), this.nz - 1)
+    const hasHit = hitX != null && hitY != null && hitZ != null
+    let hitMat = this.material
+    if (hasHit) hitMat = this.matAt(this.index(hitX!, hitY!, hitZ!))
+    const hp = this.hp, cb = this.cellb, nx = this.nx, ny = this.ny
+    const WEAK = CONFIG.WEAK_MUL
+    const hitCell = (x: number, y: number, z: number, dmg: number) => {
+      const i = x + nx * (y + ny * z)
+      let h = hp[i]
+      if (!(h > 0)) return
+      const k = cb[i] >> 2
+      const m = this.pal[k]!
+      const def = CONFIG.Materials[m]
+      if (bonus && bonus[m]) dmg = dmg * bonus[m]
+      if (power < def.hardness) {
+        dmg = dmg * WEAK
+        blocked = true
+      }
+      const before = h
+      h = h - dmg
+      damaged++
+      if (h <= 0.001) {
+        hp[i] = 0
+        this.solid--
+        destroyed.push(this.ref(i, x, y, z))
+        this.markDirty(x, y, z)
+      } else {
+        hp[i] = h
+        const crack = this.palCrack[k]
+        if (before >= crack && h < crack) this.markDirty(x, y, z)
+      }
+    }
+    if (hasHit) hitCell(hitX!, hitY!, hitZ!, damage)
+    if (radius > 0.001) {
+      for (let z = z0; z <= z1; z++) {
+        for (let y = y0; y <= y1; y++) {
+          for (let x = x0; x <= x1; x++) {
+            if (!(x === hitX && y === hitY && z === hitZ)) {
+              const ccx = (x + 0.5) * cell - lx, ccy = (y + 0.5) * cell - ly, ccz = (z + 0.5) * cell - lz
+              const d = Math.sqrt(ccx * ccx + ccy * ccy + ccz * ccz)
+              if (d <= r) hitCell(x, y, z, damage * (1.0 - 0.5 * d / r))
+            }
+          }
+        }
+      }
+    }
+    if (this.pieceOf && destroyed.length > 0) this.expandPieces(destroyed)
+    return { destroyed, damaged, blocked, matKey: hitMat }
+  }
+
+  // ---------------------------------------------------------------- 支撑
+
+  /**
+   * 支撑力传播 ≈ SolveSupport：贴地格子满值（Support.max）；往上传不衰减；横向按被支撑格子的材质衰减（lossOf）；
+   * 往下挂衰减 hangLoss。挂在别的楼上的格子（attach，探针说对面还在）满值；开局钉住的悬空装饰只保住自己、不往外传。
+   * 传不到（支撑力归零）的格子从网格移除并返回，交给坍塌系统；有外壳的楼按碎块整块掉，多拿掉的格子再算一两轮。
+   * 返回顺序：先按 z、y、x 扫出的悬空格，再是碎块带下来的格子（同原版；碎块里的格子按下标从小到大，原版是 pairs 顺序）。
+   */
+  solveSupport(): WallCellRef[] {
+    const nx = this.nx, ny = this.ny, nz = this.nz
+    const hp = this.hp, cb = this.cellb, loss = this.palLoss
+    const MAX: number = CONFIG.Support.max
+    const HANG: number = CONFIG.Support.hangLoss
+    const nxy = nx * ny
+    const n = nxy * nz
+    if (val_.length < n) val_ = new Uint8Array(Math.max(n, val_.length * 2))
+    const val = val_
+    val.fill(0, 0, n)
+    for (let v = 0; v <= MAX; v++) {
+      if (!bucket_[v]) bucket_[v] = new Int32Array(1024)
+      blen_[v] = 0
+    }
+    // 贴地的一层满支撑；架空的楼（连廊、桥面、站在裙楼上的塔楼）底层不算地面
+    if (!this.elevated) {
+      for (let z = 0; z < nz; z++) {
+        for (let x = 0; x < nx; x++) {
+          const i = x + nxy * z
+          if (hp[i] > 0) { val[i] = MAX; bpush(MAX, i) }
+        }
+      }
+    }
+    // 挂在别的楼上的格子：对面那栋这里还在，就给满支撑（跨楼支撑，M4）
+    if (this.attach) {
+      const probe = this.attachProbe
+      for (const a of this.attach) {
+        const i = a.i
+        if (hp[i] > 0 && !val[i] && (!probe || probe(a))) { val[i] = MAX; bpush(MAX, i) }
+      }
+    }
+    // 开局钉住的悬空装饰：只保住自己，不往外传支撑；四周都空了的钉子松开，跟着掉
+    for (const [i, kind] of this.anchors) {
+      if (hp[i] > 0 && !val[i]) {
+        if (this.hasSolidNeighbor(i) || kind === 2) val[i] = MAX
+        else this.anchors.delete(i)
+      }
+    }
+    for (let v = MAX; v >= 1; v--) {
+      let k = 0
+      while (k < blen_[v]) {
+        const i = bucket_[v][k++]
+        if (val[i] !== v) continue
+        const x = i % nx
+        const y = ((i / nx) | 0) % ny
+        const z = (i / nxy) | 0
+        // 往上：不衰减（同一层继续处理）
+        if (y < ny - 1) {
+          const j = i + nx
+          if (hp[j] > 0 && val[j] < v) { val[j] = v; bpush(v, j) }
+        }
+        // 往下挂
+        if (y > 0 && v > HANG) {
+          const j = i - nx
+          const nv = v - HANG
+          if (hp[j] > 0 && val[j] < nv) { val[j] = nv; bpush(nv, j) }
+        }
+        // 横向四邻
+        if (x > 0) {
+          const j = i - 1
+          if (hp[j] > 0) { const nv = v - loss[cb[j] >> 2]; if (nv > 0 && val[j] < nv) { val[j] = nv; bpush(nv, j) } }
+        }
+        if (x < nx - 1) {
+          const j = i + 1
+          if (hp[j] > 0) { const nv = v - loss[cb[j] >> 2]; if (nv > 0 && val[j] < nv) { val[j] = nv; bpush(nv, j) } }
+        }
+        if (z > 0) {
+          const j = i - nxy
+          if (hp[j] > 0) { const nv = v - loss[cb[j] >> 2]; if (nv > 0 && val[j] < nv) { val[j] = nv; bpush(nv, j) } }
+        }
+        if (z < nz - 1) {
+          const j = i + nxy
+          if (hp[j] > 0) { const nv = v - loss[cb[j] >> 2]; if (nv > 0 && val[j] < nv) { val[j] = nv; bpush(nv, j) } }
+        }
+      }
+    }
+    const out: WallCellRef[] = []
+    const y0 = this.elevated ? 0 : 1
+    for (let z = 0; z < nz; z++) {
+      for (let y = y0; y < ny; y++) {
+        let i = nx * (y + ny * z)
+        for (let x = 0; x < nx; x++, i++) {
+          if (hp[i] > 0 && !val[i]) {
+            hp[i] = 0
+            this.solid--
+            out.push(this.ref(i, x, y, z))
+            this.markDirty(x, y, z)
+          }
+        }
+      }
+    }
+    if (this.pieceOf && out.length > 0 && !this._expanding) {
+      // 碎块整块掉；多拿掉的格子可能让别处也失去支撑，再算一两轮
+      const n0 = out.length
+      this.expandPieces(out)
+      if (out.length > n0) {
+        this._expanding = true
+        for (let r = 0; r < 2; r++) {
+          const more = this.solveSupport()
+          if (more.length === 0) break
+          for (const c of more) out.push(c)
+          const n1 = out.length
+          this.expandPieces(out)
+          if (out.length === n1) break
+        }
+        this._expanding = false
+      }
+    }
+    return out
+  }
+
+  /** 兼容旧名 ≈ DetachFloating */
+  detachFloating(): WallCellRef[] {
+    return this.solveSupport()
+  }
+
+  // ---------------------------------------------------------------- 批量移除、统计
+
+  /** 剩余格子全部移除（拆完收尾）≈ CrumbleAll */
+  crumbleAll(): WallCellRef[] {
+    const out: WallCellRef[] = []
+    const nx = this.nx, ny = this.ny, n = this.cellb.length, hp = this.hp
+    let x = 0, y = 0, z = 0
+    for (let i = 0; i < n; i++) {
+      if (hp[i] > 0) {
+        hp[i] = 0
+        out.push(this.ref(i, x, y, z))
+      }
+      if (++x === nx) { x = 0; if (++y === ny) { y = 0; z++ } }
+    }
+    this.solid = 0
+    this.markAllDirty()
+    return out
+  }
+
+  /** 世界坐标框内的格子全部打掉（测试 / 截图用），按碎块扩展 ≈ DestroyBox */
+  destroyBox(wx0: number, wy0: number, wz0: number, wx1: number, wy1: number, wz1: number): WallCellRef[] {
+    const out: WallCellRef[] = []
+    const c = this.cell
+    const x0 = Math.max(Math.floor((wx0 - this.ox) / c), 0), x1 = Math.min(Math.floor((wx1 - this.ox) / c), this.nx - 1)
+    const y0 = Math.max(Math.floor((wy0 - this.oy) / c), 0), y1 = Math.min(Math.floor((wy1 - this.oy) / c), this.ny - 1)
+    const z0 = Math.max(Math.floor((wz0 - this.oz) / c), 0), z1 = Math.min(Math.floor((wz1 - this.oz) / c), this.nz - 1)
+    for (let z = z0; z <= z1; z++) {
+      for (let y = y0; y <= y1; y++) {
+        for (let x = x0; x <= x1; x++) {
+          const i = x + this.nx * (y + this.ny * z)
+          if (this.hp[i] > 0) {
+            this.hp[i] = 0
+            this.solid--
+            out.push(this.ref(i, x, y, z))
+            this.markDirty(x, y, z)
+          }
+        }
+      }
+    }
+    if (out.length > 0) this.expandPieces(out)
+    return out
+  }
+
+  /** 第 y0 层及以上的格子全部移出网格（烟囱 / 水塔整体倾倒用）≈ TakeAbove */
+  takeAbove(y0: number): WallCellRef[] {
+    const out: WallCellRef[] = []
+    for (let z = 0; z < this.nz; z++) {
+      for (let y = Math.max(y0, 0); y < this.ny; y++) {
+        for (let x = 0; x < this.nx; x++) {
+          const i = x + this.nx * (y + this.ny * z)
+          if (this.hp[i] > 0) {
+            this.hp[i] = 0
+            this.solid--
+            out.push(this.ref(i, x, y, z))
+            this.markDirty(x, y, z)
+          }
+        }
+      }
+    }
+    return out
+  }
+
+  /** 某一层剩余格子数与重心（格子坐标）≈ LayerStats */
+  layerStats(y: number): { n: number; cx: number; cz: number } {
+    let n = 0, sx = 0, sz = 0
+    for (let z = 0; z < this.nz; z++) {
+      for (let x = 0; x < this.nx; x++) {
+        if (this.hp[x + this.nx * (y + this.ny * z)] > 0) {
+          n++
+          sx += x + 0.5
+          sz += z + 0.5
+        }
+      }
+    }
+    if (n > 0) return { n, cx: sx / n, cz: sz / n }
+    return { n: 0, cx: 0, cz: 0 }
+  }
+
+  /** 0..1 已拆比例 ≈ Progress */
+  progress(): number {
+    if (this.total <= 0) return 1.0
+    return 1.0 - this.solid / this.total
+  }
+
+  /** 与 AABB（世界坐标）是否有实心格子重叠 ≈ OverlapsAABB */
+  overlapsAABB(minx: number, miny: number, minz: number, maxx: number, maxy: number, maxz: number): boolean {
+    const c = this.cell
+    const lx0 = minx - this.ox, lx1 = maxx - this.ox
+    const ly0 = miny - this.oy, ly1 = maxy - this.oy
+    const lz0 = minz - this.oz, lz1 = maxz - this.oz
+    if (lx1 <= 0 || ly1 <= 0 || lz1 <= 0) return false
+    if (lx0 >= this.nx * c || ly0 >= this.ny * c || lz0 >= this.nz * c) return false
+    const x0 = Math.max(Math.floor(lx0 / c), 0), x1 = Math.min(Math.floor((lx1 - 1e-6) / c), this.nx - 1)
+    const y0 = Math.max(Math.floor(ly0 / c), 0), y1 = Math.min(Math.floor((ly1 - 1e-6) / c), this.ny - 1)
+    const z0 = Math.max(Math.floor(lz0 / c), 0), z1 = Math.min(Math.floor((lz1 - 1e-6) / c), this.nz - 1)
+    for (let z = z0; z <= z1; z++) {
+      for (let y = y0; y <= y1; y++) {
+        for (let x = x0; x <= x1; x++) {
+          if (this.hp[x + this.nx * (y + this.ny * z)] > 0) return true
+        }
+      }
+    }
+    return false
+  }
+
+  /** 承重：(x, y, z) 这格上面压着多少实心格（取周围 3×3 列里最多的那列）≈ LoadAbove */
+  loadAbove(x: number, y: number, z: number): number {
+    const nx = this.nx, ny = this.ny, nz = this.nz, hp = this.hp
+    let best = 0
+    for (let dz = -1; dz <= 1; dz++) {
+      const cz = z + dz
+      if (cz < 0 || cz >= nz) continue
+      for (let dx = -1; dx <= 1; dx++) {
+        const cx = x + dx
+        if (cx < 0 || cx >= nx) continue
+        let n = 0
+        const base = cx + nx * ny * cz
+        for (let cy = y + 1; cy < ny; cy++) if (hp[base + nx * cy] > 0) n++
+        if (n > best) best = n
+      }
+    }
+    return best
+  }
+
+  /** 一块水平范围里、顶面不高于 yTop 的最高实心格顶面（世界坐标）；往下最多找到 yMin，找不到返回 null ≈ TopBelow */
+  topBelow(minx: number, minz: number, maxx: number, maxz: number, yTop: number, yMin: number): number | null {
+    const c = this.cell
+    const lx0 = minx - this.ox, lx1 = maxx - this.ox
+    const lz0 = minz - this.oz, lz1 = maxz - this.oz
+    if (lx1 <= 0 || lz1 <= 0 || lx0 >= this.nx * c || lz0 >= this.nz * c) return null
+    const ly = yTop - this.oy
+    if (ly <= 0) return null
+    const x0 = Math.max(Math.floor(lx0 / c), 0), x1 = Math.min(Math.floor((lx1 - 1e-6) / c), this.nx - 1)
+    const z0 = Math.max(Math.floor(lz0 / c), 0), z1 = Math.min(Math.floor((lz1 - 1e-6) / c), this.nz - 1)
+    const yHi = Math.min(Math.floor(ly / c + 1e-4) - 1, this.ny - 1)
+    const yLo = Math.max(Math.floor((yMin - this.oy) / c), 0)
+    let best = -1
+    const hp = this.hp, nx = this.nx, ny = this.ny
+    for (let z = z0; z <= z1; z++) {
+      for (let x = x0; x <= x1; x++) {
+        const lo = Math.max(yLo, best + 1)
+        for (let y = yHi; y >= lo; y--) {
+          if (hp[x + nx * (y + ny * z)] > 0) { best = y; break }
+        }
+      }
+    }
+    if (best < 0) return null
+    return this.oy + (best + 1) * c
+  }
+
+  /** 世界坐标的包围盒 [x0, y0, z0, x1, y1, z1] ≈ Bounds */
+  bounds(): [number, number, number, number, number, number] {
+    return [this.ox, this.oy, this.oz, this.ox + this.nx * this.cell, this.oy + this.ny * this.cell, this.oz + this.nz * this.cell]
+  }
+
+  /** 头顶标签位置 ≈ TopCenter */
+  topCenter(): { x: number; y: number; z: number } {
+    return { x: this.ox + this.nx * this.cell * 0.5, y: this.oy + this.ny * this.cell + 0.45, z: this.oz + this.nz * this.cell * 0.5 }
+  }
+
+  // ---------------------------------------------------------------- 重砌（练习墙）
+
+  /** 开始“工人砌墙”动画：从底往上逐行出现 ≈ StartRebuild */
+  startRebuild(): void {
+    this.rebuildRow = 0
+    this.rebuildTimer = 0
+    this.cleared = false
+    this.fill(0)
+  }
+
+  /** 返回是否在这一帧完成砌墙 ≈ UpdateRebuild */
+  updateRebuild(dt: number): boolean {
+    if (this.rebuildRow < 0) return false
+    this.rebuildTimer += dt
+    const rowTime = this.ny > 16 ? 0.05 : 0.07
+    let changed = false
+    while (this.rebuildTimer >= rowTime && this.rebuildRow < this.ny) {
+      this.rebuildTimer -= rowTime
+      this.rebuildRow++
+      changed = true
+    }
+    if (changed) this.fill(this.rebuildRow)
+    if (this.rebuildRow >= this.ny) {
+      this.rebuildRow = -1
+      this.cleared = false
+      return true
+    }
+    return false
+  }
+
+  // ---------------------------------------------------------------- 分块网格
+
+  /** 一块的网格数据（不改 dirty）≈ BuildChunk / BuildChunkSkin */
+  buildChunk(ch: WallChunk): ChunkMesh {
+    return this.skin ? this.buildChunkSkin(ch) : this.buildChunkPlain(ch)
+  }
+
+  /** 重建所有脏块，返回它们的网格（渲染层逐个替换）≈ RebuildDirty */
+  rebuildDirty(): ChunkMesh[] {
+    const out: ChunkMesh[] = []
+    for (const ch of this.chunks) {
+      if (ch.dirty) {
+        ch.dirty = false
+        out.push(this.buildChunk(ch))
+      }
+    }
+    return out
+  }
+
+  /** 整栋所有块的网格（开局建一次；同时清掉 dirty） */
+  buildAll(): ChunkMesh[] {
+    const out: ChunkMesh[] = []
+    for (const ch of this.chunks) {
+      ch.dirty = false
+      out.push(this.buildChunk(ch))
+    }
+    return out
+  }
+
+  private buildChunkPlain(ch: WallChunk): ChunkMesh {
+    const groups = new Map<number, SlotGroup>()
+    const order: SlotGroup[] = []
+    const nx = this.nx, ny = this.ny, nz = this.nz
+    const hp = this.hp, cb = this.cellb
+    for (let z = ch.z0; z <= ch.z1; z++) {
+      for (let y = ch.y0; y <= ch.y1; y++) {
+        for (let x = ch.x0; x <= ch.x1; x++) {
+          const i = x + nx * (y + ny * z)
+          const h = hp[i]
+          if (!(h > 0)) continue
+          const b = cb[i], k = b >> 2
+          const cracked = h < this.palCrack[k]
+          const tone = (b & 3) + 1
+          // 原版槽号：(#m*1000 + m:byte(1))*100 + tone*2 + 开裂（不同材质可能撞号，撞了用先出现的那种的颜色，同原版）
+          const slot = this.palSlot[k] + tone * 2 + (cracked ? 1 : 0)
+          let g = groups.get(slot)
+          if (!g) {
+            const m = this.pal[k]!
+            g = { slot, mat: m, tone, cracked, smooth: false, spec: slotMaterial(m, tone, cracked), list: [] }
+            groups.set(slot, g)
+            order.push(g)
+          }
+          const list = g.list
+          for (let fi = 0; fi < 6; fi++) {
+            const ax = x + FN[fi * 3], ay = y + FN[fi * 3 + 1], az = z + FN[fi * 3 + 2]
+            let exposed: boolean
+            if (ax < 0 || ay < 0 || az < 0 || ax >= nx || ay >= ny || az >= nz) {
+              exposed = !(fi === 3 && y === 0)   // 贴地的底面看不见
+            } else {
+              exposed = hp[ax + nx * (ay + ny * az)] <= 0
+            }
+            if (exposed) list.push(fi, x, y, z)
+          }
+        }
+      }
+    }
+    return this.finishChunk(ch, order, null)
+  }
+
+  private buildChunkSkin(ch: WallChunk): ChunkMesh {
+    const groups = new Map<number, SlotGroup>()
+    const order: SlotGroup[] = []
+    const nx = this.nx, ny = this.ny
+    const hp = this.hp, cb = this.cellb
+    const kinds = this.kinds!, inner = this.innerMat
+    const KW = Synty.K_WALL, KR = Synty.K_ROOF
+    let innerSlot = 0, innerDef: any = null
+    if (inner) {
+      const kb = keyBytes(inner)
+      innerSlot = (kb.len * 1000 + kb.first + kb.last * 7) * 100
+      innerDef = CONFIG.Materials[inner]
+    }
+    for (let z = ch.z0; z <= ch.z1; z++) {
+      for (let y = ch.y0; y <= ch.y1; y++) {
+        for (let x = ch.x0; x <= ch.x1; x++) {
+          const i = x + nx * (y + ny * z)
+          const h = hp[i]
+          if (!(h > 0)) continue
+          const ki = kinds[i]
+          const shell = !!inner && (ki === KW || ki === KR)
+          const b = cb[i], k = b >> 2
+          for (let fi = 0; fi < 6; fi++) {
+            const ax = x + FN[fi * 3], ay = y + FN[fi * 3 + 1], az = z + FN[fi * 3 + 2]
+            if (!this.crossVisible(ax, ay, az)) continue
+            // 朝房间（从来没实心过的格子）的面：平整不打乱；外墙 / 屋顶这一面用屋里的粉刷色
+            const roomSide = cb[ax + nx * (ay + ny * az)] < 4
+            const useInner = shell && roomSide
+            let m: string, def: any, base: number
+            if (useInner) { m = inner!; def = innerDef; base = innerSlot } else { m = this.pal[k]!; def = CONFIG.Materials[m]; base = this.palSlotSkin[k] }
+            const cracked = h < def.hp * this.hpMul * CONFIG.CRACK_RATIO
+            let tone = (b & 3) + 1
+            const nt = def.tones.length
+            if (tone > nt) tone = (tone - 1) % nt + 1
+            let slot = base + tone * 2 + (cracked ? 1 : 0)
+            if (roomSide) slot += 0.5
+            let g = groups.get(slot)
+            if (!g) {
+              g = { slot, mat: m, tone, cracked, smooth: roomSide, spec: slotMaterial(m, tone, cracked), list: [] }
+              groups.set(slot, g)
+              order.push(g)
+            }
+            g.list.push(fi, x, y, z)
+          }
+        }
+      }
+    }
+    // 锚点格还在的碎块，外壳画出来
+    const alive: number[] = []
+    const pieces = this.chunkPieces && this.chunkPieces[ch.index]
+    if (pieces && this.skin) {
+      const anchor = this.skin.pieceAnchor
+      for (const p of pieces) if (hp[anchor[p]] > 0) alive.push(p)
+    }
+    return this.finishChunk(ch, order, alive)
+  }
+
+  private finishChunk(ch: WallChunk, order: SlotGroup[], alive: number[] | null): ChunkMesh {
+    solidBuf_.reset()
+    alphaBuf_.reset()
+    for (const g of order) {
+      const buf = g.spec.kind === 'alpha' ? alphaBuf_ : solidBuf_
+      const start = buf.ni
+      emitFaces(buf, g.list, 0, 0, 0, g.smooth ? 0 : this.jitter, this.cell, g.spec)
+      buf.groups.push({ start, count: buf.ni - start, slot: g.slot, mat: g.mat, tone: g.tone, cracked: g.cracked, smooth: g.smooth, spec: g.spec })
+    }
+    let skin: MeshData | null = null
+    if (alive && alive.length > 0 && this.skin) {
+      skinBuf_.reset()
+      Synty.emitSkin(skinBuf_, this.skin, alive, 0, 0, 0)
+      skin = skinBuf_.finish()
+    }
+    return { chunk: ch, solid: solidBuf_.finish(), alpha: alphaBuf_.finish(), skin }
+  }
+
+  /** ≈ Wall.SlotMaterial（实现在 mat.ts） */
+  static slotMaterial = slotMaterial
+  /** ≈ Wall.EmitFaces */
+  static emitFaces: typeof emitFaces
+}
+
+/**
+ * 把 {面号, x, y, z, …} 列表写进网格缓冲（坐标减去 offset，米）≈ Wall.EmitFaces。
+ * 每个面 4 个顶点、2 个三角形（原版 6 个顶点：p0 p1 p2 / p0 p2 p3，这里共用成索引）；
+ * jitter > 0 时角点按格点坐标打乱（Synty.jitter，相邻面共用的角点一致，不裂缝）。
+ * spec 给了就写顶点色（rgba = 材质色，alpha 材质带透明度）。
+ */
+export function emitFaces(buf: MeshBuf, list: ArrayLike<number>, offX: number, offY: number, offZ: number, jitter: number, cell?: number, spec?: MatSpec | null): void {
+  const CS = cell || C
+  const nf = list.length >> 2
+  buf.reserve(nf * 4, nf * 6)
+  const col = buf.hasColor && spec
+  const r = spec ? spec.r : 1, g = spec ? spec.g : 1, b = spec ? spec.b : 1, a = spec ? spec.a : 1
+  const J = J_
+  for (let k = 0; k < list.length; k += 4) {
+    const f = list[k] * 3
+    const x = list[k + 1], y = list[k + 2], z = list[k + 3]
+    const nx = FN[f], ny = FN[f + 1], nz = FN[f + 2]
+    const ux = FU[f], uy = FU[f + 1], uz = FU[f + 2], vx = FV[f], vy = FV[f + 1], vz = FV[f + 2]
+    let v0: number
+    if (jitter > 0) {
+      const bx = x + FB[f], by = y + FB[f + 1], bz = z + FB[f + 2]
+      v0 = buf.nv
+      for (let ci = 0; ci < 4; ci++) {
+        let cx = bx, cy = by, cz = bz
+        if (ci === 1 || ci === 2) { cx += ux; cy += uy; cz += uz }
+        if (ci === 2 || ci === 3) { cx += vx; cy += vy; cz += vz }
+        Synty.jitter(cx, cy, cz, J)
+        buf.vertex(cx * CS + J[0] * jitter - offX, cy * CS + J[1] * jitter - offY, cz * CS + J[2] * jitter - offZ, nx, ny, nz)
+      }
+    } else {
+      const px = (x + FB[f]) * CS - offX, py = (y + FB[f + 1]) * CS - offY, pz = (z + FB[f + 2]) * CS - offZ
+      const Ux = ux * CS, Uy = uy * CS, Uz = uz * CS, Vx = vx * CS, Vy = vy * CS, Vz = vz * CS
+      v0 = buf.vertex(px, py, pz, nx, ny, nz)
+      buf.vertex(px + Ux, py + Uy, pz + Uz, nx, ny, nz)
+      buf.vertex(px + Ux + Vx, py + Uy + Vy, pz + Uz + Vz, nx, ny, nz)
+      buf.vertex(px + Vx, py + Vy, pz + Vz, nx, ny, nz)
+    }
+    if (col) for (let q = 0; q < 4; q++) buf.color(v0 + q, r, g, b, a)
+    buf.tri(v0, v0 + 1, v0 + 2)
+    buf.tri(v0, v0 + 2, v0 + 3)
+  }
+}
+Wall.emitFaces = emitFaces
