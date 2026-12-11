@@ -86,3 +86,5 @@ assets/scripts/
 - Interior.lua 位置一律按 0.25 米格算、要求头顶 8 格空：对 0.5 米格的生成楼不对（裙楼 / 车间的家具位置会缩到一半，塔楼层高不够摆不出）。原版只在街道合同主楼上调 `Interior.Furnish`（main.lua `furnishMain`），大地块的楼从不摆室内道具，所以目前走不到。照搬。
 - LevelSite.lua 远处邻地剪影用 `p.baseY`，而 baseY 是 `LevelSite.Slots` 里 `Gen.SetOnPodium` 写进关卡表的（同一局里先装过那一单才有）；目前站在裙楼上的塔楼只在第三章（lot，不画邻地），没有实际影响。
 - District.lua `Update` 按距离排队用 `table.sort`（不稳定），同距离的几栋先后原版不定；TS 是稳定排序。
+
+- 【经济与规则】`Resume.ApplyWall`（Resume.lua 第 116 行）：存档位图比楼短时中途 `return gone`，不扣 `w.solid`、不标脏；正常存档不会触发（只有楼的蓝图变了才会）。`game/resume.ts` 照搬。
