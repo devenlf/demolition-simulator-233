@@ -83,6 +83,8 @@ export interface GameDeps {
   sfx?: { play(name: string, opts?: { gain?: number; minGap?: number; pitch?: number }): void; loop(name: string, gain: number): LoopHandle | null }
   vibrate?: (kind: 'light' | 'medium' | 'heavy') => void
   logEvent?: (event: string, params: Record<string, unknown>) => void
+  /** 百度虚拟页面（/home、/playing/<合同>、/result/<合同>、/training） */
+  trackPage?: (path: string) => void
   log?: (msg: string) => void
   /** 手机（显示触控面板） */
   mobile?: boolean
@@ -262,6 +264,14 @@ export class MainGame {
   }
 
   log(msg: string) { if (this.deps.log) this.deps.log(msg) }
+  /** 233 统计要的额外事件（原版没有）：开工 / 超时 / 放弃（见 PlatformGlue.ts 文件头第 4 条） */
+  private event(name: string, params: Record<string, unknown>) { if (this.deps.logEvent) this.deps.logEvent(name, params) }
+  private page(path: string) { if (this.deps.trackPage) this.deps.trackPage(path) }
+  /** 没收工就走了（换单 / 回首页 / 再承包）：记一笔 */
+  private noteAbandon(reason: 'home' | 'switch' | 'restart') {
+    if (!Contract.working() || !Contract.def) return
+    this.event('contract_abandon', { contract: Contract.def.id, sec: Math.floor(Contract.def.time - Contract.timeLeft), reason })
+  }
 
   /** 规则层的副作用出口（hooks.ts）接到 HUD / 音效 / 埋点 / 镜头 */
   private installHooks() {
@@ -1550,6 +1560,7 @@ export class MainGame {
     const def = CONTRACTS[id]
     if (!def) return
     const training = def.special === 'training'
+    if (!resuming) this.noteAbandon(Contract.def && Contract.def.id === id ? 'restart' : 'switch')
     this.resumeTimer = 0.0
     if (resuming) {
       // 接着中途存档干：没有合同书，直接把首页、合同板这些收起来
@@ -1629,6 +1640,8 @@ export class MainGame {
       this.popups.resumePlay()
       Flow.beginTraining()
       this.setTrainMark(Training.showMoveMark())
+      this.event('contract_start', { contract: id, mode: 'new' })
+      this.page('/training')
     } else if (!resuming) {
       this.showBrief()
       AdOffers.offerSupply() // 合同书上「开工补给」（广告 start_supply）+ 今日首单补给的提示
@@ -1712,6 +1725,7 @@ export class MainGame {
     this.toppleDone = f.toppleDone === true
     this.blasted = f.blasted === true
     this.hud.showToast(`接着上次的活继续 · 剩余工期 ${formatTime(Contract.timeLeft)}`, GOLD, 2.4)
+    this.event('contract_start', { contract: data.contract, mode: 'resume' })
     this.log(`[Resume] ${data.contract}：复原已拆 ${n} 格、${(data.piles || []).length} 堆碎渣、${(data.charges || []).length} 包炸药`)
   }
 
@@ -1720,7 +1734,11 @@ export class MainGame {
     this.popups.close('brief')
     this.popups.close('home')
     this.popups.resumePlay()
+    const id = Contract.def ? Contract.def.id : ''
+    const replay = !!State.contracts[id]
     Flow.beginContract() // 开工备用金、金色箱保底、今日首单补给、提示、新手提示
+    this.event('contract_start', { contract: id, mode: replay ? 'replay' : 'new' })
+    this.page('/playing/' + id)
   }
 
   /** 收工结算 ≈ settleContract(reason) */
@@ -1758,11 +1776,13 @@ export class MainGame {
     this.adWeaponFx.clear()
     Flow.enterFreeMode()
     this.popups.resumePlay()
+    this.event('contract_start', { contract: Contract.def ? Contract.def.id : 'free', mode: 'free' })
   }
 
   /** 首页背景：进度所在的场地，玩家站在起点看着它 ≈ loadHomeBackdrop */
   loadHomeBackdrop() {
     const bg = Flow.homeBackdropContract()
+    this.noteAbandon('home')
     if (Contract.working() || Contract.state !== 'none') Contract.abandon()
     this.blast.clear()
     Collapse.clear()
@@ -1872,6 +1892,7 @@ export class MainGame {
     this.ui.resultSeq++
     this.ui.result = { r, def, training, extra: [] }
     this.popups.open('result')
+    this.page('/result/' + def.id)
   }
   showOvertime() { this.popups.open('overtime') }
   openBoard() {
@@ -1881,6 +1902,7 @@ export class MainGame {
   openHome() {
     const was = this.popups.isOpen('home')
     this.popups.open('home')
+    if (!was) this.page('/home')
     AdOffers.refreshHome()
     if (!was) {
       this.homeCam.t = 0
@@ -2328,6 +2350,7 @@ export class MainGame {
     // 广告超时计时 & 合同计时（看合同板 / 超时救援时暂停；局内直接开工具棚不暂停，从首页 / 暂停菜单进的工具棚暂停）
     const paused = modal && !(this.popups.isOpen('shop') && this.popups.origin() === null)
     const fr = Flow.frame(realDt, paused)
+    if (fr.event && Contract.def) this.event('contract_timeout', { contract: Contract.def.id })
     if (fr.event === 'offerOvertime') this.showOvertime()
     else if (fr.event === 'settleTimeout') this.settleContract('timeout')
     this.announce(fr.achievements, fr.titles)
