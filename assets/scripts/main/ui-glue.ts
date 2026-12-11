@@ -42,9 +42,10 @@ export interface UiGlueOpts {
   /** 编辑按键布局（Boot 把 pad 切到编辑） */
   onPadEdit?: (on: boolean) => void
   /** 内购入口（233 免广告卡；没配置 appKey 时 iap() 返回 null） */
-  iap?: () => { priceText: string; owned: boolean; productName: string; description: string } | null
+  iap?: () => { priceText: string; owned: boolean; productName: string; description: string; busy?: boolean; message?: string; retrySave?: boolean } | null
   iapBuy?: () => Promise<{ ok: boolean; message: string }>
-  /** 读一次「金币不够」弹窗的内容（Flow.shortInfo 打开时记露出埋点，只调一次） */
+  /** 埋点（入口露出 / 打开弹窗） */
+  logEvent?: (event: string, params: Record<string, unknown>) => void
 }
 
 export class UiGlue {
@@ -57,7 +58,7 @@ export class UiGlue {
   private homeCache: { sig: string; v: any } | null = null
   private resultCache: { seq: number; v: any } | null = null
   private briefCache: { sig: string; v: any } | null = null
-  private iapState = { busy: false, message: '' }
+  private iapState = { busy: false, message: '', seq: 0 }
 
   constructor(private g: MainGame, private opts: UiGlueOpts = {}) {
     this.view = {
@@ -123,6 +124,7 @@ export class UiGlue {
       v.home = this.homeCache.v
       const iap = this.opts.iap ? this.opts.iap() : null
       ;(v.home as any).iap = iap ? { priceText: iap.priceText, owned: iap.owned } : null
+      if (iap && this.opts.logEvent) this.opts.logEvent('iap_entry_view', { source: 'home' }) // 每次运行只报一次（平台层去重）
     }
 
     // ---------------------------------------------------------------- 弹窗
@@ -171,8 +173,8 @@ export class UiGlue {
     v.records = pop.isOpen('records') ? V.recordsView(g.ui.recordsSeq, Records.version, g.ui.recordsTab, g.ui.recordsSelect) : null
     if (pop.isOpen('iap')) {
       const iap = this.opts.iap ? this.opts.iap() : null
-      ;(v as any).iap = iap ? { productName: iap.productName, description: iap.description, priceText: iap.priceText, owned: iap.owned,
-        busy: this.iapState.busy, message: this.iapState.message } : null
+      ;(v as any).iap = iap ? { openSeq: this.iapState.seq, productName: iap.productName, description: iap.description, priceText: iap.priceText,
+        owned: iap.owned, busy: iap.busy ?? this.iapState.busy, message: iap.message ?? this.iapState.message, retrySave: !!iap.retrySave } : null
     } else {
       ;(v as any).iap = null
     }
@@ -355,7 +357,12 @@ export class UiGlue {
       },
       // ---- 233 内购：永久免广告卡（没配置 appKey 时入口不出）
       ...({
-        onIapOpen: () => { this.iapState.message = ''; g.popups.open('iap') },
+        onIapOpen: () => {
+          this.iapState.message = ''
+          this.iapState.seq++
+          g.popups.open('iap')
+          if (this.opts.logEvent) this.opts.logEvent('iap_open', { source: 'home' })
+        },
         onIapBuy: () => {
           if (!this.opts.iapBuy || this.iapState.busy) return
           this.iapState.busy = true

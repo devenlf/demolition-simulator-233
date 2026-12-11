@@ -67,8 +67,8 @@ export class NullWorld implements GameWorld {
     const p = c.pitch * Math.PI / 180, yw = c.yaw * Math.PI / 180
     const fx = Math.sin(yw) * Math.cos(p), fy = -Math.sin(p), fz = Math.cos(yw) * Math.cos(p)
     const rx = Math.cos(yw), rz = -Math.sin(yw)
-    // 上 = 前 × 右（左手系）
-    const ux = fy * 0 - fz * 0, uy = fz * rx - fx * rz, uz = fx * 0 - fy * rx
+    // 上 = 前 × 右（左手系；右向量 y 分量为 0）
+    const ux = fy * rz, uy = fz * rx - fx * rz, uz = -fy * rx
     const dx = x - c.x, dy = y - c.y, dz = z - c.z
     const depth = dx * fx + dy * fy + dz * fz
     if (depth <= 0.05) return null
