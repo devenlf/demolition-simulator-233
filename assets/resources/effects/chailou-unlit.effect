@@ -1,4 +1,4 @@
-// 拆楼模拟器的不受光材质（照 builtin-unlit 改）：顶点色（明暗已烘好）× 可选贴图 × mainColor（整体色调，夜班压暗）+ 雾；
+// 拆楼模拟器的不受光材质（照 builtin-unlit 改）：顶点色（明暗已烘好）× 可选贴图（按线性值用，同原版）× mainColor（整体色调，夜班压暗）+ 雾；
 // 多一个 USE_LAMP：夜班相机头灯（原版聚光 2.4、42 米、68°）——按片元到相机的距离和偏离视线的角度提亮，不看法线（灯在眼睛上，看得见的面基本都朝着灯）。
 // 雾按片元算（场景开 accurate 雾）：地面、马路是几百米的大长方体，逐顶点雾会让整块地被远处顶点的雾色染白。
 // 技术：0 不透明（带平面阴影 pass）、1 半透明、2 叠加。
@@ -149,8 +149,8 @@ CCProgram unlit-fs %{
     #endif
 
     #if USE_TEXTURE
+      // 贴图集按原版的用法当线性值用（原版引擎没开 sRGB 解码，贴图颜色直接进光照；解码一次会暗一半）
       vec4 texColor = texture(mainTexture, v_uv);
-      texColor.rgb = SRGBToLinear(texColor.rgb);
       o *= texColor;
     #endif
 

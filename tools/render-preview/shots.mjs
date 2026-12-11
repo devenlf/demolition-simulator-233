@@ -46,13 +46,13 @@ const PLAN = {
   },
   level: {
     urls: [
-      { url: 'preview=level&no=21', shots: [{ name: 'level21' }] },
-      { url: 'preview=level&no=40', shots: [{ name: 'level40' }, { name: 'level40_air', air: true }] },
-      { url: 'preview=level&no=41', shots: [{ name: 'level41' }] },
-      { url: 'preview=level&no=60', shots: [{ name: 'level60', orig: O.level60 }, { name: 'level60_air', air: true }] },
-      { url: 'preview=level&no=61', shots: [{ name: 'level61' }] },
-      { url: 'preview=level&no=77', shots: [{ name: 'level77_night' }, { name: 'level77_night_air', air: true }] },
-      { url: 'preview=level&no=80', shots: [{ name: 'level80', orig: O.level80 }, { name: 'level80_air', air: true }] },
+      { url: 'preview=level&no=21', shots: [{ name: 'level21', start: 2 }] },
+      { url: 'preview=level&no=40', shots: [{ name: 'level40', start: -8 }, { name: 'level40_air', air: true }] },
+      { url: 'preview=level&no=41', shots: [{ name: 'level41', start: 2 }] },
+      { url: 'preview=level&no=60', shots: [{ name: 'level60', orig: O.level60, start: -12 }, { name: 'level60_air', air: true }] },
+      { url: 'preview=level&no=61', shots: [{ name: 'level61', start: 2 }] },
+      { url: 'preview=level&no=77', shots: [{ name: 'level77_night', start: 2 }, { name: 'level77_night_air', air: true }] },
+      { url: 'preview=level&no=80', shots: [{ name: 'level80', orig: O.level80, tall: [22, -26] }, { name: 'level80_start', start: 2 }, { name: 'level80_air', air: true }] },
     ],
   },
   train: {
@@ -112,7 +112,15 @@ async function shoot(page, s, info) {
     const P = globalThis.__preview
     if (s.cam) P.setCam(...s.cam)
     else if (s.look) P.lookAt(...s.look)
-    else if (s.air && info?.info?.region) {
+    else if (s.tall && info?.info?.tall) {
+      // 最高那栋正南 tall[0] 米、抬头 tall[1] 度（原版截图是走到楼前抬头看）
+      const m = info.info.tall, cx = (m.x0 + m.x1) / 2
+      P.setCam(cx, 1.62, m.z0 - s.tall[0], s.tall[1], 0, 72)
+    } else if (s.start !== undefined && info?.info?.start) {
+      // 出生点，朝地块中心，俯仰 start 度
+      const st = info.info.start, r = info.info.region, cx = (r[0] + r[2]) / 2, cz = (r[1] + r[3]) / 2
+      P.setCam(st.x, 1.62, st.z, s.start, Math.atan2(cx - st.x, cz - st.z) * 180 / Math.PI, 72)
+    } else if (s.air && info?.info?.region) {
       const r = info.info.region, cx = (r[0] + r[2]) / 2, cz = (r[1] + r[3]) / 2
       P.lookAt([cx - 40, 45, cz - 70], [cx, 0, cz], 60)
     }

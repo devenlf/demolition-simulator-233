@@ -282,6 +282,8 @@ async function previewLevel(world: World, pose: CameraPose, params: Record<strin
     no, name: info.level.name, map: info.level.map, special: info.level.special || '', slots: info.list.length,
     active: dist.slots().filter(s => s.state === 'active').length, props, scene: world.scene.sceneStats('level'),
     sceneMs: Math.round(sceneMs), proxyMs: Math.round(proxyMs), activateMs: Math.round(activateMs), start: info.start, region: info.region,
+    main: (() => { const m = dist.slots().find(s => s.def && s.def.main); return m ? { x0: m.x0, z0: m.z0, x1: m.x1, z1: m.z1, y1: m.y1, label: m.label } : null })(),
+    tall: (() => { let m: any = null; for (const s of dist.slots()) if (!m || s.y1 > m.y1) m = s; return m ? { x0: m.x0, z0: m.z0, x1: m.x1, z1: m.z1, y1: m.y1, label: m.label } : null })(),
   }
   // 相机：出生点，朝地块中心
   const cx = (info.region[0] + info.region[2]) * 0.5, cz = (info.region[1] + info.region[3]) * 0.5

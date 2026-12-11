@@ -120,14 +120,16 @@ export class World implements GameWorld {
     this.cam.fov = p.fov
   }
 
-  /** 原版 applyLighting(isNight)：天色 / 雾、烘焙光照、夜班整体压暗 + 头灯。已建的静态网格按新光照重烘（墙整栋重建） */
+  /**
+   * 原版 applyLighting(isNight)：天色 / 雾、夜班整体压暗偏蓝 + 头灯。
+   * 白天和夜班的烘焙参数一样，只换材质色调和雾（不用重烘，先摆场景后调也对）。
+   */
   setNight(night: boolean) {
-    const changed = night !== this.night
     this.night = night
-    this.applyLight(night ? LIGHT_NIGHT : LIGHT_DAY, changed)
+    this.applyLight(night ? LIGHT_NIGHT : LIGHT_DAY, false)
   }
 
-  /** 换一套光照参数（预览调参用；rebake = 已建的墙按新光照重烘） */
+  /** 换一套光照参数（预览调参用；rebake = 已建的墙按新的烘焙参数整栋重建，场景清单要重新 loadScene） */
   applyLight(rig: LightRig, rebake = true) {
     setLightRig(rig)
     const c = rig.clear, f = rig.fog

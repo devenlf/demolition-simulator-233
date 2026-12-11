@@ -7,9 +7,13 @@
 // 这里的做法（H5 手机上最省：不受光材质 + 顶点色）：
 //   线性光照 = 底色 ×（1 - 金属度）×（半球环境光(N) + 太阳色 × max(0, N·L)）
 //            + 反射率 × 环境反射色(N)            反射率 = 高光灰度 ×（1 - 金属度）+ 底色 × 金属度（原版 MatSpecColor：Mat.Color 0.3、Mat.Alpha 0.1、贴图集 0）
+//            环境反射色(N) = 朝上色 × h² + 朝下色 ×（1 - h）²，h = (1 + N.y) / 2（天空反射几乎只在朝上的面上看得见：马路、人行道泛蓝白）
 //   顶点色   = sRGB(线性光照)（渲染时 shader 先把顶点色转回线性、乘贴图、加雾、再转 sRGB，所以屏幕上就是这个值）
-//   贴图集（城市包外壳）：顶点色只放光照（底色是贴图），除以 TEX_SCALE 存，材质 colorScale 乘回来（光照可以 > 1）。
-// 参数（LIGHT_DAY / LIGHT_NIGHT）按同角度截图和原版对出来的，见 tools/render-preview。
+//   贴图集（城市包外壳）：贴图颜色按线性值用（原版引擎不做 sRGB 解码），顶点色只放光照，除以 TEX_SCALE 存、材质 colorScale 乘回来。
+// 参数（LIGHT_DAY）是拿当前版本的原版截图（发布素材 clean16x9 / 截图）逐块对颜色定的：
+//   马路（0.25, 0.26, 0.29，朝上）原版屏幕色 (157–160, 168–171, 181–183) → 我们 (160, 173, 186)；
+//   警示条黑段（0.11, 0.11, 0.12，朝相机的竖面）原版 (90–94, 97–100, 104–107)；黄段竖面 ≈ (192, 173, 88)；
+//   天色 / 远处雾色 (204, 213, 217)。夜班没有原版截图，按原版参数的比例（太阳 0.52 / 1.6、环境 0.48 / 0.9）从白天缩。
 // 法线一律用 Cocos 坐标（原版 z 取反之后）。
 
 export type RGB = [number, number, number]
@@ -51,11 +55,11 @@ export function sunFromUrhoDir(dx: number, dy: number, dz: number): RGB {
 /** 白天（原版 Daytime：太阳 1.6，方向 (-0.55, -0.72, 0.42)） */
 export const LIGHT_DAY: LightRig = {
   sun: sunFromUrhoDir(-0.55, -0.72, 0.42),
-  sunColor: [1.0 * 0.50, 0.98 * 0.50, 0.94 * 0.50],
-  sky: [0.40, 0.41, 0.44],
-  ground: [0.26, 0.25, 0.24],
-  envUp: [0.70, 0.95, 1.15],
-  envDown: [0.30, 0.32, 0.34],
+  sunColor: [1.0 * 0.63, 0.95 * 0.63, 0.89 * 0.63],
+  sky: [0.25, 0.25, 0.26],
+  ground: [0.19, 0.185, 0.18],
+  envUp: [0.71, 1.0, 1.21],
+  envDown: [0.12, 0.12, 0.12],
   exposure: 1.0,
   clear: [204 / 255, 213 / 255, 217 / 255],
   fog: [204 / 255, 213 / 255, 217 / 255],
@@ -65,20 +69,18 @@ export const LIGHT_DAY: LightRig = {
   lamp: { on: false, intensity: 0, range: 42, outer: 68, inner: 40, color: [1.0, 0.95, 0.84] },
 }
 
-/** 夜班（原版：太阳 0.52 色 (0.62, 0.74, 1.0) 方向 (-0.35, -0.78, 0.50)，环境 0.48，雾 (0.09, 0.12, 0.22) 36–145，头灯 2.4 / 42 米 / 68°） */
+/**
+ * 夜班（原版：太阳 0.52 色 (0.62, 0.74, 1.0)、环境 0.48、雾 (0.09, 0.12, 0.22) 36–145，相机头灯 2.4 / 42 米 / 68°）。
+ * 烘焙参数和白天一样（顶点色不用重烘：主循环先摆场景再 setNight 也对），夜色靠材质整体色调 tint 压暗偏蓝——
+ * 按原版夜班 / 白天的太阳、环境光比例算下来，朝上的面和竖面都在白天的 0.27–0.37 倍；头灯在 shader 里按片元提亮。
+ */
 export const LIGHT_NIGHT: LightRig = {
-  sun: sunFromUrhoDir(-0.35, -0.78, 0.50),
-  sunColor: [0.62 * 0.22, 0.74 * 0.22, 1.0 * 0.22],
-  sky: [0.20, 0.23, 0.32],
-  ground: [0.12, 0.12, 0.15],
-  envUp: [0.10, 0.13, 0.22],
-  envDown: [0.05, 0.06, 0.09],
-  exposure: 1.0,
+  ...LIGHT_DAY,
   clear: [0.09, 0.12, 0.22],
   fog: [0.09, 0.12, 0.22],
   fogStart: 36,
   fogEnd: 145,
-  tint: [1, 1, 1],
+  tint: [0.27, 0.29, 0.38],
   lamp: { on: true, intensity: 2.4, range: 42, outer: 68, inner: 36, color: [1.0, 0.95, 0.84] },
 }
 
@@ -149,9 +151,10 @@ export function litLinear(m: ShadeMat, nx: number, ny: number, nz: number, out: 
   // 环境反射：粗糙面接近漫反射环境色；越光滑反射越强一点
   const eu = rig.envUp, ed = rig.envDown
   const gloss = 0.75 + 0.5 * (1 - (m.rough > 1 ? 1 : m.rough))
-  const er = (ed[0] + (eu[0] - ed[0]) * h) * gloss
-  const eg = (ed[1] + (eu[1] - ed[1]) * h) * gloss
-  const eb = (ed[2] + (eu[2] - ed[2]) * h) * gloss
+  const hu = h * h, hd = (1 - h) * (1 - h)
+  const er = (ed[0] * hd + eu[0] * hu) * gloss
+  const eg = (ed[1] * hd + eu[1] * hu) * gloss
+  const eb = (ed[2] * hd + eu[2] * hu) * gloss
   const sp = m.spec * dif
   out[0] = (m.r * dif * lr + (sp + m.r * metal) * er) * ex
   out[1] = (m.g * dif * lg + (sp + m.g * metal) * eg) * ex

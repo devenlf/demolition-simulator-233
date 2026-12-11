@@ -4,6 +4,7 @@
 // 用法：new WallView(parent, wall) 建好整栋；每帧（打完、塌完之后）调 sync() 重建脏块。
 // 按栋激活分帧建楼时 new WallView(parent, wall, false) 先不建，District 每建好一块用 applyChunks 交过来。
 import { Material, Node, Texture2D } from 'cc'
+import { CHUNK } from '../game/wall'
 import type { Wall, ChunkMesh } from '../game/wall'
 import { DynamicMeshSlot, RenderRes, getMaterial } from './meshes'
 import { chunkGeo, ChunkGeo, concatGeos } from './wallgeo'
@@ -42,7 +43,7 @@ export class WallView {
     this.node = new Node('wall_' + wall.name)
     this.node.setParent(parent)
     this.node.setPosition(urhoPos(wall.ox, wall.oy, wall.oz))
-    const C = 8
+    const C = CHUNK
     this.ncx = Math.ceil(wall.nx / C)
     this.ncy = Math.ceil(wall.ny / C)
     const ncz = Math.ceil(wall.nz / C)

@@ -37,13 +37,14 @@ export function modelGeo(model: string, layer?: string): SrcGeo {
 /** 往按混合方式分的几份缓冲里加一份（每份满了开新的） */
 export class BlendBuilders {
   readonly lists: Record<BlendMode, GeoBuilder[]> = { opaque: [], alpha: [], add: [] }
-  add(src: SrcGeo, xf: Xform | null, mat: ShadeMat) {
+  /** shadeQ：只给明暗用的朝向（局部网格摆在转过的节点下时） */
+  add(src: SrcGeo, xf: Xform | null, mat: ShadeMat, shadeQ: ArrayLike<number> | null = null) {
     const l = this.lists[blendOf(mat)]
     let b = l[l.length - 1]
-    if (!b || b.add(src, xf, mat) < 0) {
+    if (!b || b.add(src, xf, mat, shadeQ) < 0) {
       b = new GeoBuilder(false, 256, 384)
       l.push(b)
-      b.add(src, xf, mat)
+      b.add(src, xf, mat, shadeQ)
     }
   }
   finish(): BlendGeo[] {
@@ -56,18 +57,28 @@ export class BlendBuilders {
   }
 }
 
-/** BuiltMesh（局部坐标）→ 按混合方式合好的几份 */
-export function builtMeshGeos(m: BuiltMesh, xf: Xform | null = null): BlendGeo[] {
+/** BuiltMesh（局部坐标）→ 按混合方式合好的几份；shadeQ = 节点建好时在世界里的朝向（明暗按它烘） */
+export function builtMeshGeos(m: BuiltMesh, xf: Xform | null = null, shadeQ: ArrayLike<number> | null = null): BlendGeo[] {
   const bb = new BlendBuilders()
-  for (const p of m.parts) bb.add(p, xf, shadeOfArt(p.material))
+  for (const p of m.parts) bb.add(p, xf, shadeOfArt(p.material), shadeQ)
   return bb.finish()
 }
 
 /** 内置模型零件（局部坐标，单位尺寸；缩放由节点给） */
-export function partGeos(model: string, mat: MatSpec): BlendGeo[] {
+export function partGeos(model: string, mat: MatSpec, shadeQ: ArrayLike<number> | null = null): BlendGeo[] {
   const bb = new BlendBuilders()
-  bb.add(modelGeo(model), null, shadeOfArt(mat))
+  bb.add(modelGeo(model), null, shadeOfArt(mat), shadeQ)
   return bb.finish()
+}
+
+/** 明暗朝向的缓存键：四元数量化到 0.02（差不多 2°）；不转 = '' */
+export function shadeKey(q: ArrayLike<number> | null): string {
+  if (!q) return ''
+  const r = (v: number) => Math.round(v * 50)
+  // q 和 -q 是同一个朝向：统一成 w ≥ 0
+  const s = q[0] < 0 ? -1 : 1
+  const k = r(q[0] * s) + ',' + r(q[1] * s) + ',' + r(q[2] * s) + ',' + r(q[3] * s)
+  return k === '50,0,0,0' ? '' : k
 }
 
 /** 节点的本地四元数 [w, x, y, z]（原版） */

@@ -94,6 +94,25 @@ for (const [label, xf] of [
   assert.ok(b1.finish().colors[0] > b2.finish().colors[0], '朝上比朝下亮')
 }
 
+// ---------------------------------------------------------------- 四元数换到 Cocos：(w, x, y, z) → (w, -x, -y, z)
+// 原版里先转再镜像 = 镜像后的点用换过号的四元数转（ModelView / CollapseView / placeModel 都靠这个）
+{
+  const rotate = (q, p) => {
+    const [w, x, y, z] = q
+    const c1 = [y * p[2] - z * p[1], z * p[0] - x * p[2], x * p[1] - y * p[0]]
+    const c2 = [y * c1[2] - z * c1[1], z * c1[0] - x * c1[2], x * c1[1] - y * c1[0]]
+    return [p[0] + 2 * (c1[0] * w + c2[0]), p[1] + 2 * (c1[1] * w + c2[1]), p[2] + 2 * (c1[2] * w + c2[2])]
+  }
+  for (const e of [[10, 20, 30], [-60, 135, 5], [90, -45, 170]]) {
+    const q = R.eulerQuat(...e)
+    const qc = [q[0], -q[1], -q[2], q[3]]
+    const p = [0.3, -1.2, 2.5]
+    const a = rotate(q, p)
+    const b = rotate(qc, [p[0], p[1], -p[2]])
+    close(a[0], b[0], 1e-9); close(a[1], b[1], 1e-9); close(-a[2], b[2], 1e-9)
+  }
+}
+
 // ---------------------------------------------------------------- 相机投影
 {
   const cam = { x: 0, y: 1.6, z: 0, pitch: 0, yaw: 0, roll: 0, fov: 60 }
