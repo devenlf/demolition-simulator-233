@@ -9,11 +9,15 @@ export function close(a, b, what, eps = EPS) {
   if (!(Math.abs(a - b) < eps)) throw new Error(`${what}：TS ${a} vs Lua ${b}`)
 }
 
+/** 逐个比（误差 < 1e-6）。a 是 Float32Array（网格顶点）时允许 float32 自身的舍入：max(1e-6, |v|·2⁻²³)
+ *  —— 原版 UrhoX 的顶点也是 float32 存的，世界坐标几十米的警示条 1e-6 本来就存不下 */
 export function closeArr(a, b, what, eps = EPS) {
   b = arr(b)
   assert.equal(a.length, b.length, `${what} 长度 TS ${a.length} vs Lua ${b.length}`)
+  const f32 = a instanceof Float32Array
   for (let i = 0; i < a.length; i++) {
-    if (!(Math.abs(a[i] - b[i]) < eps)) throw new Error(`${what}[${i}]：TS ${a[i]} vs Lua ${b[i]}`)
+    const e = f32 ? Math.max(eps, Math.abs(b[i]) * 1.1920929e-7) : eps
+    if (!(Math.abs(a[i] - b[i]) < e)) throw new Error(`${what}[${i}]：TS ${a[i]} vs Lua ${b[i]}`)
   }
 }
 
@@ -59,7 +63,7 @@ export function cmpMesh(mesh, comp, what) {
 export function cmpNode(ts, lua, euler, what = ts.name, stat = { nodes: 0, tris: 0, parts: 0, buckets: 0 }) {
   assert.equal(ts.name, lua.name, `${what} 名字`)
   closeArr(ts.position, lua.pos, `${what} 位置`)
-  closeQuat(euler(...ts.rotation).toArray(), lua.rot, `${what} 旋转`)
+  closeQuat(ts.quat ?? euler(...ts.rotation).toArray(), lua.rot, `${what} 旋转`)
   closeArr(ts.scale, lua.scale, `${what} 缩放`)
   const comps = arr(lua.comps)
   const geo = comps.find(c => c.type === 'CustomGeometry')
@@ -90,3 +94,26 @@ export function cmpNode(ts, lua, euler, what = ts.name, stat = { nodes: 0, tris:
 
 /** JS 数组 → Lua 表字面量 */
 export const luaLit = v => JSON.stringify(v).replace(/\[/g, '{').replace(/\]/g, '}')
+
+/** 特效实例（FxInst）和原版节点这一帧的记录 [可见, x, y, z, qw, qx, qy, qz, sx, sy, sz, 材质] 一致（不可见时只比可见性） */
+export function cmpInst(inst, rec, what) {
+  assert.equal(inst.visible ? 1 : 0, rec[0], `${what} 可见`)
+  if (!rec[0]) return
+  closeArr([inst.px, inst.py, inst.pz], rec.slice(1, 4), `${what} 位置`)
+  closeQuat([inst.qw, inst.qx, inst.qy, inst.qz], rec.slice(4, 8), `${what} 旋转`)
+  closeArr([inst.sx, inst.sy, inst.sz], rec.slice(8, 11), `${what} 缩放`)
+  if (rec[11]) cmpMat(inst.material, rec[11], `${what} 材质`)
+}
+
+/** Geometry 和原版 CustomGeometry 子几何 { v, n } 一致 */
+export function cmpGeom(g, lg, what) {
+  closeArr(g.positions, lg.v, `${what} 顶点`)
+  closeArr(g.normals, lg.n ?? lg.nrm, `${what} 法线`)
+  return g.positions.length / 9
+}
+
+/** 和 art-urho.lua 的 Lcg 一样的 Park–Miller 随机数 */
+export function lcg(seed) {
+  let s = seed
+  return () => (s = (s * 16807) % 2147483647) / 2147483647
+}

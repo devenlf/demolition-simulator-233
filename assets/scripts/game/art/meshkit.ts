@@ -102,12 +102,16 @@ export const IDENTITY = new Quat(1, 0, 0, 0)
 export type V3T = [number, number, number]
 export type Q4T = [number, number, number, number]
 
-/** 一个材质一段：非索引平面着色（每个三角形 3 个独立顶点，法线是面法线），indices 为 0..n-1 顺序 */
-export interface MeshPart {
-  material: MatSpec
+/** 一段几何：非索引平面着色（每个三角形 3 个独立顶点，法线是面法线），indices 为 0..n-1 顺序 */
+export interface Geometry {
   positions: Float32Array
   normals: Float32Array
   indices: Uint32Array
+}
+
+/** 一个材质一段 */
+export interface MeshPart extends Geometry {
+  material: MatSpec
 }
 
 /** ≈ 原版 Builder:Build 出来的多材质 CustomGeometry（第 i 段 = 第 i 个子几何，材质顺序同原版） */
@@ -131,6 +135,8 @@ export interface ModelNode {
   position: V3T
   /** 本地旋转：欧拉角（度）= 原版 Quaternion(pitch, yaw, roll) 的参数 */
   rotation: V3T
+  /** 本地旋转的四元数 [w, x, y, z]（原版用 Quaternion(from, to) 这类不是欧拉角的旋转时给出；有它时优先于 rotation） */
+  quat?: Q4T
   scale: V3T
   /** 程序拼出的网格（原版 MeshKit Build 出来的 CustomGeometry） */
   mesh?: BuiltMesh
@@ -141,15 +147,20 @@ export interface ModelNode {
   children: ModelNode[]
 }
 
-/** 平铺的方块 / 零件（世界坐标）：街道、场地标记这类直接摆的 Mat.Part */
+/** 平铺的方块 / 零件（世界坐标）：街道、场地标记这类直接摆的 Mat.Part，由 flattenParts 从节点树算出 */
 export interface Block {
-  model: PrimModel
+  model: PrimModel | 'Ring'
+  /** 世界坐标中心 */
   center: V3T
+  /** 尺寸（= 世界缩放；内置模型都是单位尺寸） */
   size: V3T
-  /** 欧拉角（度），= 原版 Quaternion(pitch, yaw, roll) */
-  rotation: V3T
+  /** 世界旋转四元数 [w, x, y, z] */
+  quat: Q4T
   material: MatSpec
   castShadows: boolean
+  /** 所在节点名（如 Box）和父节点名（如 Shed、ChargeMark），方便渲染层分组 */
+  name: string
+  parent: string
 }
 
 /** 新建一个空节点 */
@@ -179,6 +190,25 @@ export function meshChild(parent: ModelNode, name: string, mb: Builder, castShad
   n.castShadows = !!castShadows
   parent.children.push(n)
   return n
+}
+
+/** 节点的本地旋转四元数（quat 优先，否则欧拉角） */
+export function nodeQuat(n: ModelNode): Quat {
+  return n.quat ? new Quat(n.quat[0], n.quat[1], n.quat[2], n.quat[3]) : euler(n.rotation[0], n.rotation[1], n.rotation[2])
+}
+
+/** 把节点树里所有内置模型零件（part）平铺成世界坐标方块列表（位置 = 父位置 + 父旋转·(父缩放 × 本地位置)，旋转相乘，缩放相乘） */
+export function flattenParts(root: ModelNode, out: Block[] = [], pPos = new Vec3(), pRot = IDENTITY, pScale = new Vec3(1, 1, 1), pName = ''): Block[] {
+  const lp = new Vec3(root.position[0] * pScale.x, root.position[1] * pScale.y, root.position[2] * pScale.z)
+  const pos = pPos.add(pRot.rotate(lp))
+  const rot = pRot.mul(nodeQuat(root))
+  const scale = new Vec3(pScale.x * root.scale[0], pScale.y * root.scale[1], pScale.z * root.scale[2])
+  if (root.part) {
+    out.push({ model: root.part.model, center: pos.toArray(), size: scale.toArray(), quat: rot.toArray(), material: root.part.material,
+      castShadows: !!root.castShadows, name: root.name, parent: pName })
+  }
+  for (const c of root.children) flattenParts(c, out, pos, rot, scale, root.name)
+  return out
 }
 
 /** 按名字找子节点（≈ GetChild(name, recursive)） */

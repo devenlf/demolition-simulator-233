@@ -170,16 +170,15 @@ function DumpNode(n)
     comps = comps, kids = kids }
 end
 
---- 深度优先在函数的上值里找名为 name 的上值（原版 local function 拿出来用）
-function FindUpvalue(fn, name, seen)
-  seen = seen or {}
+--- 深度优先在函数的上值里找名为 name 的上值（原版 local function 拿出来用）：返回持有它的函数和上值序号
+local function findRef(fn, name, seen)
   if seen[fn] then return nil end
   seen[fn] = true
   local i = 1
   while true do
-    local n, v = debug.getupvalue(fn, i)
+    local n = debug.getupvalue(fn, i)
     if not n then break end
-    if n == name then return v, fn, i end
+    if n == name then return fn, i end
     i = i + 1
   end
   i = 1
@@ -187,17 +186,25 @@ function FindUpvalue(fn, name, seen)
     local n, v = debug.getupvalue(fn, i)
     if not n then break end
     if type(v) == 'function' then
-      local r, f, k = FindUpvalue(v, name, seen)
-      if r ~= nil then return r, f, k end
+      local f, k = findRef(v, name, seen)
+      if f then return f, k end
     end
     i = i + 1
   end
   return nil
 end
 
---- 设上值（找到持有它的函数再 setupvalue，闭包共享同一个上值）
+--- 取上值的值（找不到报错）
+function FindUpvalue(fn, name)
+  local f, k = findRef(fn, name, {})
+  assert(f, '找不到上值 ' .. name)
+  local _, v = debug.getupvalue(f, k)
+  return v
+end
+
+--- 设上值（闭包共享同一个上值）
 function SetUpvalue(fn, name, value)
-  local _, f, k = FindUpvalue(fn, name)
+  local f, k = findRef(fn, name, {})
   assert(f, '找不到上值 ' .. name)
   debug.setupvalue(f, k, value)
 end
@@ -218,4 +225,13 @@ function Lcg(seed)
     s = (s * 16807) % 2147483647
     return s / 2147483647
   end
+end
+
+--- 一个特效节点这一帧的记录：{ 可见, x, y, z, qw, qx, qy, qz, sx, sy, sz, 材质? }
+function InstRec(n, en, withMat)
+  local sm = n:GetComponent('StaticModel')
+  local mat = nil
+  if withMat and sm then mat = DumpMat(sm.material) end
+  return { en and 1 or 0, n.position.x, n.position.y, n.position.z, n.rotation.w, n.rotation.x, n.rotation.y, n.rotation.z,
+    n.scale.x, n.scale.y, n.scale.z, mat }
 end
