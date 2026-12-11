@@ -1,0 +1,134 @@
+-- 楼 / 地块对拍（tools/tests/{gen,level-site,buildings,interior,...}.test.mjs）补的桩：在 stubs.lua 之后 require。
+--   · cache:GetFile 读原版 assets/ 下的文件（城市包数据 Data/Synty/*.json）
+--   · Sfx / Debris / State 这几个引擎相关模块换成空壳
+--   · 场景节点 / 材质 / 自定义几何：只记录调用（FakeNode），对拍时把记录导出来和 TS 产出的数据比
+--   · 下面的统计函数（genStats 等）两边算同样的东西
+local scriptsDir = package.searchpath("Game.Config", package.path):gsub("/Game/Config%.lua$", "")
+MAKER_DIR = scriptsDir:gsub("/scripts$", "")
+
+local File = {}
+File.__index = File
+function File:ReadString() return self.txt end
+cache = {
+    GetFile = function(_, path)
+        local f = io.open(MAKER_DIR .. "/assets/" .. path, "rb")
+        if not f then return nil end
+        local txt = f:read("a")
+        f:close()
+        return setmetatable({ txt = txt }, File)
+    end,
+    GetResource = function() return {} end,
+}
+
+package.loaded["Game.Sfx"] = { Play = function() end }
+package.loaded["Game.Debris"] = { SpawnDust = function() end, SpawnCoin = function() end, SpawnPiece = function() end }
+package.loaded["Game.State"] = { contracts = {} }
+
+---------------------------------------------------------------- 假场景：记录建了什么
+LOG = { parts = {}, decor = {}, proxies = {}, batches = {}, tapes = {}, colliders = {}, props = {} }
+
+local Node = {}
+Node.__index = Node
+local function newNode(name, parent)
+    return setmetatable({ name = name, parent = parent, children = {}, comps = {}, position = Vector3(0, 0, 0), enabled = true }, Node)
+end
+function Node:CreateChild(name)
+    local n = newNode(name, self)
+    self.children[#self.children + 1] = n
+    return n
+end
+function Node:CreateComponent(t)
+    local c = { type = t, node = self, castShadows = true }
+    if t == "CustomGeometry" then
+        c.geoms = {}
+        c.SetNumGeometries = function(self2, n) self2.n = n end
+        c.BeginGeometry = function(self2, gi) self2.cur = { gi = gi, verts = {} }; self2.geoms[gi + 1] = self2.cur end
+        c.DefineVertex = function(self2, v) local t2 = self2.cur.verts; t2[#t2 + 1] = { v.x, v.y, v.z } end
+        c.DefineNormal = function() end
+        c.DefineTexCoord = function() end
+        c.SetMaterial = function(self2, gi, m) self2.geoms[gi + 1].mat = m end
+        c.Commit = function() end
+        c.FillModel = function() end
+    end
+    self.comps[t] = c
+    return c
+end
+function Node:GetComponent(t) return self.comps[t] end
+function Node:Remove() self.removed = true end
+function Node:SetEnabled(e) self.enabled = e end
+function Node:SetDeepEnabled(e) self.enabled = e end
+function Node:SetScale(s) self.scale = s end
+function Node:GetChildren() return self.children end
+FakeNode = newNode
+Material = { new = function() return {} end }
+Model = { new = function() return {} end }
+Variant = function(v) return v end
+TRIANGLE_LIST = 0
+TU_DIFFUSE = 0
+Quaternion = function(a, b, c, d) return { a = a, b = b, c = c, d = d } end
+
+function FakeScene() return newNode("Scene", nil) end
+
+-- 材质：记颜色参数
+local Mat = {}
+function Mat.Color(r, g, b, rough, metal) return { kind = "color", r = r, g = g, b = b, rough = rough or 0.8, metal = metal or 0.0 } end
+function Mat.Alpha(r, g, b, a) return { kind = "alpha", r = r, g = g, b = b, a = a } end
+function Mat.Glow(r, g, b, a) return { kind = "glow", r = r, g = g, b = b, a = a } end
+function Mat.Unlit(r, g, b) return { kind = "unlit", r = r, g = g, b = b } end
+function Mat.Model(name) return { name = name } end
+function Mat.Part(parent, model, pos, scale, mat, rot)
+    local n = parent:CreateChild(model)
+    n.position = pos
+    n.scale = scale
+    local sm = n:CreateComponent("StaticModel")
+    sm.material = mat
+    sm.castShadows = true
+    LOG.parts[#LOG.parts + 1] = { model = model, pos = { pos.x, pos.y, pos.z }, size = { scale.x, scale.y, scale.z }, mat = mat, sm = sm, rot = rot }
+    return n
+end
+package.loaded["Game.Mat"] = Mat
+
+---------------------------------------------------------------- 统计（两边算同样的东西）
+--- 32 位滚动哈希
+function hashPush(h, v) return (h * 31 + v) & 0xffffffff end
+
+--- 生成的楼：格子 + 颜色 + 外壳的统计（names = 色块名表，顺序和 TS 的 SW_NAMES 一样）
+function genStats(g, d, place, mats, names)
+    local pidx = {}
+    for i, n in ipairs(names) do pidx[n] = i end
+    local N = g.nx * g.ny * g.nz
+    local kc, pc = {}, {}
+    local h = 0
+    for i = 1, N do
+        local k = g.k[i] or 0
+        local p = g.paint[i] and (pidx[g.paint[i]] or 99) or 0
+        h = hashPush(h, k * 128 + p)
+        kc[tostring(k)] = (kc[tostring(k)] or 0) + 1
+        if k >= 10 then pc[tostring(p)] = (pc[tostring(p)] or 0) + 1 end
+    end
+    local hg = 0
+    local nv = 0
+    for i, _ in pairs(d.vx) do if i + 1 > nv then nv = i + 1 end end
+    for i = 0, nv - 1 do
+        hg = hashPush(hg, math.floor(d.vx[i] * 1000 + 0.5))
+        hg = hashPush(hg, math.floor(d.vy[i] * 1000 + 0.5))
+        hg = hashPush(hg, math.floor(d.vz[i] * 1000 + 0.5))
+        hg = hashPush(hg, math.floor(d.vu[i] * 1048576 + 0.5))
+        hg = hashPush(hg, math.floor(d.vv[i] * 1048576 + 0.5))
+    end
+    local ht = 0
+    for i = 1, #d.tri do ht = hashPush(ht, d.tri[i]) end
+    local hp = 0
+    for p = 1, #d.pieceAnchor do
+        hp = hashPush(hp, d.pieceAnchor[p] - 1)
+        hp = hashPush(hp, d.pieceTriStart[p])
+        hp = hashPush(hp, d.pieceTriCount[p])
+    end
+    local hpo = 0
+    for i = 1, N do hpo = hashPush(hpo, (d.pieceOf[i] or 0)) end   -- 0 基碎块号 + 1（没有 = 0）
+    return {
+        nx = g.nx, ny = g.ny, nz = g.nz, cell = g.cell, solid = d.solid, np = #d.pieceAnchor, nv = nv, nt = #d.tri // 3,
+        kc = kc, pc = pc, hk = h, hg = hg, ht = ht, hp = hp, hpo = hpo,
+        place = { place.x, place.y, place.z }, mats = mats, wallColor = d.wallColor, roofColor = d.roofColor,
+    }
+end
