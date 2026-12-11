@@ -101,7 +101,8 @@ Quaternion = function(a, b, c, d)
         if dd > -1 + 1e-6 then
             local cx, cy, cz = s.y * e.z - s.z * e.y, s.z * e.x - s.x * e.z, s.x * e.y - s.y * e.x
             local k = math.sqrt((1 + dd) * 2)
-            return quat(0.5 * k, cx / k, cy / k, cz / k)
+            local inv = 1 / k
+            return quat(0.5 * k, cx * inv, cy * inv, cz * inv)
         end
         local ax = Vector3(0, -s.z, s.y)
         if ax:Length() < 1e-6 then ax = Vector3(s.z, 0, -s.x) end
