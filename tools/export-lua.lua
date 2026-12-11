@@ -113,9 +113,13 @@ if ok then write("synty-index", idx) else print("  跳过 SyntyIndex：" .. tost
 local ok2, var = pcall(require, "Game.SyntyVariants")
 if ok2 then write("synty-variants", var) else print("  跳过 SyntyVariants：" .. tostring(var)) end
 
--- 原版版本号，方便以后对照
-local h = io.popen("git -C '" .. src .. "' log -1 --format=%h 2>/dev/null")
-local rev = h and h:read("*l") or "?"
-if h then h:close() end
+-- 原版版本号，方便以后对照。从 git archive 解出来的快照目录不是 git 仓库：用环境变量 MAKER_REV 指定
+--（例：MAKER_REV=a8418b3 lua tools/export-lua.lua <快照目录> assets/scripts/game/data）
+local rev = os.getenv("MAKER_REV")
+if not rev or rev == "" then
+    local h = io.popen("git -C '" .. src .. "' log -1 --format=%h 2>/dev/null")
+    rev = h and h:read("*l") or "?"
+    if h then h:close() end
+end
 write("source", { maker = rev, exportedBy = "tools/export-lua.lua" })
 print("原版 " .. rev)
