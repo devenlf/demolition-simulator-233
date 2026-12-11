@@ -855,7 +855,8 @@ export interface UiCallbacks {
   onOvertimeSkip(): void
 
   // ---- 工具棚
-  /** 详情主按钮：购买 / 装备 / 买下试用的（原版 cb.onShopTool） */
+  /** 详情主按钮：购买 / 装备 / 买下试用的（原版 cb.onShopTool）。从工具栏点没买的工具进来（打开时 select = 它）
+   *  买到就关工具棚回去干活（原版 Shop.Action 的 focus_）：这个判断在主循环 */
   onShopTool(id: string): void
   /** 详情里的升级（本单工具等级） */
   onShopLevelUp(id: string): void

@@ -5,6 +5,18 @@
 // 舞台按 1 基准像素 = scale 个 CSS 像素整体缩放：scale = min(视口高 / 531, 视口宽 / 1100)，所以 844×390 的手机上
 // 舞台是 1150×531 基准像素（和原版手机上一样），1280×590 同样大小，568×320 窄屏多给一点宽度。
 // 安全区：233 横屏左右至少 47、底部至少 21 CSS 像素（再和 env(safe-area-inset-*) 取大），换算成基准像素给 .safe 层。
+//
+// 主循环接线（集成者照这个来）：
+//   const ui = new DomUi(callbacks)                 // 建一次；根节点挂在 body 上，盖在 Cocos 画布上面
+//   每帧：ui.update(view, dt)                        // view 见 view.ts（可以是同一个对象原地改）
+//   触控面板（view.pad.active 为真时）：
+//     const [mx, mz] = ui.pad.movement()            // 摇杆：x 向右、z 向前，长度 ≤ 1
+//     const [lx, ly] = ui.pad.consumeLook()         // 视角增量（设计单位）× Config.Player.touchSens × 灵敏度 = 度
+//     ui.pad.hitHeld() / ui.pad.loopOn              // 出手键按着 / 「连续」开着
+//     ui.pad.consumePress('swap' | 'blast' | 'jump')// 按一下的键
+//   弹窗互斥、✕ 返回来处、Esc / 键盘、音效、存档都在主循环：界面只回调（UiCallbacks），显示 view.popups 里列的弹窗。
+//   飘字 / 场景标签：主循环每帧把世界坐标投影成屏幕 CSS 像素放进 view.hud.floats / labels（飘字带 t = 出现秒数）。
+//   截图 / 测试：ui.debugStampPose(t)、ui.debugResultAt(t)、ui.debugResetConfirm()、ui.debugTitle(id)。
 import { uiDocument, uiWindow } from './dom-env'
 import { C, css, div, pt, setClickSfx, setText, show, span } from './dom'
 import { BriefLayer, ResultLayer } from './docs'
