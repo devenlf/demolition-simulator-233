@@ -1,0 +1,211 @@
+// 验收 C1 蒙层铺满 + C3 / C4 按钮不被裁（照农场 tools/acceptance/masks.mjs，改成拆楼的弹窗）：
+//   逐个打开弹窗截图，再把整个界面层临时藏掉截一张「只有 3D 画面」的基准图（同一时刻、同一机位），比较屏幕四角、四边中点
+//   8 个点的亮度：蒙层盖到的地方明显变暗（比值 < 0.9）。基准不用「首页 / 局内无弹窗」截图：首页自带左侧压暗渐变，开弹窗时首页层会藏起来，
+//   拿它当基准会把正常的蒙层算成「变亮」。
+//   同时把最上层弹窗里所有可点的控件（.ia）量一遍：整个在屏幕里、不进 233 安全区（横屏左右 47、底 21）；
+//   出了屏幕但在可滚动的列表里的算「能滚到」，不算裁切。首页 / 局内 HUD 的按钮也查安全区。
+//   node tools/browser/run.mjs tools/acceptance/masks.mjs --gpu --size 844x390@2 --out .cache/acceptance/masks-844x390
+// 截图和 report.json 在 --out 目录。退出码非 0 = 有漏光或裁切。
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { enterContract, faceMain, until } from '../browser/scenarios/_flow.mjs'
+
+/** 8 个采样点的平均亮度（截图在页面里解码，不依赖 ffmpeg） */
+async function lum(t, png) {
+  const dpr = t.viewport.deviceScaleFactor || 1
+  return t.ev(async (b64, dpr) => {
+    // 不走 fetch(data:)：几 MB 的 data URL 会被拒（ERR_INVALID_URL）
+    const bin = atob(b64)
+    const u8 = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i)
+    const bmp = await createImageBitmap(new Blob([u8], { type: 'image/png' }))
+    const c = document.createElement('canvas')
+    c.width = bmp.width; c.height = bmp.height
+    const g = c.getContext('2d')
+    g.drawImage(bmp, 0, 0)
+    const W = bmp.width, H = bmp.height, s = Math.round(6 * dpr)
+    const pts = { tl: [2, 2], tm: [W / 2 - s / 2, 2], tr: [W - s - 2, 2], ml: [2, H / 2], mr: [W - s - 2, H / 2], bl: [2, H - s - 2], bm: [W / 2 - s / 2, H - s - 2], br: [W - s - 2, H - s - 2] }
+    const out = {}
+    for (const [k, [x, y]] of Object.entries(pts)) {
+      const d = g.getImageData(Math.round(x), Math.round(y), s, s).data
+      let sum = 0
+      for (let i = 0; i < d.length; i += 4) sum += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]
+      out[k] = sum / (d.length / 4)
+    }
+    return out
+  }, Buffer.from(png).toString('base64'), dpr)
+}
+
+/** 量可点控件：scope = 'popup'（最上层蒙层里）/ 'screen'（不在任何蒙层里的：首页、HUD） */
+const measure = (t, scope) => t.ev(scope => {
+  const W = innerWidth, H = innerHeight
+  const safe = { left: 47, right: 47, bottom: 21 }
+  const visible = el => {
+    for (let p = el; p && p !== document.body; p = p.parentElement) {
+      const cs = getComputedStyle(p)
+      if (cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity === 0) return false
+    }
+    const r = el.getBoundingClientRect()
+    return r.width > 1 && r.height > 1
+  }
+  let root = document.getElementById('cl-ui-root')
+  if (scope === 'popup') {
+    let best = null, bz = -1
+    for (const o of document.querySelectorAll('.overlay')) {
+      if (!visible(o)) continue
+      const z = +(getComputedStyle(o).zIndex) || 0
+      if (z >= bz) { bz = z; best = o }
+    }
+    if (!best) return { error: '没有打开的弹窗' }
+    root = best
+  }
+  const scroller = el => {
+    for (let p = el.parentElement; p && p !== root.parentElement; p = p.parentElement) {
+      const cs = getComputedStyle(p)
+      if ((/(auto|scroll)/.test(cs.overflowY) && p.scrollHeight > p.clientHeight + 1) || (/(auto|scroll)/.test(cs.overflowX) && p.scrollWidth > p.clientWidth + 1)) return p
+    }
+    return null
+  }
+  // 被 overflow:hidden 的祖先截掉一部分（不可滚动）
+  const clippedBy = (el, r) => {
+    for (let p = el.parentElement; p && p !== root.parentElement; p = p.parentElement) {
+      const cs = getComputedStyle(p)
+      if (cs.overflow === 'visible' && cs.overflowX === 'visible' && cs.overflowY === 'visible') continue
+      const q = p.getBoundingClientRect()
+      if (r.left < q.left - 1 || r.right > q.right + 1 || r.top < q.top - 1 || r.bottom > q.bottom + 1) return p
+    }
+    return null
+  }
+  const label = el => (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 16) || el.className.split(' ').slice(0, 2).join('.')
+  const rows = { total: 0, offscreen: [], scrollable: [], clipped: [], intoSafe: [] }
+  for (const el of root.querySelectorAll('.ia')) {
+    if (!visible(el)) continue
+    if (scope === 'screen' && el.closest('.overlay')) continue
+    rows.total++
+    const r = el.getBoundingClientRect()
+    const name = `${label(el)}@${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)}`
+    const out = r.left < -1 || r.top < -1 || r.right > W + 1 || r.bottom > H + 1
+    const sc = scroller(el)
+    if (out || clippedBy(el, r)) {
+      if (sc) rows.scrollable.push(name)
+      else if (out) rows.offscreen.push(name)
+      else rows.clipped.push(name)
+      continue
+    }
+    if (W >= H && (r.left < safe.left - 1 || r.right > W - safe.right + 1 || r.bottom > H - safe.bottom + 1)) rows.intoSafe.push(name)
+  }
+  return rows
+}, scope)
+
+export default async function (t) {
+  const tag = `${t.viewport.width}x${t.viewport.height}`
+  const report = { size: tag, popups: [], screens: [] }
+  let bad = 0
+  await t.open()
+  await t.ready()
+  await t.wait(1500)
+
+  const shot = async name => {
+    const png = await t.page.screenshot()
+    await writeFile(join(t.outDir, `${tag}-${name}.png`), png)
+    return png
+  }
+  const checkScreen = async name => {
+    const m = await measure(t, 'screen')
+    report.screens.push({ name, ...m })
+    const n = m.offscreen.length + m.clipped.length + m.intoSafe.length
+    if (n) bad++
+    console.log(`[${name}] 按钮 ${m.total} 个 · 出屏 ${m.offscreen.length} · 被裁 ${m.clipped.length} · 进安全区 ${m.intoSafe.length}` +
+      (n ? '\n    ' + [...m.offscreen, ...m.clipped, ...m.intoSafe].join('\n    ') : ''))
+  }
+  /** 同一时刻只有 3D 画面（界面层临时藏掉）的截图：亮度基准 */
+  const rawShot = async name => {
+    await t.ev(() => { document.getElementById('cl-ui-root').style.visibility = 'hidden' })
+    await t.wait(150)
+    const png = await shot(name + '-raw')
+    await t.ev(() => { document.getElementById('cl-ui-root').style.visibility = '' })
+    return png
+  }
+  const check = async (name, open, close) => {
+    await open()
+    await t.wait(900)
+    const pops = await t.ev(() => globalThis.__chailou.game.popups.list())
+    const L = await lum(t, await shot(name))
+    const base = await lum(t, await rawShot(name))
+    const ratio = Object.fromEntries(Object.entries(L).map(([k, v]) => [k, base[k] > 8 ? +(v / base[k]).toFixed(2) : null]))
+    const leaks = Object.entries(ratio).filter(([, v]) => v !== null && v >= 0.9).map(([k]) => k)
+    const m = await measure(t, 'popup')
+    const row = { name, popups: pops, leaks, ratio, buttons: m }
+    report.popups.push(row)
+    const n = m.error ? 1 : m.offscreen.length + m.clipped.length + m.intoSafe.length
+    if (leaks.length || n) bad++
+    console.log(`${name.padEnd(11)} 弹窗[${pops.join(',')}] 漏光[${leaks.join(',')}] ${JSON.stringify(ratio)}`)
+    console.log(`            按钮 ${m.total ?? 0} 个 · 出屏 ${m.offscreen?.length ?? '?'} · 被裁 ${m.clipped?.length ?? '?'} · 进安全区 ${m.intoSafe?.length ?? '?'} · 列表里能滚到 ${m.scrollable?.length ?? '?'}` +
+      (m.error ? ` · ${m.error}` : n ? '\n    ' + [...m.offscreen, ...m.clipped, ...m.intoSafe].join('\n    ') : ''))
+    if (close) await close()
+    await t.wait(500)
+  }
+  const closeAll = () => t.ev(() => globalThis.__chailou.game.popups.closeAll())
+  const back = name => () => t.cb('onPopupClose', name)
+
+  // ---------------------------------------------------------------- 首页上开的弹窗
+  // 免广告卡入口：233 包里没配 appKey 不显示；这里假装配置好了，把入口和购买弹窗也查一遍
+  await t.ev(() => {
+    globalThis.__chailou.glue.opts.iap = () => ({ priceText: '¥4.9', owned: false, productName: '永久免广告卡',
+      description: '金色军火箱、开箱加倍不用看视频直接领（其余看视频的地方照旧）。', busy: false, message: '', retrySave: false })
+  })
+  await t.wait(500)
+  await shot('home')
+  await checkScreen('首页')
+  await check('board', () => t.cb('onHomeBoard'), back('board'))
+  await check('catalog', () => t.cb('onHomeCatalog'), back('shop'))
+  await check('achieve', () => t.cb('onHomeAchieve'), back('achieve'))
+  await check('records', () => t.cb('onHomeRecords'), back('records'))
+  await check('titles', () => t.ev(() => globalThis.__chailou.game.openRecords(null, 'titles')), back('records'))
+  await check('settings', () => t.cb('onHomeSettings'), back('settings'))
+  await check('reset-ask', async () => { await t.cb('onHomeSettings'); await t.wait(300); await t.ev(() => globalThis.__chailou.ui.debugResetConfirm()) }, closeAll)
+  await check('iap', () => t.cb('onIapOpen'), back('iap'))
+  await t.ev(() => { globalThis.__chailou.glue.opts.iap = () => null })
+  await t.ev(() => { globalThis.__chailou.state.unlockAll = true })
+  await check('brief', async () => {
+    await t.cb('onHomeBoard'); await t.wait(400)
+    await t.cb('onBoardPick', 'bungalow'); await t.wait(300)
+    if (!(await t.ev(() => globalThis.__chailou.game.popups.list().includes('brief')))) await t.cb('onBoardPick', 'bungalow')
+    await until(t, () => globalThis.__chailou.game.popups.list().includes('brief'), 60000)
+    await t.wait(1200)
+  }, null)
+
+  // ---------------------------------------------------------------- 局内
+  await t.cb('onBriefBegin')
+  await until(t, () => { const c = globalThis.__chailou; return c.contract.working() && c.game.popups.list().length === 0 }, 90000)
+  await faceMain(t)
+  await t.wait(1500)
+  await shot('play')
+  await checkScreen('局内 HUD')
+  await check('pause', () => t.cb('onPause'), back('pause'))
+  await check('shop', () => t.cb('onUpgrade'), back('shop'))
+  await check('short', () => t.ev(() => {
+    const c = globalThis.__chailou
+    const tools = c.glue.build(() => null).hud.tools || []
+    for (const x of tools) { if (x.state !== 'locked') continue; c.game.openShort(x.id); if (c.game.popups.list().includes('short')) return x.id }
+    return null
+  }), back('short'))
+  await check('crateOffer', () => t.ev(() => {
+    const c = globalThis.__chailou, p = c.game.player
+    const b = c.crates.spawnBubble('weapon', p.x, p.y + 1, p.z, { tool: 'ad_rocket' })
+    if (b) c.crates.pickBubble(b)
+  }), back('crateOffer'))
+  await check('overtime', async () => {
+    await t.ev(() => globalThis.__chailou.setTimeLeft(0.3))
+    await until(t, () => globalThis.__chailou.game.popups.list().includes('overtime'), 15000).catch(() => {})
+  }, null)
+  await check('result', async () => {
+    await t.cb('onOvertimeSkip')
+    await until(t, () => globalThis.__chailou.game.popups.list().includes('result'), 15000).catch(() => {})
+    await t.wait(4000)
+  }, null)
+
+  await writeFile(join(t.outDir, `${tag}-report.json`), JSON.stringify(report, null, 2))
+  console.log(`== ${tag}：${report.popups.length} 个弹窗，${bad ? bad + ' 处有问题' : '全部铺满、按钮完整'}`)
+  if (bad) process.exitCode = 1
+}
