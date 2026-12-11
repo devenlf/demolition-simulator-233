@@ -24,11 +24,23 @@ function gaps(): string {
   return s
 }
 
+/**
+ * 界面字体（迁移验收 B5）：官方 MiSans Regular / Bold（和原版 Maker 引擎同一套字体）+ Twemoji 兜底 emoji（▶ ⭐ 🏆 …，原版也走它）。
+ * 文件是 tools/fonts.mjs 按游戏里实际出现的字子集化的 woff2，构建时拷到 build/web-mobile/fonts/（相对 index.html）。
+ * 粗体（font-weight 600 以上，界面里的 .b / 按钮 / 标题都是 700）用真 MiSans-Bold，不靠浏览器合成加粗。
+ * 子集里没有的字（玩家看不到的极少数）和字体没加载出来时，退回系统字体。
+ */
+export const UI_FONT_FAMILY = '"MiSans","Twemoji",-apple-system,"PingFang SC","Noto Sans SC","Noto Sans CJK SC","Source Han Sans SC","Microsoft YaHei","Hiragino Sans GB",sans-serif'
+const FONT_FACES =
+  '@font-face{font-family:"MiSans";src:url("fonts/MiSans-Regular.woff2") format("woff2");font-weight:100 500;font-style:normal;font-display:swap;}' +
+  '@font-face{font-family:"MiSans";src:url("fonts/MiSans-Bold.woff2") format("woff2");font-weight:600 900;font-style:normal;font-display:swap;}' +
+  '@font-face{font-family:"Twemoji";src:url("fonts/Twemoji.woff2") format("woff2");font-display:swap;}'
+
 export function styleCss(): string {
-  return `
+  return `${FONT_FACES}
 #cl-ui-root{position:fixed;left:0;top:0;width:100%;height:100%;overflow:hidden;pointer-events:none;z-index:20;
   -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;
-  font-family:-apple-system,"PingFang SC","Noto Sans SC","Noto Sans CJK SC","Source Han Sans SC","Microsoft YaHei","Hiragino Sans GB",sans-serif;}
+  font-family:${UI_FONT_FAMILY};}
 #cl-ui-root *{box-sizing:border-box;}
 .cl-pad{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;touch-action:none;}
 .cl-stage{position:absolute;left:0;top:0;transform-origin:0 0;pointer-events:none;color:${C.text};font-size:${pt(13)};line-height:1.3;text-align:left;touch-action:none;}

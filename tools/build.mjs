@@ -1,5 +1,6 @@
 // 构建 233 H5 包（Cocos Creator 3.8.8 → build/web-mobile），再做 233 需要的后处理：
-//   标题、viewport-fit、安全底色、233 激励视频 / 内购 SDK、百度统计；static-ui 图标拷进 ui/；转译到 Chrome 80 / Safari 15；
+//   标题、viewport-fit、安全底色、233 激励视频 / 内购 SDK、百度统计；static-ui 图标拷进 ui/、static-fonts 字体拷进 fonts/
+//   （MiSans + Twemoji 子集，tools/fonts.mjs 生成，首屏两个字重 preload）；转译到 Chrome 80 / Safari 15；
 //   检查产物里没有中文路径和 sourcemap。
 //   npm run build
 //   COCOS_REAL_ROOT="$(pwd -P)" npm run build        # Agent 后台环境：经系统启动器（open）跑 Cocos
@@ -106,6 +107,9 @@ html = html.replace(/(<meta\s+name="viewport"\s+content="[^"]*)"/i,
   (_m, prefix) => (prefix.includes('viewport-fit=cover') ? `${prefix}"` : `${prefix},viewport-fit=cover"`))
 const additions = [
   '<style id="233-safe-style">html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#1d2126;}</style>',
+  // 界面字体（ui/style.ts 的 @font-face）：加载页就要用，提前下
+  '<link id="font-preload-regular" rel="preload" href="fonts/MiSans-Regular.woff2" as="font" type="font/woff2" crossorigin>',
+  '<link id="font-preload-bold" rel="preload" href="fonts/MiSans-Bold.woff2" as="font" type="font/woff2" crossorigin>',
   ...(BAIDU_TAG ? [BAIDU_TAG] : []),
   '<script id="233-reward-sdk" async src="https://cdn.233xyx.com/h5ad/metah5ad_v1.min.js"></script>',
   ...(IAP_ON ? ['<script id="233-iap-sdk" type="module" src="https://wstatic-01-ali.233leyuan.com/common/h5API/mta-h5-api.js"></script>'] : []),
@@ -116,6 +120,11 @@ await writeFile(entry, html)
 // 界面图标（纯 ASCII 文件名）→ build/web-mobile/ui/
 await mkdir(join(webDir, 'ui'), { recursive: true })
 for (const name of await readdir(join(root, 'static-ui'))) await copyFile(join(root, 'static-ui', name), join(webDir, 'ui', name))
+// 界面字体（只拷 woff2；chars.txt 是子集字表，不进包）
+await mkdir(join(webDir, 'fonts'), { recursive: true })
+for (const name of (await readdir(join(root, 'static-fonts'))).filter(n => n.endsWith('.woff2'))) {
+  await copyFile(join(root, 'static-fonts', name), join(webDir, 'fonts', name))
+}
 
 const files = await listFiles(webDir)
 for (const file of files.filter(f => f.endsWith('.js'))) {
