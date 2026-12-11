@@ -205,7 +205,20 @@ for _, yaw in ipairs({ 0, 30, 90, 200 }) do
   local a, b, c, d = Synty.Footprint('SM_Prop_BusStop_01', 3.0, -2.0, yaw, 6.5, 0.2)
   out.fp[#out.fp + 1] = { a, b, c, d }
 end
+out.sp = {}
+for _, v in ipairs({ { rot = 90, mirror = true, pal = 2 }, { rot = 180 }, { rot = 270, mirror = true } }) do
+  local d = Synty.LoadVariant('SM_Bld_House_03', v)
+  local t = {}
+  for i = 0, 3000, 137 do local x, y, z = Synty.SkinPos(d, i); t[#t + 1] = { x, y, z } end
+  out.sp[#out.sp + 1] = t
+end
 print(json(out))`)
+
+;[{ rot: 90, mirror: true, pal: 2 }, { rot: 180 }, { rot: 270, mirror: true }].forEach((v, k) => {
+  const d = S.loadVariant('SM_Bld_House_03', v)
+  let n = 0
+  for (let i = 0; i <= 3000; i += 137) S.skinPos(d, i).forEach((x, j) => near(x, dl.sp[k][n][j], 1e-12, 'SkinPos')), n++
+})
 
 function decorInfo(d) {
   let vsum = 0

@@ -10,6 +10,7 @@
 // 随机数：random 字段（默认 Math.random），测试里换成和 Lua 同公式的 LCG，调用顺序和原版逐个对应。
 // 音效：原版 Debris 不放音效。
 // 下标：原版 random(1, n) 取 1 基下标，这里换成 0 基（randInt(1, n) - 1）。
+// 代码里写死的常数（速度、尺寸、概率、寿命等）全部照抄原版同名函数，逐行对应。
 import { CONFIG } from './data/config'
 import type { Wall, WallCellRef } from './wall'
 import { MeshBuf, MeshData } from './geom'

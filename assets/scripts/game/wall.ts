@@ -18,6 +18,7 @@
 //   index() / Index  Lua 返回 1 基；TS 返回 0 基
 //
 // 原版里的 Yield.tick（分帧让出）去掉了；热点（支撑求解、分块网格）全用 TypedArray，不按格建对象。
+// 代码里写死的常数（裂纹、贴地底面不画、重砌每行 0.05 / 0.07 秒、射线 1024 步等）照抄原版同名函数。
 import { CONFIG } from './data/config'
 import * as Synty from './synty'
 import type { SyntyData } from './synty'
@@ -419,6 +420,11 @@ export class Wall {
   /** 这一格的色调（1 基）≈ Tone */
   tone(i: number): number {
     return (this.cellb[i] & 3) + 1
+  }
+
+  /** 外壳碎块 p（0 基）还在不在：锚点格还在就画（原版 BuildChunkSkin 的判断；碎块画在锚点所在的块里，见 chunkPieces） */
+  pieceAlive(p: number): boolean {
+    return this.skin !== undefined && this.hp[this.skin.pieceAnchor[p]] > 0
   }
 
   /** 总格数（含空气）≈ CellCount */

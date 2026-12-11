@@ -10,6 +10,7 @@
 // 音效：onSfx(name, opts)（原版 Sfx.Play），名字照原版：rubble_fall、collapse_big。
 // 随机数：random 字段（默认 Math.random；测试里换成和 Lua 同公式的 LCG），调用顺序和原版逐个对应。
 // 时间预算：clock()（秒），原版用 os.clock 控制每帧建几个整块。
+// 代码里写死的常数（速度、尺寸、概率、寿命等）全部照抄原版同名函数，逐行对应。
 import { CONFIG } from './data/config'
 import * as Synty from './synty'
 import type { Wall, WallCellRef } from './wall'
@@ -119,6 +120,7 @@ export function buildCellsMesh(wall: Wall, cells: WallCellRef[], set: Set<number
   const kinds = wall.kinds
   for (const c of cells) {
     const kb = keyBytes(c.mat)
+    // 原版槽号 (#mat*1000 + mat:byte(1))*100 + tone：长度和首字母相同的材质（sheet / steel）会并进同一组、用先出现那种的颜色，照搬
     const slot = (kb.len * 1000 + kb.first) * 100 + c.tone
     let g = groups.get(slot)
     if (!g) {
