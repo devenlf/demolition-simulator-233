@@ -62,6 +62,7 @@ assets/scripts/
 
 ## 4. 进度记录
 
+- 2026-12-11：楼和地块纯逻辑（port/levels）：gen/*、gen、buildings、train-yard、districts、district、level-site、street、props、interior、hazard-tape、sequence、scene-spec、decor；对拍 gen 181 块逐格、60 单场景 / 楼列表 / 街边道具、29 个合同蓝图、13 栋室内摆放、按栋激活状态机、起爆顺序全一致。
 - 2026-12-11：建工程目录 `拆楼模拟器/233`（从大海捞针 233 拷骨架：minidom、MiniDomLayer、TouchPadCanvas、Ads、Analytics、Iap、Sfx、platform、build 工具、.233-agent），删掉干草专用代码。
 
 ## 5. 写代码的约定（并行开发都按这个来）
@@ -76,4 +77,10 @@ assets/scripts/
 
 ## 6. 原版问题记录（照搬，待用户决定）
 
-（暂无）
+楼和地块（port/levels）：
+- Gen/Core.lua `G:Finish`：断面 / 碎渣颜色用 `pairs` 挑外墙、屋顶里格数最多的颜色，并列时 Lua 遍历顺序不定（同一栋每次运行可能不同）；TS 取先出现的。60 单 181 块实测都没有并列（对拍全一致）。
+- Gen/Mains.lua `clock`：尖顶每一层画了两遍（结果一样，无害）。
+- Gen.lua `Gen.Key`：`tostring` 分得出整数 8 和浮点 8.0，导出的关卡表分不出，TS 的缓存键个别写法可能和原版不同（只当缓存键 / 材质名前缀，不影响格子）。
+- Interior.lua 位置一律按 0.25 米格算、要求头顶 8 格空：对 0.5 米格的生成楼不对（裙楼 / 车间的家具位置会缩到一半，塔楼层高不够摆不出）。原版只在街道合同主楼上调 `Interior.Furnish`（main.lua `furnishMain`），大地块的楼从不摆室内道具，所以目前走不到。照搬。
+- LevelSite.lua 远处邻地剪影用 `p.baseY`，而 baseY 是 `LevelSite.Slots` 里 `Gen.SetOnPodium` 写进关卡表的（同一局里先装过那一单才有）；目前站在裙楼上的塔楼只在第三章（lot，不画邻地），没有实际影响。
+- District.lua `Update` 按距离排队用 `table.sort`（不稳定），同距离的几栋先后原版不定；TS 是稳定排序。

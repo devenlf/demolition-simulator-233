@@ -8,8 +8,8 @@ import { loadVoxel } from './_voxel.mjs'
 import { runLua } from '../parity/run-lua.mjs'
 import { same, luaTable, arr } from './_levels.mjs'
 
-const M = await loadVoxel(['assets/scripts/game/district', 'assets/scripts/game/level-site'])
-const { District, levelSiteLoad, LEVEL_BY_NO } = M
+const M = await loadVoxel(['assets/scripts/game/district', 'assets/scripts/game/level-site', 'assets/scripts/game/wall'])
+const { District, levelSiteLoad, LEVEL_BY_NO, Wall } = M
 
 const NOS = [21, 36, 26, 45, 70]
 const BUDGET = 70000
@@ -248,4 +248,27 @@ ts.forEach((a, i) => {
 })
 console.log(`district 对拍：${NOS.length} 单 × 两遍共 ${nSteps} 步状态一致（激活 ${nAct} 次、冻结 ${nFreeze} 次、读档复原 ${nRestore} 次、跨楼支撑格 ${nAttach} 个；预算 ${BUDGET} 格）`)
 console.log(`  TS ${tsMs.toFixed(0)} ms`)
+
+// ---------------- 接真的格子墙（wall.ts）：状态 / 量方要和假墙那一遍完全一样；分块网格交给 applyChunk
+for (const k of [0, 1]) {
+  const no = NOS[k]
+  const r = levelSiteLoad(no, {})
+  const { path, wake } = route(no)
+  let chunks = 0
+  const real = { ...host, newWall: bp => new Wall(bp), applyChunk: (w, ch, mesh) => { if (mesh && mesh.chunk === ch) chunks++ } }
+  const d = new District()
+  d.init(real, [])
+  d.budget = BUDGET
+  d.frameMs = 1e9
+  d.load(r.info.list, 'level:' + no)
+  const t1 = performance.now()
+  path.forEach((p, i) => {
+    d.update(DT, p[0], p[1])
+    if (i === 4) chip(d)
+    if (i === 6) d.wake(wake[0], wake[1], wake[2])
+    same(snapState(d), ts[k].steps[i], `#${no} 真格子墙 第 ${i + 1} 步`)
+  })
+  assert.ok(chunks > 0, '分块网格交给了渲染层')
+  console.log(`  #${no} 接真的 wall.ts：${path.length} 步和假墙一致，建了 ${chunks} 个分块网格（${(performance.now() - t1).toFixed(0)} ms）`)
+}
 console.log('district ok')

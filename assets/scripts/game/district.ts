@@ -14,6 +14,7 @@ import { SYNTY_INDEX } from './data/synty-index'
 import { genBuild, genIsLoaded, genRelease } from './gen'
 import type { GenData, GenMats } from './gen'
 import { variantDims, variantKey, variantPoint } from './districts'
+import type { Wall } from './wall'
 
 const C = 0.25
 
@@ -46,8 +47,8 @@ export interface DistrictWall {
   attachProbe?: (a: AttachRef) => boolean
   /** 开局钉住悬空装饰（≈ Wall:AnchorLoose） */
   anchorLoose(): unknown
-  /** 重建一个分块网格（≈ Wall:BuildChunk） */
-  buildChunk(ch: { dirty: boolean }): void
+  /** 重建一个分块网格（≈ Wall:BuildChunk；wall.ts 返回网格数据，交给 DistrictHost.applyChunk） */
+  buildChunk(ch: { dirty: boolean }): unknown
   /** 世界坐标这一点是不是实心格（≈ Wall:SolidAt） */
   solidAt(x: number, y: number, z: number): boolean
 }
@@ -78,6 +79,8 @@ export interface DistrictHost {
   blueprint(model: string, def: any): any
   /** 建可拆的楼（≈ Wall.new(scene, bp)） */
   newWall(bp: any): DistrictWall
+  /** 分块网格建好了（wall.buildChunk 的返回值，wall.ts 里是 ChunkMesh）：渲染层更新这一块的网格 */
+  applyChunk?(w: DistrictWall, ch: { dirty: boolean }, mesh: unknown): void
   /** 显示 / 隐藏可拆的楼 */
   setWallEnabled(w: DistrictWall, on: boolean): void
   /** 删掉可拆的楼（节点、网格） */
@@ -538,7 +541,8 @@ export class District {
     for (const ch of w.chunks) {
       if (ch.dirty) {
         ch.dirty = false
-        w.buildChunk(ch)
+        const mesh = w.buildChunk(ch)
+        if (host.applyChunk) host.applyChunk(w, ch, mesh)
         yield
       }
     }
@@ -698,6 +702,10 @@ export class District {
     return tot > 0 ? gone / tot : 0
   }
 }
+
+// 编译期检查：wall.ts 的 Wall 能直接当 DistrictWall 用（字段改了这里会报错）
+type _WallFits = Wall extends DistrictWall ? true : never
+export const WALL_FITS_DISTRICT: _WallFits = true
 
 /** 全局一份（原版 District 是模块单例） */
 export const district = new District()
