@@ -64,10 +64,14 @@ export class Boot extends Component {
     Prefs.load()
 
     // ---------------------------------------------------------------- 界面（先出加载页；按钮回调等主循环建好再接上）
+    // 只转发 on 开头的回调名（别的属性——toString、then……——照常返回 undefined）
     const forward = new Proxy({} as UiCallbacks, {
-      get: (_t, k: string) => (...a: unknown[]) => {
-        const f = this.cbs ? (this.cbs as any)[k] : null
-        if (typeof f === 'function') return f(...a)
+      get: (_t, k: string | symbol) => {
+        if (typeof k !== 'string' || !k.startsWith('on')) return undefined
+        return (...a: unknown[]) => {
+          const f = this.cbs ? (this.cbs as any)[k] : null
+          if (typeof f === 'function') return f(...a)
+        }
       },
     })
     const ui = new DomUi(forward)
@@ -109,9 +113,11 @@ export class Boot extends Component {
       trackPage: p => platform.trackPage(p),
       log: m => console.log(m),
       mobile,
+      preloaded: [
+        ...(decor as any[]).map(a => ({ dir: 'decor' as const, name: a.name as string, bytes: new Uint8Array(a.buffer()) })),
+        ...(proxy as any[]).map(a => ({ dir: 'proxy' as const, name: a.name as string, bytes: new Uint8Array(a.buffer()) })),
+      ],
     })
-    for (const a of decor as any[]) g.putSynty('decor', a.name, new Uint8Array(a.buffer()))
-    for (const a of proxy as any[]) g.putSynty('proxy', a.name, new Uint8Array(a.buffer()))
     g.padForced = urlFlag('pad') && !platform.isMobile()
     this.game = g
     // 偏好生效（≈ Prefs.ApplyAll）：音量、画质（阴影）、帧率；震动走平台

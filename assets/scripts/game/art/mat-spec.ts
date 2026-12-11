@@ -91,5 +91,5 @@ export function additive(r: number, g: number, b: number): MatSpec {
 
 /** 已建过的全部材质（渲染层预热 / 预览用） */
 export function allMats(): MatSpec[] {
-  return [...cache.values()]
+  return Array.from(cache.values())
 }

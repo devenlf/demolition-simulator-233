@@ -544,7 +544,7 @@ export function chargeSpots(d: SyntyData, origin: { x: number, z: number }): { x
       add(cx, stair.z1 - 1.5, 0, -1)
     }
   }
-  const colList = [...cols.values()]
+  const colList = Array.from(cols.values())
   colList.sort((a, b) => (a.x / a.n * 1000 + a.z / a.n) - (b.x / b.n * 1000 + b.z / b.n))
   for (const c of colList) add(c.x / c.n, c.minz - 0.3, 0, -1)
   // 隔墙：按 2.5 米网格每格一包（横竖两个方向的隔墙都照顾到）
@@ -555,7 +555,7 @@ export function chargeSpots(d: SyntyData, origin: { x: number, z: number }): { x
     if (!c) { c = { x: 0, z: 0, n: 0, key }; pc.set(key, c) }
     c.x += p[0] + 0.5; c.z += p[1] + 0.5; c.n += 1
   }
-  const pl = [...pc.values()].filter(c => c.n >= 4)
+  const pl = Array.from(pc.values()).filter(c => c.n >= 4)
   pl.sort((a, b) => a.key - b.key)
   for (const c of pl) {
     if (spots.length >= 24) break

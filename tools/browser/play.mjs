@@ -48,7 +48,7 @@ if (mobile) {
 await page.setViewport({ width: +cw, height: +ch, deviceScaleFactor: +(cdpr || 1), isMobile: mobile, hasTouch: mobile, isLandscape: true })
 const logs = []
 page.on('console', m => logs.push(`[${m.type()}] ${m.text()}`))
-page.on('pageerror', e => logs.push(`[pageerror] ${e.message}`))
+page.on("pageerror", e => logs.push(`[pageerror] ${e.message}\n${(e.stack || "").split("\n").slice(0, 6).join("\n")}`))
 await page.setRequestInterception(true)
 page.on('request', r => (/233xyx|233leyuan|baidu|mgsapi/.test(r.url()) ? r.abort() : r.continue()))
 const sleep = ms => new Promise(r => setTimeout(r, ms))

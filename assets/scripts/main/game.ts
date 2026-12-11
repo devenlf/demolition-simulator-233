@@ -88,6 +88,8 @@ export interface GameDeps {
   log?: (msg: string) => void
   /** 手机（显示触控面板） */
   mobile?: boolean
+  /** 开机已经读好的城市包二进制（街景装饰 / 代理；建街道之前就要有） */
+  preloaded?: { dir: 'bld' | 'decor' | 'proxy'; name: string; bytes: Uint8Array }[]
 }
 
 /** 原版 Hud 颜色关键字 */
@@ -259,6 +261,7 @@ export class MainGame {
       this.missing.add(key)
       return null
     })
+    for (const p of deps.preloaded || []) this.putSynty(p.dir, p.name, p.bytes)
     this.installHooks()
     this.start()
   }
@@ -309,7 +312,7 @@ export class MainGame {
   }
 
   private async fetchMissing(): Promise<boolean> {
-    const keys = [...this.missing]
+    const keys = Array.from(this.missing)
     this.missing.clear()
     if (keys.length === 0 || !this.deps.syntyFetch) return false
     let got = 0
@@ -2243,7 +2246,7 @@ export class MainGame {
     this.settleTimer += realDt
     if (this.settleTimer >= 0.15 || !this.tools.isFiring()) {
       this.settleTimer = 0.0
-      for (const w of [...this.pendingSettle]) {
+      for (const w of Array.from(this.pendingSettle)) {
         this.pendingSettle.delete(w)
         if (this.walls.includes(w)) this.settleStructure(w)
       }
