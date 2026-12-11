@@ -8,6 +8,7 @@ import type { SceneSpec } from '../game/scene-spec'
 import type { ModelNode, BuiltMesh } from '../game/art/meshkit'
 import type { FxInst } from '../game/art/fx-common'
 import type { MeshData } from '../game/geom'
+import type { LightWallGeom } from '../game/light-wall'
 
 export interface NullHandle {
   readonly __handle: true
@@ -143,6 +144,11 @@ export class NullWorld implements GameWorld {
   addBuiltMesh(_mesh: BuiltMesh, _group?: string): Handle {
     this.note('addBuiltMesh')
     return this.handle('builtMesh')
+  }
+  /** 拆除区光墙：info 记归属、段数、字数、矩形（测试看） */
+  addLightWall(w: LightWallGeom, _group?: string): Handle {
+    this.note('addLightWall')
+    return this.handle('lightWall', { owner: w.owner, edges: w.edges.length, texts: w.texts.length, rect: w.rect })
   }
 
   drawFx(layer: string, list: readonly FxInst[]): void {

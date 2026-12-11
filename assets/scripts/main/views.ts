@@ -776,7 +776,7 @@ export function settingsView(openSeq: number, page: SettingsView['page'], mobile
     openSeq, page: page ?? null, mobile,
     sfx: Prefs.sfx, mute: Prefs.mute, quality: Prefs.quality,
     fps: Prefs.fps === 30 ? 30 : 60, // 原版 tostring(Prefs.fps or 60)：没设过显示 60
-    sens: p.sens ?? 1.0, floating: p.floating !== false, vibrate: Prefs.vibrate,
+    sens: p.sens ?? 1.0, floating: p.floating !== false, vibrate: Prefs.vibrate, lightWall: Prefs.lightWall !== false,
     version: GAME_VERSION, company: COMPANY,
     dev: dev ? { unlockAll: State.unlockAll } : null,
   }

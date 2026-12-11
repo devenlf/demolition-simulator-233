@@ -299,21 +299,23 @@ assert.deepEqual(State.toSave().pad.layout, lay, '进常规存档')
   applySetting('fps', 30)
   applySetting('quality', 'ultra') // 不认识的不改
   Prefs.setHudMini(true)
+  applySetting('lightWall', false) // 拆除区光墙（原版 bf6a7dc）：关了也记进偏好
   assert.deepEqual(applied.map(a => a[0]), ['audio', 'audio', 'quality', 'fps'])
   assert.equal(Prefs.gain(), 0, '静音')
   const saved = JSON.parse(mem[PREFS_KEY])
-  assert.deepEqual(saved, { sfx: 0.5, mute: true, quality: 'mid', fps: 30, vibrate: true, hudMini: true })
+  assert.deepEqual(saved, { sfx: 0.5, mute: true, quality: 'mid', fps: 30, vibrate: true, hudMini: true, lightWall: false })
   Prefs._resetForTest()
-  assert.deepEqual(Prefs.data(), { sfx: 1, mute: false, quality: 'high', fps: null, vibrate: true, hudMini: false })
+  assert.deepEqual(Prefs.data(), { sfx: 1, mute: false, quality: 'high', fps: null, vibrate: true, hudMini: false, lightWall: true })
   assert.equal(Prefs.load(), true)
   assert.deepEqual(Prefs.data(), saved, '存取往返')
   const sv = settingsView(2, null, true, false)
-  assert.deepEqual([sv.sfx, sv.mute, sv.quality, sv.fps, sv.vibrate], [0.5, true, 'mid', 30, true])
+  assert.deepEqual([sv.sfx, sv.mute, sv.quality, sv.fps, sv.vibrate, sv.lightWall], [0.5, true, 'mid', 30, true, false])
   // 坏档：保留能读的、其余默认
   mem[PREFS_KEY] = JSON.stringify({ sfx: 7, quality: 'ultra', fps: 45, vibrate: false })
   Prefs._resetForTest()
   Prefs.load()
-  assert.deepEqual(Prefs.data(), { sfx: 1, mute: false, quality: 'high', fps: null, vibrate: false, hudMini: false })
+  assert.deepEqual(Prefs.data(), { sfx: 1, mute: false, quality: 'high', fps: null, vibrate: false, hudMini: false, lightWall: true },
+    '老偏好文件没有 lightWall：默认开')
   mem[PREFS_KEY] = '{bad json'
   assert.equal(Prefs.load(), false)
   // 震动：开着才震，0.3 秒内只震一次；打开开关时轻震一下

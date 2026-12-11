@@ -44,6 +44,7 @@ import { alpha as artAlpha, color as artColor } from '../game/art/mat-spec'
 import { BlastSystem } from './blast'
 import { GrinderSystem, LoopHandle } from './grinder'
 import { SiteSystem } from './site'
+import { LightWalls } from './light-walls'
 import { PropsGlue, registerCrateDecor } from './props-glue'
 import { HudState } from './hud-state'
 import { Popups, PopupName } from './popups'
@@ -116,6 +117,8 @@ export class MainGame {
   readonly player: Player
   readonly tools: Tools
   readonly site: SiteSystem
+  /** 拆除区光墙的登记表和开关（原版 bf6a7dc Game/LightWall.lua） */
+  readonly lightWalls: LightWalls
   readonly blast: BlastSystem
   readonly grinder: GrinderSystem
   readonly propsGlue: PropsGlue
@@ -236,11 +239,12 @@ export class MainGame {
     this.isMobile = !!deps.mobile
     this.player = new Player(this.walls)
     this.tools = new Tools((tool, charge) => this.onImpact(tool, charge), tool => this.onSwing(tool))
+    this.lightWalls = new LightWalls(this.world)
     this.site = new SiteSystem(this.world, this.walls, {
       addBox: (a, b, c, d, tag) => this.player.addBox(a, b, c, d, tag),
       removeBoxes: tag => this.player.removeBoxes(tag),
       log: m => this.log(m),
-    })
+    }, this.lightWalls)
     this.blast = new BlastSystem(this.world)
     this.grinder = new GrinderSystem(this.world)
     this.propsGlue = new PropsGlue(this.world, {
@@ -362,6 +366,7 @@ export class MainGame {
   leaveLevel() {
     if (levelSiteLoaded()) {
       levelSiteUnload()
+      this.lightWalls.forget('level')   // ≈ LevelSite.Unload 里的 LightWall.Forget("level")
       this.world.unloadScene('level')
       propsClear()
       this.grinder.moveTo(GRINDER_POS, GRINDER_YAW)
@@ -380,11 +385,14 @@ export class MainGame {
     this.player.removeBoxes('level_decor')
     if (this.district.loaded()) this.district.unload()
     const t0 = now()
+    this.lightWalls.forget('level')   // 原版 LevelSite.Load 先 Unload（LightWall.Forget("level")）
     const r = levelSiteLoad(no, State.contracts)
     if (!r) return null
     const info: LevelInfo & { loadMs?: number } = r.info
     this.world.unloadScene('level')
     this.world.loadScene(r.scene, 'level')
+    // 拆除区光墙（原版 bf6a7dc：HazardTape.Build 顺手立的，归属 level）
+    for (const lw of r.lightWalls) this.lightWalls.build(lw)
     for (const c of r.scene.colliders) this.player.addBox(c.minx, c.minz, c.maxx, c.maxz, c.tag ?? 'level_decor')
     this.district.load(info.list, 'level:' + no)
     info.loadMs = now() - t0

@@ -306,7 +306,11 @@ export class UiGlue {
       onPauseSettings: () => g.openSettings(),
       onPauseHome: () => { g.saveResume(); g.openHome() },
       // ---- 设置
-      onSetting: (key, value) => applySetting(key, value),
+      onSetting: (key, value) => {
+        applySetting(key, value)
+        // 拆除区光墙：场景里立刻全显示 / 全藏（≈ Settings.lua 第 112 行 onChange → LightWall.SetEnabled）
+        if (key === 'lightWall') g.lightWalls.setEnabled(Prefs.lightWall)
+      },
       onPadEditStart: () => {
         g.popups.close('settings')
         g.ui.padEditing = true

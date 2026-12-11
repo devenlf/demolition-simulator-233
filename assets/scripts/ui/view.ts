@@ -581,7 +581,7 @@ export interface PauseView {
 
 // ============================================================================ 设置（Settings.lua + Prefs.lua）
 
-export type SettingKey = 'sfx' | 'mute' | 'quality' | 'fps' | 'sens' | 'stick' | 'vibrate'
+export type SettingKey = 'sfx' | 'mute' | 'quality' | 'fps' | 'sens' | 'stick' | 'vibrate' | 'lightWall'
 
 export interface SettingsView {
   openSeq: number
@@ -595,6 +595,8 @@ export interface SettingsView {
   fps: 30 | 60
   /** 视角灵敏度 0.4..2.5 */
   sens: number
+  /** 画面页「拆除区光墙」开关（Prefs.lightWall；原版 bf6a7dc） */
+  lightWall: boolean
   /** 摇杆浮动 / 固定 */
   floating: boolean
   vibrate: boolean
