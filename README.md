@@ -41,7 +41,8 @@ node tools/acceptance/preview233.mjs       # 预览页里跑 10 个参考机型�
 
 ### 场景测试（构建产物 + 无头 Chrome，迁移验收第 4 章）
 
-`node tools/browser/run.mjs <脚本> [--gpu] [--size 844x390@3] [--ad complete|cancel|skip|fail|none|slow|late]`，截图和日志在 `.cache/browser/<脚本名>/`。
+`node tools/browser/run.mjs <脚本> [--gpu] [--size 844x390@3] [--ad complete|cancel|skip|fail|none|slow|late]`，截图和日志在 `.cache/browser/<脚本名>/`；
+`sh tools/acceptance/run-all.sh` 一次跑完下表全部（十几分钟，日志在 `.cache/acceptance/logs/`）。
 233 激励视频 SDK 在网络层换成本地 Mock（只在这个工具里，不进包），其他外网请求一律拦下并计数，百度统计换成只记不发的队列。
 
 | 脚本 | 验收项 | 内容 |
