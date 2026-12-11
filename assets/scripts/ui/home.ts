@@ -1,6 +1,6 @@
 // 首页（≈ Home.lua）：背景是进度所在的场地（主循环让镜头慢慢摇），左边压暗放标题和按钮。
 //   主按钮：继续施工 / 开始拆楼 / 接下一单；次按钮：合同板、工具图鉴、成就、成绩（原版排行榜的位置）；
-//   右上资质 / 总星、设置；主按钮上面「新手教程」（没做完带红点 + 一句话）；右下今日首单补给牌。
+//   右上资质 / 总星、设置（233 版在它们左边加「免广告卡」小入口）；主按钮上面「新手教程」（没做完带红点 + 一句话）；右下今日首单补给牌。
 import { C, div, glyph, hazard, onTap, redDot, setText, show, span, tintIcon } from './dom'
 import type { HomeView, UiCallbacks } from './view'
 
@@ -19,6 +19,8 @@ export class HomeLayer {
   private readonly dailyTitle: HTMLSpanElement
   private readonly dailySub: HTMLSpanElement
   private readonly dots: Record<string, HTMLSpanElement> = {}
+  private readonly iapBtn: HTMLDivElement
+  private readonly iapPrice: HTMLSpanElement
   private mode: HomeView['mainMode'] = 'start'
   private contractId: string | null = null
 
@@ -29,9 +31,19 @@ export class HomeLayer {
     div('home-b', this.root)
     const safe = div('safe', this.root)
 
-    // 右上：资质、设置
+    // 右上：免广告卡小入口（233 版；view.home.iap 为空时不显示）、资质、设置
     const tr = div('row gx10 abs', safe)
     tr.style.cssText += 'top:12px;right:16px;'
+    this.iapBtn = div('home-train row bv bvs', tr)
+    this.iapBtn.id = 'home_iap'
+    this.iapBtn.style.setProperty('--bd', C.ad)
+    glyph('tv', 24, C.ad, this.iapBtn)
+    const il = span('b', this.iapBtn, '免广告卡')
+    il.style.fontSize = '15px'
+    this.iapPrice = span('b', this.iapBtn, '')
+    this.iapPrice.style.cssText = `font-size:15px;color:${C.yellow};`
+    onTap(this.iapBtn, () => this.cb.onIapOpen?.())
+    show(this.iapBtn, false)
     const chip = div('chip-rank', tr)
     const star = span('', chip, '★')
     star.style.cssText = `font-size:20px;color:${C.star};`
@@ -116,5 +128,8 @@ export class HomeLayer {
     }
     const d = v.dots || {}
     for (const k of Object.keys(this.dots)) show(this.dots[k], !!(d as any)[k])
+    const iap = v.iap
+    show(this.iapBtn, !!iap)
+    if (iap) setText(this.iapPrice, iap.owned ? '已拥有' : iap.priceText)
   }
 }

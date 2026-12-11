@@ -9,7 +9,7 @@ import {
 } from './dom'
 import { COMPANY } from './home'
 import type {
-  AchieveView, BoardView, CrateOfferView, OvertimeView, PauseView, SettingsView, ShopToolView, ShopView, ShortView,
+  AchieveView, BoardView, CrateOfferView, IapView, OvertimeView, PauseView, SettingsView, ShopToolView, ShopView, ShortView,
   UiCallbacks,
 } from './view'
 
@@ -988,6 +988,66 @@ export class OvertimePanel {
     setText(this.body, `当前拆除率 ${pct(v.demolish)}%（验收线 ${pct(v.target)}%）\n差一点就能完工！看一条广告可延长 2 分钟工期，本单限用 1 次。`)
     this.ad.setCount(v.remain, v.total)
     this.ad.setAdFree(!!v.adFree)
+  }
+}
+
+// ============================================================================ 永久免广告卡（233 版新增）
+// 版式照金色军火箱 / 金币不够弹窗：左边图标框、右边名字 + 标签 + 说明；下面价格行、主按钮、提示。
+// 购买在 233 乐园的支付面板里完成，这里只展示和回调（onIapBuy / onPopupClose('iap')）。
+export class IapPanel {
+  readonly p: Panel
+  private readonly name: HTMLDivElement
+  private readonly desc: HTMLDivElement
+  private readonly price: HTMLSpanElement
+  private readonly ownedTag: HTMLSpanElement
+  private readonly buy: Btn
+  private readonly msg: HTMLDivElement
+
+  constructor(parent: HTMLElement, cb: UiCallbacks) {
+    this.p = panel({ name: 'iap', title: '永久免广告卡', width: 520, maxWidth: '92%', onClose: () => cb.onPopupClose('iap') }, parent)
+    const body = div('col gy10', this.p.body)
+    body.style.padding = '16px'
+    const r = div('row gx14', body)
+    const box = div('center nosh', r)
+    box.style.cssText += `width:100px;height:100px;background:${C.panelDark};border:2px solid ${C.yellow};border-radius:3px;`
+    glyph('tv', 64, C.ad, box)
+    const c = div('col gy6 grow', r)
+    this.name = div('b', c)
+    this.name.style.cssText += `font-size:${pt(22)};color:${C.yellow};`
+    const tr = div('row gx6', c)
+    tag('永久有效', C.good, tr)
+    tag('绑定 233 账号', C.textDim, tr)
+    this.ownedTag = tag('已拥有', C.yellow, tr)
+    this.desc = div('set-note', c)
+    this.desc.style.fontSize = pt(13)
+    const pr = div('row gx8', body)
+    pr.style.justifyContent = 'center'
+    const pk = span('', pr, '价格')
+    pk.style.cssText += `font-size:${pt(13)};color:${C.textDim};`
+    this.price = span('b', pr, '')
+    this.price.id = 'iap_price'
+    this.price.style.cssText += `font-size:${pt(22)};color:${C.yellow};`
+    this.buy = button('购买', 'primary', 'lg', () => { if (cb.onIapBuy) cb.onIapBuy() }, body)
+    this.buy.root.id = 'iap_buy'
+    this.msg = div('set-note', body)
+    this.msg.id = 'iap_msg'
+    this.msg.style.cssText += `text-align:center;font-size:${pt(13)};`
+    // 本地发货（没有游戏服务端）：权益只存在这台设备上，不能写「换设备也有效」
+    const note = div('set-note', body, '在 233 乐园内完成支付；权益绑定当前 233 账号，保存在本机。')
+    note.style.textAlign = 'center'
+  }
+
+  update(v: IapView) {
+    setText(this.name, v.productName)
+    setText(this.desc, v.description)
+    setText(this.price, v.priceText)
+    show(this.ownedTag, v.owned)
+    const text = v.owned ? '已拥有' : v.busy ? '处理中…' : v.retrySave ? '重试保存权益' : `${v.priceText} 购买`
+    this.buy.setText(text)
+    this.buy.setDisabled(v.owned || v.busy)
+    const m = v.message || ''
+    setText(this.msg, m)
+    show(this.msg, !!m)
   }
 }
 

@@ -115,7 +115,7 @@ ok((await page.evaluate(() => globalThis.__view().settings.mute)) === true, '静
 
 // ---- 成绩 / 称号墙
 await open('records_titles')
-await tap('#title_star30')
+await tap('#title_S06')
 await wait(50)
 ok(await page.evaluate(() => getComputedStyle(document.querySelector('.t-detail')).display !== 'none'), '点称号牌 → 详情')
 await clickText('取消佩戴')
@@ -172,6 +172,24 @@ ok(mv[1] > 0.4, `真触摸拖摇杆往上 → 往前走 (${mv.map(v => v.toFixed
 await open('pad_edit')
 await clickText('保存')
 ok(has('[cb] onPadEditEnd true'), '自定义按键「保存」→ onPadEditEnd(true, 布局)')
+
+// ---- 永久免广告卡（233 版）
+await open('home_new')
+ok(await page.evaluate(() => getComputedStyle(document.querySelector('#home_iap')).display === 'none'), '首页没给 iap → 不显示免广告卡入口')
+await open('home_iap')
+await tap('#home_iap')
+ok(has('[cb] onIapOpen'), '首页「免广告卡」入口 → onIapOpen')
+await open('iap')
+ok(await page.evaluate(() => document.querySelector('#iap_buy').textContent.includes('¥4.9')), '购买弹窗按钮写着价格')
+await tap('#iap_buy')
+ok(has('[cb] onIapBuy'), '「¥4.9 购买」→ onIapBuy')
+await page.evaluate(() => { const v = globalThis.__view(); v.iap.busy = true; v.iap.message = '正在处理支付，请稍候…' })
+await wait(80)
+logs = []
+await tap('#iap_buy')
+ok(!has('onIapBuy') && await page.evaluate(() => getComputedStyle(document.querySelector('#iap_msg')).display !== 'none'), '处理中：按钮不响应、显示提示')
+await tap('[data-popup="iap"] .pclose')
+ok(has('[cb] onPopupClose iap'), '✕ → onPopupClose(iap)')
 
 console.log(errors.length ? '页面报错：\n' + errors.join('\n') : '页面无报错')
 console.log(fails ? `${fails} 项没过` : '全部通过')
