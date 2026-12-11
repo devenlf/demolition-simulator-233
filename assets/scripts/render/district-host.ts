@@ -8,10 +8,8 @@ import type { ChunkMesh } from '../game/wall'
 import type { DistrictHost, DistrictWall } from '../game/district'
 import type { GameWorld } from '../world-api'
 
-/** 渲染层要多提供的两个方法（World 有；NullWorld 没有也能跑，只是不画） */
-export interface DistrictWorld extends GameWorld {
-  applyChunk?(w: Wall, mesh: ChunkMesh): void
-}
+/** applyChunk 现在是 GameWorld 的必需方法（主循环合并后加的），这里保留旧名字给预览 / 测试用 */
+export type DistrictWorld = GameWorld
 
 export function makeDistrictHost(world: DistrictWorld, opts: { group?: string; log?: (m: string) => void } = {}): DistrictHost {
   const group = opts.group ?? 'district'

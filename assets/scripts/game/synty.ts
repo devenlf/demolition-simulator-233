@@ -17,12 +17,43 @@
 //   换色 pal：两边都是 1–6（0 = 原色）；PALETTES[pal - 1] 是第 pal 套
 //   装饰 pieces：Lua 1 基表；TS 0 基数组（decorMesh 的 piece 参数也是 0 基，null = 整件）
 //
-// 原版里的 Yield.tick（分帧让出）全部去掉：解码一栋最大的楼（Apartments_Block_02，约 1MB）在 node 里几十毫秒。
+// 分帧（≈ 原版 Game/Yield.lua）：按栋激活在后台解析楼型时用 loadSteps / loadVariantSteps（生成器，攒够一批活 yield 一次，
+// 让出点照原版 Synty.lua 的 Yield.tick）；同步的 load / loadVariant / decodeBuilding / recolor 跑的是同一份代码（不让出），结果一样。
+// 解码一栋大楼（Apartments_Block_01 约 0.8MB）+ 镜像换色在 node 里冷启动 5–10 毫秒。
 import { CONFIG } from './data/config'
 import { SYNTY_SERVED } from './data/synty-served'
 import { SYNTY_VARIANTS } from './data/synty-variants'
 import { MeshBuf, MeshData } from './geom'
 import type { WallDef } from './wall'
+
+// ---------------------------------------------------------------- 分帧（≈ 原版 Game/Yield.lua）
+// 放在这里是因为 wall.ts 要 import 本文件（反过来会循环引用）；wall.ts 原样转出去。
+
+/**
+ * 分帧计数（≈ 原版 Yield.tick）：分帧干活时每做一点记一笔，攒够 batch 单位就该让出一次（生成器 yield 一下）。
+ * 单位沿用原版：比如 Wall 格子填色每 2048 格记 300、支撑传播每处理 512 格记 160、Synty 碎块号每 1024 格记 128……
+ * 原版是全局一个计数；这里每个生成器各带一个（不给就自己建一个），只影响在哪儿让出，不影响结果。
+ */
+export class YieldBatch {
+  /** 已经攒了多少单位 */
+  n = 0
+  /** 攒够多少让出一次（原版 3000） */
+  batch: number
+  constructor(batch = 3000) { this.batch = batch }
+  /** 记 k 单位活；返回 true = 攒够一批了，调用方该 yield 一次 */
+  tick(k: number): boolean {
+    this.n += k
+    if (this.n >= this.batch) { this.n = 0; return true }
+    return false
+  }
+}
+
+/** 把一个分帧生成器一口气跑完，返回它的结果（同步 API 用这个跑同一份代码） */
+export function runSteps<T>(g: Generator<void, T, void>): T {
+  let r = g.next()
+  while (!r.done) r = g.next()
+  return r.value
+}
 
 // ---------------------------------------------------------------- 格子种类（与导出脚本一致；Synty.lua 第 18–20 行）
 // 1 = 房间里的空气（v2：和屋里连通的都算；v1：离外面 3 格以上）；3 = 门洞 / 破窗；4 = 通道（门口、楼梯间，不摆道具）
@@ -122,22 +153,81 @@ class Reader {
   magic(): string { const s = String.fromCharCode(this.b[this.p], this.b[this.p + 1], this.b[this.p + 2], this.b[this.p + 3]); this.p += 4; return s }
 }
 
+type HeadKinds = { ver: number; nx: number; ny: number; nz: number; cell: number; colors: number[]; big: number; kinds: Uint8Array; ki: number }
+
+// 解码的热循环都放在普通函数里、按区间做（生成器只管切段和让出）：Cocos 构建会把生成器转成状态机，
+// 生成器里的循环变量会变成闭包变量、慢不少；放在普通函数里同步、分帧都一样快。
+
+/** 行程编码一共多少格（从字节位置 p 起 nruns 段，每段 kind:u8 count:u16） */
+function rleTotal(b: Uint8Array, p: number, nruns: number): number {
+  let ki = 0
+  for (let k = 0; k < nruns; k++, p += 3) ki += b[p + 1] | (b[p + 2] << 8)
+  return ki
+}
+
+/** 行程编码 [k0, k1) 段填进 kinds，从格子 at 开始；返回填到哪 */
+function rleRange(r: Reader, kinds: Uint8Array, k0: number, k1: number, at: number): number {
+  for (let k = k0; k < k1; k++) {
+    const kv = r.u8(), cnt = r.u16()
+    if (kv !== 0) kinds.fill(kv, at, at + cnt)
+    at += cnt
+  }
+  return at
+}
+
+/** 格子 [i0, i1) 里的实心格按顺序取碎块号（第 si 个实心格的碎块号在 bytes[ps + si*2]）；返回下一个 si */
+function pieceOfRange(kinds: Uint8Array, bytes: Uint8Array, ps: number, nsolid: number, pieceOf: Int32Array, i0: number, i1: number, si: number): number {
+  for (let i = i0; i < i1; i++) {
+    if (kinds[i] >= K_WALL) {
+      if (si < nsolid) pieceOf[i] = bytes[ps + si * 2] | (bytes[ps + si * 2 + 1] << 8)
+      si++
+    }
+  }
+  return si
+}
+
+/** 顶点 [i0, i1)，从字节位置 p 读；返回读到哪 */
+function vertRange(dv: DataView, p: number, i0: number, i1: number, vx: Float64Array, vy: Float64Array, vz: Float64Array, vu: Float64Array, vv: Float64Array): number {
+  for (let i = i0; i < i1; i++, p += 10) {
+    vx[i] = dv.getUint16(p, true) * 0.001
+    vy[i] = dv.getUint16(p + 2, true) * 0.001
+    vz[i] = dv.getUint16(p + 4, true) * 0.001
+    vu[i] = dv.getUint16(p + 6, true) / 65535
+    vv[i] = dv.getUint16(p + 8, true) / 65535
+  }
+  return p
+}
+
+/** 三角形顶点号 [i0, i1)，从字节位置 p 读（big = 1 是 u32）；返回读到哪 */
+function triRange(dv: DataView, p: number, big: boolean, tri: Uint32Array, i0: number, i1: number): number {
+  if (big) {
+    for (let i = i0; i < i1; i++, p += 4) tri[i] = dv.getUint32(p, true)
+  } else {
+    for (let i = i0; i < i1; i++, p += 2) tri[i] = dv.getUint16(p, true)
+  }
+  return p
+}
+
 /** 读 CHLB 头和种类（行程编码），返回读到的位置；Load 和 ReadKinds 共用 */
-function readHeadKinds(r: Reader): { ver: number; nx: number; ny: number; nz: number; cell: number; colors: number[]; big: number; kinds: Uint8Array; ki: number } | null {
+function readHeadKinds(r: Reader): HeadKinds | null {
+  return runSteps(readHeadKindsSteps(r, null))
+}
+
+/** readHeadKinds 的分帧版（原版每 256 段行程记 200，Synty.lua 第 160 行）；ys = null 一口气做完 */
+function* readHeadKindsSteps(r: Reader, ys: YieldBatch | null): Generator<void, HeadKinds | null, void> {
   if (r.b.length < 27 || r.magic() !== 'CHLB') return null
   const ver = r.u16(), nx = r.u16(), ny = r.u16(), nz = r.u16(), cell = r.f32()
   const colors = [r.u8(), r.u8(), r.u8(), r.u8(), r.u8(), r.u8()]
   const big = r.u8()
   const nruns = r.u32()
   // 先数一遍总长（正常等于 nx*ny*nz）
-  let ki = 0
-  for (let k = 0, p = r.p; k < nruns; k++, p += 3) ki += r.b[p + 1] | (r.b[p + 2] << 8)
+  const ki = rleTotal(r.b, r.p, nruns)
   const kinds = new Uint8Array(Math.max(ki, nx * ny * nz))
   let at = 0
-  for (let k = 0; k < nruns; k++) {
-    const kv = r.u8(), cnt = r.u16()
-    if (kv !== 0) kinds.fill(kv, at, at + cnt)
-    at += cnt
+  const sl = ys ? 256 : Math.max(nruns, 1)
+  for (let k0 = 0; k0 < nruns; k0 += sl) {
+    at = rleRange(r, kinds, k0, Math.min(nruns, k0 + sl), at)
+    if (ys && ys.tick(200)) yield
   }
   return { ver, nx, ny, nz, cell, colors, big, kinds, ki }
 }
@@ -149,8 +239,16 @@ function readHeadKinds(r: Reader): { ver: number; nx: number; ny: number; nz: nu
  *   npieces:u32 { 锚点格:u32 三角形数:u16 } | nverts:u32 { x y z:u16(毫米) u v:u16(/65535) } | ntri:u32 { 顶点号:u16 或 u32(big=1) }×3
  */
 export function decodeBuilding(name: string, bytes: Uint8Array, served?: number[]): SyntyData | null {
+  return runSteps(decodeBuildingSteps(name, bytes, served, null))
+}
+
+/**
+ * decodeBuilding 的分帧版：让出点照原版 Synty.Load（第 81–204 行）——碎块号每 1024 格记 128（外加读数每个 1/4）、
+ * 顶点每 256 个记 128 + 320（读数）、三角形读数每个 1/4。ys = null 一口气做完。
+ */
+export function* decodeBuildingSteps(name: string, bytes: Uint8Array, served: number[] | undefined, ys: YieldBatch | null): Generator<void, SyntyData | null, void> {
   const r = new Reader(bytes)
-  const h = readHeadKinds(r)
+  const h = yield* readHeadKindsSteps(r, ys)
   if (!h) return null
   const { nx, ny, nz, kinds, ki } = h
   const c = h.colors
@@ -158,11 +256,12 @@ export function decodeBuilding(name: string, bytes: Uint8Array, served?: number[
   const nsolid = r.u32()
   const pieceOf = new Int32Array(kinds.length).fill(-1)
   let si = 0
-  for (let i = 0; i < ki; i++) {
-    if (kinds[i] >= K_WALL) {
-      if (si < nsolid) pieceOf[i] = bytes[r.p + si * 2] | (bytes[r.p + si * 2 + 1] << 8)
-      si++
-    }
+  const ps = r.p
+  const sl = ys ? 1024 : Math.max(ki, 1)
+  for (let i0 = 0; i0 < ki; i0 += sl) {
+    const s0 = si
+    si = pieceOfRange(kinds, bytes, ps, nsolid, pieceOf, i0, Math.min(ki, i0 + sl), si)
+    if (ys && ys.tick(128 + ((si - s0) >> 2))) yield
   }
   r.p += nsolid * 2
   // 碎块表
@@ -184,21 +283,20 @@ export function decodeBuilding(name: string, bytes: Uint8Array, served?: number[
   const vu = new Float64Array(nverts), vv = new Float64Array(nverts)
   const dv = r.dv
   let p = r.p
-  for (let i = 0; i < nverts; i++, p += 10) {
-    vx[i] = dv.getUint16(p, true) * 0.001
-    vy[i] = dv.getUint16(p + 2, true) * 0.001
-    vz[i] = dv.getUint16(p + 4, true) * 0.001
-    vu[i] = dv.getUint16(p + 6, true) / 65535
-    vv[i] = dv.getUint16(p + 8, true) / 65535
+  const sv = ys ? 256 : Math.max(nverts, 1)
+  for (let i0 = 0; i0 < nverts; i0 += sv) {
+    p = vertRange(dv, p, i0, Math.min(nverts, i0 + sv), vx, vy, vz, vu, vv)
+    if (ys && ys.tick(448)) yield
   }
   r.p = p
   const ntri = r.u32()
   const tri = new Uint32Array(ntri * 3)
+  const nidx = ntri * 3
   p = r.p
-  if (h.big === 1) {
-    for (let i = 0; i < ntri * 3; i++, p += 4) tri[i] = dv.getUint32(p, true)
-  } else {
-    for (let i = 0; i < ntri * 3; i++, p += 2) tri[i] = dv.getUint16(p, true)
+  const st = ys ? 4096 : Math.max(nidx, 1)
+  for (let i0 = 0; i0 < nidx; i0 += st) {
+    p = triRange(dv, p, h.big === 1, tri, i0, Math.min(nidx, i0 + st))
+    if (ys && ys.tick(1024)) yield
   }
   r.p = p
   return {
@@ -210,6 +308,15 @@ export function decodeBuilding(name: string, bytes: Uint8Array, served?: number[
 
 /** 读取并解码一栋楼的数据（带缓存）≈ Synty.Load；没有数据返回 null */
 export function load(name: string): SyntyData | null {
+  return runSteps(loadSteps(name, null))
+}
+
+/**
+ * load 的分帧版（按栋激活在后台解析用）：生成器，攒够一批活 yield 一次，跑完返回数据（结果和 load 一样、也进缓存）。
+ * 中途别处同步 load 了同一栋：跑完时用缓存里那份（同一栋只留一份数据）。
+ * @param ys 分帧计数（不给就新建一个，原版批量 3000；传 null = 不让出）
+ */
+export function* loadSteps(name: string, ys: YieldBatch | null = new YieldBatch()): Generator<void, SyntyData | null, void> {
   const d = cache_.get(name)
   if (d) return d
   const bytes = loader_ ? loader_('bld', name) : null
@@ -217,11 +324,13 @@ export function load(name: string): SyntyData | null {
     console.warn('[Synty] 找不到数据 ' + name)
     return null
   }
-  const nd = decodeBuilding(name, bytes)
+  const nd = yield* decodeBuildingSteps(name, bytes, undefined, ys)
   if (!nd) {
     console.warn('[Synty] 数据格式不对 ' + name)
     return null
   }
+  const again = cache_.get(name)
+  if (again) return again
   cache_.set(name, nd)
   return nd
 }
@@ -424,10 +533,12 @@ export function blueprint(modelName: string, def: SyntyBlueprintDef): WallDef | 
   bp.innerMat = kindMat.inner      // 屋里看外墙 / 屋顶内侧用的粉刷色
   bp.skin = d
   bp.jitter = def.jitter ?? 0.045   // 原版 `def.jitter or 0.045`：传 0 就是 0
-  bp.build = (set: (x: number, y: number, z: number, mat: string | false | null) => void) => {
+  type SetFn = (x: number, y: number, z: number, mat: string | false | null) => void
+  // 扫下标 [i0, i1) 的格子，实心的按种类给材质
+  const scan = (set: SetFn, i0: number, i1: number) => {
     const kinds = d.kinds
     const nx = d.nx, ny = d.ny
-    for (let i = 0; i < kinds.length; i++) {
+    for (let i = i0; i < i1; i++) {
       const k = kinds[i]
       if (k >= K_WALL) {
         const x = i % nx
@@ -440,8 +551,21 @@ export function blueprint(modelName: string, def: SyntyBlueprintDef): WallDef | 
         set(x, Math.floor(i / nx) % ny, Math.floor(i / (nx * ny)), km[k] || bp.material)
       }
     }
+  }
+  const build = (set: SetFn) => {
+    scan(set, 0, d.kinds.length)
     if (def.extra) def.extra(set)
   }
+  // 分帧版（Wall.build 用）：同样顺序，每扫 16384 格 yield 一次（原版在 Wall.new 的 set 里每 512 次记一笔，见 wall.ts）
+  build.steps = function* (set: SetFn): Generator<void, void, void> {
+    const n = d.kinds.length
+    for (let i0 = 0; i0 < n; i0 += 16384) {
+      scan(set, i0, Math.min(n, i0 + 16384))
+      yield
+    }
+    if (def.extra) def.extra(set)
+  }
+  bp.build = build
   return bp as WallDef
 }
 
@@ -498,16 +622,33 @@ export interface RecolorResult {
  */
 export function recolor(name: string, pal: number, vx: ArrayLike<number>, vy: ArrayLike<number>, vz: ArrayLike<number>,
   vu: ArrayLike<number>, vv: ArrayLike<number>, tri: ArrayLike<number>): RecolorResult {
-  const rects: number[][] | undefined = SYNTY_VARIANTS.sig[name]
-  const P = PALETTES[pal - 1]
-  if (!rects || !P || pal < 1) return { vx, vy, vz, vu, vv, tri, changed: 0 }
-  const ntri = Math.floor(tri.length / 3)
-  const n = vu.length
-  const mark = new Uint8Array(n)         // 顶点 → 1 只被主色用 / 2 只被别的用 / 3 都有
-  const sigTri = new Uint8Array(ntri)
-  let changed = 0
+  return runSteps(recolorSteps(name, pal, vx, vy, vz, vu, vv, tri, null))
+}
+
+/** 换色的中间状态（分帧时跨几步；热循环在下面几个普通函数里，理由见解码那里） */
+interface RecolorWork {
+  rects: number[][]
+  P: { u: number; v: number }
+  vx: ArrayLike<number>; vy: ArrayLike<number>; vz: ArrayLike<number>; vu: ArrayLike<number>; vv: ArrayLike<number>; tri: ArrayLike<number>
+  /** 顶点 → 1 只被主色用 / 2 只被别的用 / 3 都有 */
+  mark: Uint8Array
+  /** 三角形是不是主色 */
+  sigTri: Uint8Array
+  changed: number
+  nu: Float64Array | null; nv: Float64Array | null
+  nx2: Float64Array | null; ny2: Float64Array | null; nz2: Float64Array | null
+  nt: Uint32Array | null
+  /** 顶点 → 复制出的新顶点号（-1 = 还没复制） */
+  dup: Int32Array | null
+  top: number
+}
+
+/** 三角形 [t0, t1)：重心落在主色块里的标出来，顶点记下被谁用 */
+function recolorMark(w: RecolorWork, t0: number, t1: number): void {
+  const tri = w.tri, vu = w.vu, vv = w.vv, rects = w.rects, mark = w.mark, sigTri = w.sigTri
   const K = 1024 / 3
-  for (let t = 0; t < ntri; t++) {
+  let changed = w.changed
+  for (let t = t0; t < t1; t++) {
     const b = t * 3
     const a = tri[b], bb = tri[b + 1], c = tri[b + 2]
     const px = (vu[a] + vu[bb] + vu[c]) * K
@@ -522,23 +663,23 @@ export function recolor(name: string, pal: number, vx: ArrayLike<number>, vy: Ar
     mark[bb] |= m
     mark[c] |= m
   }
-  if (changed === 0) return { vx, vy, vz, vu, vv, tri, changed: 0 }
-  let shared = 0
-  for (let i = 0; i < n; i++) if (mark[i] === 3) shared++
-  const total = n + shared
-  const nu = new Float64Array(total), nv = new Float64Array(total)
-  for (let i = 0; i < n; i++) {
+  w.changed = changed
+}
+
+/** 顶点 [i0, i1) 的新 uv：只被主色用的换到色块，别的照旧 */
+function recolorUV(w: RecolorWork, i0: number, i1: number): void {
+  const mark = w.mark, nu = w.nu!, nv = w.nv!, vu = w.vu, vv = w.vv, P = w.P
+  for (let i = i0; i < i1; i++) {
     if (mark[i] === 1) { nu[i] = P.u; nv[i] = P.v } else { nu[i] = vu[i]; nv[i] = vv[i] }
   }
-  if (shared === 0) return { vx, vy, vz, vu: nu, vv: nv, tri, changed }
-  // 两种颜色共用的顶点：复制给主色三角形
-  const nx2 = new Float64Array(total), ny2 = new Float64Array(total), nz2 = new Float64Array(total)
-  for (let i = 0; i < n; i++) { nx2[i] = vx[i]; ny2[i] = vy[i]; nz2[i] = vz[i] }
-  const nt = new Uint32Array(tri.length)
-  for (let i = 0; i < tri.length; i++) nt[i] = tri[i]
-  const dup = new Int32Array(n).fill(-1)
-  let top = n
-  for (let t = 0; t < ntri; t++) {
+}
+
+/** 三角形 [t0, t1)：主色三角形用到的共用顶点换成复制出来的那份（第一次用到时复制） */
+function recolorDup(w: RecolorWork, t0: number, t1: number): void {
+  const sigTri = w.sigTri, nt = w.nt!, mark = w.mark, dup = w.dup!, P = w.P
+  const vx = w.vx, vy = w.vy, vz = w.vz, nx2 = w.nx2!, ny2 = w.ny2!, nz2 = w.nz2!, nu = w.nu!, nv = w.nv!
+  let top = w.top
+  for (let t = t0; t < t1; t++) {
     if (!sigTri[t]) continue
     const b = t * 3
     for (let k = 0; k < 3; k++) {
@@ -554,7 +695,75 @@ export function recolor(name: string, pal: number, vx: ArrayLike<number>, vy: Ar
       }
     }
   }
+  w.top = top
+}
+
+/** 数组前 n 个里等于 v 的个数 */
+function countEq(a: Uint8Array, n: number, v: number): number {
+  let c = 0
+  for (let i = 0; i < n; i++) if (a[i] === v) c++
+  return c
+}
+
+/** 拷前 n 个 */
+function copyN(dst: Float64Array | Uint32Array, src: ArrayLike<number>, n: number): void {
+  for (let i = 0; i < n; i++) dst[i] = src[i]
+}
+
+/** recolor 的分帧版：原版三角形每 512 个记 64、顶点每 1024 个记 64（Synty.lua 第 478、485 行），复制共用顶点这边也按三角形记 */
+function* recolorSteps(name: string, pal: number, vx: ArrayLike<number>, vy: ArrayLike<number>, vz: ArrayLike<number>,
+  vu: ArrayLike<number>, vv: ArrayLike<number>, tri: ArrayLike<number>, ys: YieldBatch | null): Generator<void, RecolorResult, void> {
+  const rects: number[][] | undefined = SYNTY_VARIANTS.sig[name]
+  const P = PALETTES[pal - 1]
+  if (!rects || !P || pal < 1) return { vx, vy, vz, vu, vv, tri, changed: 0 }
+  const ntri = Math.floor(tri.length / 3)
+  const n = vu.length
+  const w: RecolorWork = { rects, P, vx, vy, vz, vu, vv, tri, mark: new Uint8Array(n), sigTri: new Uint8Array(ntri), changed: 0,
+    nu: null, nv: null, nx2: null, ny2: null, nz2: null, nt: null, dup: null, top: n }
+  const st = ys ? 512 : Math.max(ntri, 1)
+  for (let t0 = 0; t0 < ntri; t0 += st) {
+    recolorMark(w, t0, Math.min(ntri, t0 + st))
+    if (ys && ys.tick(64)) yield
+  }
+  const changed = w.changed
+  if (changed === 0) return { vx, vy, vz, vu, vv, tri, changed: 0 }
+  const shared = countEq(w.mark, n, 3)
+  const total = n + shared
+  const nu = w.nu = new Float64Array(total), nv = w.nv = new Float64Array(total)
+  const sv = ys ? 1024 : Math.max(n, 1)
+  for (let i0 = 0; i0 < n; i0 += sv) {
+    recolorUV(w, i0, Math.min(n, i0 + sv))
+    if (ys && ys.tick(64)) yield
+  }
+  if (shared === 0) return { vx, vy, vz, vu: nu, vv: nv, tri, changed }
+  // 两种颜色共用的顶点：复制给主色三角形
+  const nx2 = w.nx2 = new Float64Array(total), ny2 = w.ny2 = new Float64Array(total), nz2 = w.nz2 = new Float64Array(total)
+  copyN(nx2, vx, n); copyN(ny2, vy, n); copyN(nz2, vz, n)
+  const nt = w.nt = new Uint32Array(tri.length)
+  copyN(nt, tri, tri.length)
+  if (ys && ys.tick(n >> 4)) yield
+  w.dup = new Int32Array(n).fill(-1)
+  for (let t0 = 0; t0 < ntri; t0 += st) {
+    recolorDup(w, t0, Math.min(ntri, t0 + st))
+    if (ys && ys.tick(32)) yield
+  }
   return { vx: nx2, vy: ny2, vz: nz2, vu: nu, vv: nv, tri: nt, changed }
+}
+
+/** 变体：格子 [i0, i1) 的种类、碎块号搬到变换后的位置 */
+function variantRemap(bk: Uint8Array, bpo: Int32Array, kinds: Uint8Array, po: Int32Array, mapIdx: (i: number) => number, i0: number, i1: number): void {
+  for (let i = i0; i < i1; i++) {
+    const j = mapIdx(i)
+    kinds[j] = bk[i]
+    if (bpo[i] >= 0) po[j] = bpo[i]
+  }
+}
+
+/** 每个下标都变换一下（碎块锚点） */
+function mapAll(a: ArrayLike<number>, mapIdx: (i: number) => number): Int32Array {
+  const out = new Int32Array(a.length)
+  for (let p = 0; p < a.length; p++) out[p] = mapIdx(a[p])
+  return out
 }
 
 /**
@@ -562,11 +771,21 @@ export function recolor(name: string, pal: number, vx: ArrayLike<number>, vy: Ar
  * 格子、碎块一起变换；外壳顶点不复制，画的时候按 xf 现算（emitSkin / skinPos）。不转不换色时和 load 同一份。
  */
 export function loadVariant(name: string, v?: VariantOpt | null): SyntyData | null {
+  return runSteps(loadVariantSteps(name, v, null))
+}
+
+/**
+ * loadVariant 的分帧版（按栋激活在后台解析用）：生成器，攒够一批活 yield 一次，跑完返回数据（结果和 loadVariant 一样、也进缓存）。
+ * 让出点照原版 Synty.LoadVariant：格子每一行记 nx/2、碎块记 500、换色见 recolorSteps；原模型没解析过的先分帧解析（loadSteps）。
+ * 中途别处同步解析了同一个变体：跑完时用缓存里那份。
+ * @param ys 分帧计数（不给就新建一个，原版批量 3000；传 null = 不让出）
+ */
+export function* loadVariantSteps(name: string, v?: VariantOpt | null, ys: YieldBatch | null = new YieldBatch()): Generator<void, SyntyData | null, void> {
   const key = variantKey(name, v)
-  if (key === name) return load(name)
+  if (key === name) return yield* loadSteps(name, ys)
   const cached = cache_.get(key)
   if (cached) return cached
-  const b = load(name)
+  const b = yield* loadSteps(name, ys)
   if (!b) return null
   const { steps, mirror: mir, pal } = variantParts(v)
   const nx = b.nx, ny = b.ny, nz = b.nz
@@ -596,25 +815,27 @@ export function loadVariant(name: string, v?: VariantOpt | null): SyntyData | nu
     const kinds = new Uint8Array(N)
     const po = new Int32Array(N).fill(-1)
     const bk = b.kinds, bpo = b.pieceOf
-    for (let i = 0; i < N; i++) {
-      const j = mapIdx(i)
-      kinds[j] = bk[i]
-      if (bpo[i] >= 0) po[j] = bpo[i]
+    // 一次一层 z（原版每一行 y 记 nx/2）
+    const sl = ys ? Math.max(nxy, 1) : Math.max(N, 1)
+    const k = ny * (nx >> 1)
+    for (let i0 = 0; i0 < N; i0 += sl) {
+      variantRemap(bk, bpo, kinds, po, mapIdx, i0, Math.min(N, i0 + sl))
+      if (ys && ys.tick(k)) yield
     }
     nd.kinds = kinds
     nd.pieceOf = po
-    const np = b.pieceAnchor.length
-    const pa = new Int32Array(np)
-    for (let p = 0; p < np; p++) pa[p] = mapIdx(b.pieceAnchor[p])
-    nd.pieceAnchor = pa
+    nd.pieceAnchor = mapAll(b.pieceAnchor, mapIdx)
     nd.xf = { steps, mirror: mir, W: Wm, D: Dm }
+    if (ys && ys.tick(500)) yield
   }
   if (pal > 0) {
-    const r = recolor(name, pal, nd.vx, nd.vy, nd.vz, nd.vu, nd.vv, nd.tri)
+    const r = yield* recolorSteps(name, pal, nd.vx, nd.vy, nd.vz, nd.vu, nd.vv, nd.tri, ys)
     nd.vx = r.vx; nd.vy = r.vy; nd.vz = r.vz; nd.vu = r.vu; nd.vv = r.vv; nd.tri = r.tri
     nd.recolored = r.changed
     nd.wallColor = PALETTES[pal - 1].rgb
   }
+  const again = cache_.get(key)
+  if (again) return again
   cache_.set(key, nd)
   return nd
 }

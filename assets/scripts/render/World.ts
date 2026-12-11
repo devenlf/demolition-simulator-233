@@ -74,6 +74,8 @@ export class World implements GameWorld {
   collapse: CollapseView | null = null
   debris: DebrisView | null = null
   night = false
+  /** 城市包取数据的函数由 World 自己挂（预览模式）；主循环接管后设 false，preload 不再覆盖它的 loader */
+  ownLoader = true
   /** 上一帧墙网格重建花的毫秒 */
   rebuildMs = 0
   private pose: CameraPose = { x: 0, y: 1.6, z: 0, pitch: 0, yaw: 0, roll: 0, fov: 72 }
@@ -103,8 +105,8 @@ export class World implements GameWorld {
 
   /** 预读城市包二进制（读好后 synty.load / loadDecor 能同步拿到）；顺便等 effect 和贴图集 */
   async preload(req: { bld?: string[]; decor?: string[]; proxy?: string[] }): Promise<void> {
-    // 别处（旧的 Boot）可能换过取数据的函数：每次预读都把这张表重新挂上
-    Synty.setLoader(syntyLoader)
+    // 预览模式下 World 自己管城市包数据；主循环接管后（ownLoader = false）不再覆盖它的 loader
+    if (this.ownLoader) Synty.setLoader(syntyLoader)
     const jobs: Promise<any>[] = [loadRenderRes()]
     for (const dir of ['bld', 'decor', 'proxy'] as const) {
       for (const n of new Set(req[dir] || [])) {
@@ -164,6 +166,12 @@ export class World implements GameWorld {
   get light(): LightRig { return lightRig() }
 
   /** 世界点 → 屏幕 CSS 像素（左上角原点）；在相机背后返回 null */
+  /** 画质 ≈ Prefs.ApplyQuality（原版只开关阴影 / 阴影贴图大小）。这里不做实时阴影，画质只记下来，留给以后调渲染分辨率 */
+  quality: 'low' | 'mid' | 'high' = 'high'
+  setQuality(q: 'low' | 'mid' | 'high') {
+    this.quality = q
+  }
+
   worldToScreen(x: number, y: number, z: number): { x: number; y: number } | null {
     const canvas = game.canvas as HTMLCanvasElement | null
     if (!canvas) return null
@@ -181,10 +189,11 @@ export class World implements GameWorld {
     this.debris = new DebrisView(this.root, debris)
   }
 
-  addWall(w: Wall): WallView {
+  /** opts.deferMesh：先不建网格（按栋激活分帧建楼，网格由 applyChunk 一块块送来） */
+  addWall(w: Wall, opts?: { deferMesh?: boolean }): WallView {
     let v = this.walls.get(w)
     if (!v) {
-      v = new WallView(this.root, w)
+      v = new WallView(this.root, w, !opts?.deferMesh)
       this.walls.set(w, v)
     }
     return v

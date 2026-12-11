@@ -7,6 +7,10 @@ import type {
 } from '../../assets/scripts/ui/view'
 import { CONFIG } from '../../assets/scripts/game/data/config'
 import { RUN_TUNE } from '../../assets/scripts/game/data/runtune'
+// 称号表（编号、名字、图标、分类、稀有度）直接用 records.ts 的，和真数据一致
+import { RARITY_NAMES, TITLE_CATEGORIES, TITLE_DEFS } from '../../assets/scripts/game/records'
+// 免广告卡商品（名字、价格、说明）用 Iap.ts 的，和真数据一致（Iap.ts 不 import 'cc'）
+import { AD_FREE_PRODUCT } from '../../assets/scripts/Iap'
 
 const W = window as any
 
@@ -211,42 +215,26 @@ function recordsView(tab: 'records' | 'titles', select: string | null = null): R
   const recent = ORDER.slice(0, 14).reverse().map((id, k) => {
     const i = idx(id)
     return { at: now - k * 5400e3, id, index: i, name: DEFS[id].name, stars: STARS[id] || 1, met: k !== 3, time: 70 + i * 31.7,
-      net: k === 3 ? -120 : Math.round(DEFS[id].pay * 1.3), pb: k === 0 || k === 5 }
+      net: k === 3 ? -120 : Math.round(DEFS[id].pay * 1.3), pbTime: k === 0 || k === 5, pbNet: k === 0 || k === 7, replay: k === 2 || k === 7,
+      reason: k === 3 ? 'timeout' : 'settle' }
   })
-  const T = (id: string, name: string, icon: string, cat: string, desc: string, unlocked: boolean, extra: Partial<TitleView> = {}): TitleView =>
-    ({ id, name, icon, cat, desc, unlocked, at: unlocked ? now - 86400e3 : null, ...extra })
-  const titles: TitleView[] = [
-    T('first', '开工大吉', '🔨', 'progress', '验收合格第一单', true),
-    T('ch1', '单栋专家', '🏚️', 'progress', '第一章 10 单全部验收合格', true),
-    T('ch2', '片区能手', '🏘️', 'progress', '第二章 10 单全部验收合格', false, { progress: [3, 10] }),
-    T('ch3', '大楼克星', '🏢', 'progress', '第三章 20 单全部验收合格', false, { progress: [0, 20] }),
-    T('ch4', '厂区老炮', '🏭', 'progress', '第四章 20 单全部验收合格', false, { progress: [0, 20] }),
-    T('ch5', '清河镇长', '🏞️', 'progress', '第五章 20 单全部验收合格', false, { progress: [0, 20] }),
-    T('star30', '金牌包工头', '⭐', 'stars', '总星数达到 30（资质 S 级）', true, { fresh: true }),
-    T('star45', '特级资质', '🌟', 'stars', '总星数达到 45', false, { progress: [35, 45] }),
-    T('star130', '省级总包', '🏆', 'stars', '总星数达到 130', false, { progress: [35, 130] }),
-    T('fast1', '快手拆迁', '⏱️', 'speed', '路边小平房 1:30 内验收合格', true),
-    T('fast2', '风驰电掣', '⚡', 'speed', '任意一单在工期剩一半以上时收工', true),
-    T('fast3', '闪电施工队', '🚀', 'speed', '第二章任意一单 5 分钟内验收合格', false),
-    T('rich1', '小有积蓄', '💰', 'money', '累计净赚 10,000', true),
-    T('rich2', '万元户', '💴', 'money', '累计净赚 100,000', false, { progress: [48210, 100000] }),
-    T('rich3', '拆迁大亨', '💎', 'money', '累计净赚 1,000,000', false, { progress: [48210, 1000000] }),
-    T('skill1', '一锤定音', '🪓', 'skill', '一下打碎 30 格以上', true),
-    T('skill2', '轰然倒塌', '💥', 'skill', '一次塌下 300 格以上', false),
-    T('skill3', '绣花功夫', '🪡', 'skill', '精准拆除单：保留建筑零损伤验收合格', false),
-    T('skill4', '指哪倒哪', '🎯', 'skill', '定向倒塌单：水塔倒进黄色区域', false),
-    T('skill5', '爆破专家', '🧨', 'skill', '一次引爆 8 包炸药', false),
-    T('clean', '工完场清', '🧹', 'skill', '一份合同清运率 100%', true),
-    T('secret1', '夜猫子', '🌙', 'secret', '深夜 0 点到 5 点之间验收合格一单', false, { hidden: true, hint: '有些活只在夜里干' }),
-    T('secret2', '砸车狂人', '🚗', 'secret', '一单里砸坏 5 辆车', false, { hidden: true, hint: '路边停着的那些……' }),
-    T('secret3', '回头客', '🔁', 'secret', '同一单再承包 5 次', true, { hidden: true }),
-  ]
+  // 称号：records.ts 的真表；假的解锁情况 / 进度（拆到第 14 单、总星 35、净赚 48,210）
+  const got = new Set(['C01', 'C02', 'C03', 'S01', 'S06', 'S07', 'V01', 'M01', 'D01', 'D08', 'P01', 'P04', 'K01', 'K04', 'G04', 'F01', 'F04', 'V03'])
+  const fake: Record<string, [number, number]> = {
+    C04: [14, 20], C05: [14, 40], C06: [14, 60], C07: [14, 80], C08: [14, 80], S02: [35, 45], S03: [35, 80], S04: [35, 130],
+    S05: [35, 190], S08: [12, 80], M02: [9800, 1e5], M04: [48210, 1e6], D02: [18642, 1e5], D06: [62, 100], K02: [57, 300],
+    K03: [6, 20], K05: [3, 20], K06: [5, 8], G02: [1, 3], G03: [2, 3], F05: [18, 30], F06: [18, 58],
+  }
+  const titles: TitleView[] = TITLE_DEFS.map((d, i) => ({
+    id: d.id, name: d.name, icon: d.icon, cat: d.cat, desc: d.desc, rarity: d.rarity, rarityName: RARITY_NAMES[d.rarity],
+    unlocked: got.has(d.id), at: got.has(d.id) ? now - (i + 1) * 86400e3 / 3 : null, hidden: !!d.hidden, hint: d.hint,
+    progress: got.has(d.id) ? null : fake[d.id] || [0, 1], fresh: d.id === 'S06' || d.id === 'P04',
+  }))
   return {
-    openSeq: 1, tab, select, top: { index: 14, name: DEFS[ORDER[13]].name, stars: 3 }, rank: rankOf(TOTAL), totalStars: TOTAL,
-    totals: { clears: 23, net: 48210, cells: 186420, playSec: 5 * 3600 + 23 * 60 }, chapters, recent, titles,
-    titleCats: [{ id: 'progress', name: '进度' }, { id: 'stars', name: '星级' }, { id: 'speed', name: '速度' }, { id: 'money', name: '财富' },
-      { id: 'skill', name: '技巧' }, { id: 'secret', name: '隐藏' }],
-    equipped: 'star30',
+    openSeq: 1, tab, select, top: { index: 14, id: ORDER[13], name: DEFS[ORDER[13]].name }, rank: rankOf(TOTAL), totalStars: TOTAL,
+    totals: { clears: 23, net: 48210, cells: 186420, days: 6 }, chapters, recent, titles,
+    titleCats: TITLE_CATEGORIES.map(c => ({ id: c.id, name: c.name })),
+    equipped: 'S06',
   }
 }
 
@@ -391,7 +379,7 @@ const SCENES: Record<string, Scene> = {
   records: { ref: '排行榜预览/最高合同榜/01_rank_top.png', bg: 'home', view: () => ({ ...base(), page: 'home', popups: ['records'], records: recordsView('records') }) },
   records_contract: { ref: '排行榜预览/最高合同榜/03_rank_time.png', bg: 'home', view: () => ({ ...base(), page: 'home', popups: ['records'], records: recordsView('records', ORDER[3]) }) },
   records_titles: { bg: 'home', view: () => ({ ...base(), page: 'home', popups: ['records'], records: recordsView('titles') }) },
-  records_title_detail: { bg: 'home', view: () => ({ ...base(), page: 'home', popups: ['records'], records: recordsView('titles') }), after: ui => ui.debugTitle('star45') },
+  records_title_detail: { bg: 'home', view: () => ({ ...base(), page: 'home', popups: ['records'], records: recordsView('titles') }), after: ui => ui.debugTitle('S02') },
   train_buy: {
     ref: '界面v4截图-训练场/05_t05_s5_buy.png',
     view: () => {
@@ -533,12 +521,31 @@ const SCENES: Record<string, Scene> = {
     view: () => {
       const v = base(); hudSeg1(v)
       v.toast = { seq: 1, text: '成就达成「金牌包工头」', color: 'gold', dur: 99 }
-      v.titleToast = { seq: 1, name: '金牌包工头', icon: '⭐' }
+      v.titleToast = { seq: 1, name: '金牌包工头', icon: '🥇' }
       return v
     },
-    after: ui => ui.pushTitleToast('快手拆迁', '⏱️'),
+    after: ui => ui.pushTitleToast('速战速决', '⏩'),
   },
   loading: { bg: 'dark', view: () => ({ ...base(), page: 'loading', loading: { progress: 0.62, text: '正在搬运城市包建筑…' } }) },
+  // 233 版永久免广告卡：首页右上小入口、购买弹窗（文案直接用 Iap.ts 的商品）
+  home_iap: {
+    bg: 'home',
+    view: () => {
+      const v = base()
+      v.page = 'home'
+      v.home = { mainMode: 'next', mainSub: '#15 旧机关大院 · 价款 20,000', contractId: ORDER[14], rank: 'S 级', totalStars: 35, completed: 14,
+        trainingFresh: false, iap: { priceText: AD_FREE_PRODUCT.priceText, owned: false } }
+      return v
+    },
+  },
+  iap: {
+    bg: 'home',
+    view: () => ({
+      ...base(), page: 'home', popups: ['iap'],
+      iap: { openSeq: 1, productName: AD_FREE_PRODUCT.productName, description: AD_FREE_PRODUCT.description, priceText: AD_FREE_PRODUCT.priceText,
+        owned: false, busy: false, message: '' },
+    }),
+  },
 }
 
 function settingsScene(page: 'sound' | 'graphics' | 'controls' | 'other' | 'dev'): UiView {

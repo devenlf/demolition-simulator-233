@@ -7,6 +7,9 @@
 // 这里是纯逻辑：状态机、排队、预算、冻结 / 复原、跨楼支撑、量方、存档。凡是要碰引擎 / 格子墙的地方（解析城市包数据、出蓝图、
 // new Wall、建网格、摆代理、显示隐藏、删节点）都通过 DistrictHost 交给集成层（World.ts / wall.ts / synty.ts）。
 // 原版的协程（coroutine）改成生成器：每个 yield 是一步，update 里按 frameMs 毫秒预算一步步推。
+// 原版在 Synty 解析 / Wall.new / AnchorLoose 里面也会攒够一批活就让出（Yield.tick）；这里对应的是
+// DistrictHost.loadVariantSteps（接 Synty.loadVariantSteps）、DistrictHost.newWallSteps（接 Wall.build）和
+// DistrictWall.anchorLooseSteps：有就 yield* 进去一批批做，没有就退回一步做完（测试里的假墙就是这样）。
 //
 // 下标约定：格子下标 0 基（原版 1 基）；存档里的「已拆格子」列表也是 0 基（编码交给 resume，见 snapshotSlots）。
 // 槽号 id 和原版一样从 1 起（存档键、蓝图名 "d<id>" 都用它）。
@@ -17,6 +20,8 @@ import { variantDims, variantKey, variantPoint } from './districts'
 import type { Wall } from './wall'
 
 const C = 0.25
+/** 架空楼找挂点：分帧时每查这么多个表面格让出一次 */
+const ATTACH_SLICE = 2048
 
 /** District 要用到的格子墙（wall.ts 的 Wall）字段 / 方法 */
 export interface DistrictWall {
@@ -47,6 +52,8 @@ export interface DistrictWall {
   attachProbe?: (a: AttachRef) => boolean
   /** 开局钉住悬空装饰（≈ Wall:AnchorLoose） */
   anchorLoose(): unknown
+  /** anchorLoose 的分帧版（wall.ts 有；生成器，每 yield 一次是一步，结果和 anchorLoose 一样）；没有就用 anchorLoose 一步做完 */
+  anchorLooseSteps?(): Generator<void, unknown, void>
   /** 重建一个分块网格（≈ Wall:BuildChunk；wall.ts 返回网格数据，交给 DistrictHost.applyChunk） */
   buildChunk(ch: { dirty: boolean }): unknown
   /** 世界坐标这一点是不是实心格（≈ Wall:SolidAt） */
@@ -70,6 +77,11 @@ export interface AttachRef {
 export interface DistrictHost {
   /** 解析一栋城市包楼的变体数据（≈ Synty.LoadVariant；不转不换色时就是 Synty.Load） */
   loadVariant(model: string, v: any): any
+  /**
+   * loadVariant 的分帧版（可选；有就用它，没有用 loadVariant 一步做完）：生成器，每 yield 一次是一步，跑完 return 数据。
+   * synty.ts 现成的是 Synty.loadVariantSteps，接法：loadVariantSteps: (m, v) => Synty.loadVariantSteps(m, v)
+   */
+  loadVariantSteps?(model: string, v: any): Generator<void, any, void>
   /** 只解析原模型（预解析用；≈ Synty.Load） */
   loadSynty?(model: string): any
   /**
@@ -79,6 +91,13 @@ export interface DistrictHost {
   blueprint(model: string, def: any): any
   /** 建可拆的楼（≈ Wall.new(scene, bp)） */
   newWall(bp: any): DistrictWall
+  /**
+   * 分帧建可拆的楼（可选；有就用它，没有用 newWall 一步建完）：生成器，每 yield 一次是一步（District 按每帧 frameMs 毫秒推），
+   * 跑完 return 建好的楼。wall.ts 现成的是 Wall.build(bp)，接法：
+   *   newWallSteps: function* (bp) { const wall = yield* Wall.build(bp); world.addWall(wall, { deferMesh: true }); return wall }
+   * 中途可能被扔掉（换图 unload 时正在建）：所以要碰场景的事（addWall 之类）放在 yield* Wall.build 之后、生成器最后做。
+   */
+  newWallSteps?(bp: any): Generator<void, DistrictWall, void>
   /** 分块网格建好了（wall.buildChunk 的返回值，wall.ts 里是 ChunkMesh）：渲染层更新这一块的网格 */
   applyChunk?(w: DistrictWall, ch: { dirty: boolean }, mesh: unknown): void
   /** 显示 / 隐藏可拆的楼 */
@@ -449,11 +468,19 @@ export class District {
 
   /** 架空的楼（连廊、桥面、站在裙楼上的塔楼）：找出贴着别的楼的那一圈格子，挂上去（跨楼支撑） */
   attachElevated(s: DistrictSlot, w: DistrictWall): void {
+    const it = this.attachElevatedSteps(s, w)
+    while (!it.next().done) { /* 一口气做完 */ }
+  }
+
+  /** attachElevated 的分帧版：表面每查 ATTACH_SLICE 格 yield 一次（原版这里没让出；查一格要扫一遍所有楼的外接框） */
+  private *attachElevatedSteps(s: DistrictSlot, w: DistrictWall): Generator<void, void, void> {
     const nx = w.nx, ny = w.ny, nz = w.nz, c = w.cell
     const hp = w.hp
     const list: AttachRef[] = []
     const eps = 0.12
+    let n = 0
     const tryAt = (x: number, y: number, z: number, dx: number, dy: number, dz: number) => {
+      n++
       const i = x + nx * (y + ny * z)
       if (hp[i] <= 0) return
       const px = w.ox + (x + 0.5 + dx * 0.5) * c + dx * eps
@@ -466,11 +493,14 @@ export class District {
         if (!h.dependents.includes(s)) h.dependents.push(s)
       }
     }
+    // 每查够一批就让出（按行 / 列做完再看，查的顺序和一口气做完一样）
+    let n0 = 0
     for (let z = 0; z < nz; z++) {
       for (let y = 0; y < ny; y++) {
         tryAt(0, y, z, -1, 0, 0)
         tryAt(nx - 1, y, z, 1, 0, 0)
       }
+      if (n - n0 >= ATTACH_SLICE) { n0 = n; yield }
     }
     for (let x = 0; x < nx; x++) {
       for (let y = 0; y < ny; y++) {
@@ -478,6 +508,7 @@ export class District {
         tryAt(x, y, nz - 1, 0, 0, 1)
       }
       for (let z = 0; z < nz; z++) tryAt(x, 0, z, 0, -1, 0)
+      if (n - n0 >= ATTACH_SLICE) { n0 = n; yield }
     }
     w.elevated = true
     w.attach = list
@@ -507,7 +538,8 @@ export class District {
     const host = this.host
     const wasFrozen = !!s.destroyed
     this.step_ = 'parse'
-    const data: any = s.gen ? genBuild(s.gen, s.seed).d : host.loadVariant(s.model, s.def)
+    const data: any = s.gen ? genBuild(s.gen, s.seed).d
+      : host.loadVariantSteps ? yield* host.loadVariantSteps(s.model, s.def) : host.loadVariant(s.model, s.def)
     yield
     this.step_ = 'blueprint'
     const bp = host.blueprint(s.model, {
@@ -517,14 +549,16 @@ export class District {
     })
     yield
     this.step_ = 'wall'
-    const w = host.newWall(bp)
+    // 建格子墙：集成层给了分帧版就一批批建（≈ 原版协程里 Wall.new 的 Yield.tick），没给就一步建完
+    const w = host.newWallSteps ? yield* host.newWallSteps(bp) : host.newWall(bp)
     w.incomeMul = this.incomeMul
     host.setWallEnabled(w, false)
     if (this.job_) this.job_.wall = w
     yield
     this.step_ = 'support'
-    if (s.origin.y > 0.01) this.attachElevated(s, w)
-    w.anchorLoose()
+    if (s.origin.y > 0.01) yield* this.attachElevatedSteps(s, w)
+    if (w.anchorLooseSteps) yield* w.anchorLooseSteps()
+    else w.anchorLoose()
     yield
     this.step_ = 'restore'
     // 复原：把冻结前已拆的格子再拆掉（锚点按完好时的算，和第一次激活一致）
@@ -643,6 +677,7 @@ export class District {
           this.job_ = { slot: dummy, co: (function* () {
             self.step_ = 'preparse'
             if (owner && owner.gen) genBuild(owner.gen, owner.seed)
+            else if (owner && host.loadVariantSteps) yield* host.loadVariantSteps(owner.model, owner.def)
             else if (owner) host.loadVariant(owner.model, owner.def)
             else if (host.loadSynty) host.loadSynty(mm)
           })(), t0: this.clock_ }

@@ -33,7 +33,7 @@ export class Keys {
       const k = e.key.toLowerCase()
       if (!this.down.has(k)) this.pressedNow.add(k)
       this.down.add(k)
-      if (k === ' ' || k.startsWith('arrow')) e.preventDefault()
+      if (k === ' ' || k === 'tab' || k.startsWith('arrow')) e.preventDefault()
     })
     window.addEventListener('keyup', e => { this.down.delete(e.key.toLowerCase()) })
     window.addEventListener('blur', () => { this.down.clear(); this.mouseDown = false })

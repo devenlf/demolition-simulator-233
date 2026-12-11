@@ -17,10 +17,15 @@
 //   tone（色调）     两边都是 1 基（1..#tones），WallCellRef.tone 也是 1 基
 //   index() / Index  Lua 返回 1 基；TS 返回 0 基
 //
-// 原版里的 Yield.tick（分帧让出）去掉了；热点（支撑求解、分块网格）全用 TypedArray，不按格建对象。
+// 分帧（≈ 原版 Game/Yield.lua）：按栋激活在后台建楼时，建墙用 Wall.build(def)、开局钉悬空装饰用 anchorLooseSteps()，
+// 两个都是生成器，每攒够一批活（YieldBatch，原版 3000 单位）yield 一次，让出点和记账单位照抄原版 Yield.tick 的位置
+// （Wall.lua 第 164、192、207、424、910 行）。同步的 new Wall(def) / anchorLoose() / solveSupport() / fill() 跑的是同一份代码
+// （传 ys = null 不让出、一口气跑完，见 runSteps），所以分帧建和一次建出来的格子逐格一样。
+// 热点（支撑求解、分块网格）全用 TypedArray，不按格建对象。
 // 代码里写死的常数（裂纹、贴地底面不画、重砌每行 0.05 / 0.07 秒、射线 1024 步等）照抄原版同名函数。
 import { CONFIG } from './data/config'
 import * as Synty from './synty'
+import { YieldBatch, runSteps } from './synty'
 import type { SyntyData } from './synty'
 import { MeshBuf, MeshData } from './geom'
 import { matDef, slotMaterial, keyBytes, MatSpec } from './mat'
@@ -31,6 +36,9 @@ export const CHUNK = 8
 
 /** 蓝图里放一格：mat 为材质键，false / null = 这格挖空 */
 export type WallSetFn = (x: number, y: number, z: number, mat: string | false | null) => void
+
+/** 蓝图的填格子函数；steps = 可选的分帧版（结果必须和直接调一样） */
+export type WallBuildFn = ((set: WallSetFn) => void) & { steps?: (set: WallSetFn) => Generator<void, void, void> }
 
 /** Wall 的定义（≈ Wall.new 的 def；Synty.blueprint、Buildings、Gen 都产出这个） */
 export interface WallDef {
@@ -49,7 +57,11 @@ export interface WallDef {
   protected?: boolean
   /** 格子边长（米，默认 CONFIG.CELL = 0.25；大楼 0.5 / 1） */
   cell?: number
-  build?: (set: WallSetFn) => void
+  /**
+   * 填格子：按顺序调 set。函数上可以挂一个分帧版 steps（同样顺序调 set，每扫一段 yield 一次；Wall.build 分帧建时用它）。
+   * 换掉 build 时 steps 跟着没了，不会用错。
+   */
+  build?: WallBuildFn
   /** 城市包外壳 */
   skin?: SyntyData
   jitter?: number
@@ -147,26 +159,63 @@ export function lossOf(matKey: string, cs: number): number {
   return Math.max(1, Math.ceil(CONFIG.Support.max * cs / (def.span || 8)))
 }
 
-// ---------------------------------------------------------------- 支撑求解的公用暂存（同步调用，不会重入）
-let val_ = new Uint8Array(0)
-const bucket_: Int32Array[] = []
-const blen_ = new Int32Array(256)
-function bpush(v: number, i: number): void {
-  let a = bucket_[v]
-  const n = blen_[v]
+// 分帧计数 YieldBatch（≈ 原版 Yield.tick）和 runSteps 定义在 synty.ts（本文件 import synty.ts，反过来会循环引用），这里转出去方便用
+export { YieldBatch, runSteps }
+
+// ---------------------------------------------------------------- 支撑求解的暂存
+/** 每格支撑值 val + 按支撑值分的桶（bucket[v] 的前 blen[v] 个是格子下标）+ 传播进度（v, k：分帧时下次从这里接着做） */
+interface SupportScratch { val: Uint8Array; bucket: Int32Array[]; blen: Int32Array; v: number; k: number }
+function newScratch(): SupportScratch {
+  return { val: new Uint8Array(0), bucket: [], blen: new Int32Array(256), v: 0, k: 0 }
+}
+/** 同步求解共用一份（同步调用不会重入：碎块带下来的那几轮是在上一轮用完暂存之后才算的） */
+const shared_ = newScratch()
+/** 分帧求解备用的一份：中途让出时别的墙可能在同步求解，不能共用 shared_；同时有两个分帧求解时后来的自己新建 */
+let stepScratch_: SupportScratch | null = newScratch()
+function bpush(s: SupportScratch, v: number, i: number): void {
+  let a = s.bucket[v]
+  const n = s.blen[v]
   if (n >= a.length) {
     const b = new Int32Array(a.length * 2)
     b.set(a)
-    bucket_[v] = a = b
+    s.bucket[v] = a = b
   }
   a[n] = i
-  blen_[v] = n + 1
+  s.blen[v] = n + 1
 }
 
 const J_ = [0, 0, 0]
 const solidBuf_ = new MeshBuf({ color: true }, 4096, 6144)
 const alphaBuf_ = new MeshBuf({ color: true }, 1024, 1536)
 const skinBuf_ = new MeshBuf({ uv: true }, 4096, 4096)
+
+/** 构造函数的暗号：Wall.build 分帧建时只做轻的部分（不导出，外面传不了） */
+const DEFER_: unique symbol = Symbol('Wall.defer')
+
+// 分帧版里的热循环放在普通函数 / 方法里按区间做（生成器只管切段和让出）：Cocos 构建会把生成器转成状态机，
+// 生成器里的循环变量会变成闭包变量、慢不少。
+
+/** 碎块表第一遍：格子 [i0, i1) 按碎块计数（start[p + 1]++） */
+function csrCount(po: Int32Array, start: Int32Array, i0: number, i1: number): void {
+  for (let i = i0; i < i1; i++) if (po[i] >= 0) start[po[i] + 1]++
+}
+
+/** 碎块表第二遍：格子 [i0, i1) 按下标顺序填进各碎块（fill[p] = 下一个空位） */
+function csrFill(po: Int32Array, cells: Int32Array, fill: Int32Array, i0: number, i1: number): void {
+  for (let i = i0; i < i1; i++) if (po[i] >= 0) cells[fill[po[i]]++] = i
+}
+
+/** 编调色板的中间状态（分帧时跨几步） */
+interface PalBuild {
+  /** 每格的临时材质号（按 set 顺序编的，0 = 空） */
+  base: Uint16Array
+  tmpPal: string[]
+  /** 临时号 → 调色板号 */
+  remap: Int32Array
+  pal: (string | null)[]
+  cellb: Uint8Array
+  total: number
+}
 
 /** 分组中的一个材质槽（生成网格时用） */
 interface SlotGroup {
@@ -262,7 +311,11 @@ export class Wall {
   private seenStamp: Int32Array | null = null
   private seenGen = 0
 
-  constructor(def: WallDef) {
+  /**
+   * 同步建墙（≈ Wall.new）：一口气建完。
+   * @param defer 内部用（Wall.build 传）：只做轻的部分，重活留给分帧生成器；别的地方别传
+   */
+  constructor(def: WallDef, defer?: typeof DEFER_) {
     this.name = def.name
     this.label = def.label ?? def.name
     this.ox = def.origin.x; this.oy = def.origin.y; this.oz = def.origin.z
@@ -279,61 +332,81 @@ export class Wall {
     this.hpMul = this.cs * this.cs
     this.vol = this.cs * this.cs * this.cs
     this.incomeMul = undefined
+    // 重活（格子填色、调色板、分块、外壳碎块表、填血量）：同步建一口气跑完；Wall.build 分帧建时交给生成器慢慢做
+    if (defer !== DEFER_) runSteps(this.initSteps(def, null))
+  }
 
+  /**
+   * 分帧建墙（≈ 原版协程里的 Wall.new，按栋激活用）：生成器，每攒够一批活 yield 一次，跑完返回建好的墙。
+   * 结果和 new Wall(def) 逐格一样（同一份代码）。墙要等生成器跑完才拿得到；中途扔掉生成器不用清理（没碰别的东西）。
+   * 蓝图的 build 函数上挂了分帧版 build.steps（synty.ts 的蓝图有）就连填格子也分帧，没有就那一步一口气做完。
+   * @param ys 分帧计数（不给就新建一个，原版批量 3000）
+   */
+  static *build(def: WallDef, ys: YieldBatch = new YieldBatch()): Generator<void, Wall, void> {
+    const w = new Wall(def, DEFER_)
+    yield* w.initSteps(def, ys)
+    return w
+  }
+
+  /** 构造的重活（ys = null：不让出，一口气做完） */
+  private *initSteps(def: WallDef, ys: YieldBatch | null): Generator<void, void, void> {
     const nx = this.nx, ny = this.ny, nz = this.nz
     const n = nx * ny * nz
     // 蓝图：先按 set 的顺序给材质临时编号，再按下标顺序重新编调色板（和原版“按格子顺序第一次出现”一致）
     const base = new Uint16Array(n)
     const tmpPal: string[] = ['']
     const tmpIdx = new Map<string, number>()
-    if (def.build) {
-      def.build((x, y, z, matKey) => {
-        if (x >= 0 && y >= 0 && z >= 0 && x < nx && y < ny && z < nz) {
-          let k = 0
-          if (matKey) {
-            k = tmpIdx.get(matKey) || 0
-            if (!k) { k = tmpPal.length; tmpPal.push(matKey); tmpIdx.set(matKey, k) }
-          }
-          base[x + nx * (y + ny * z)] = k
+    let calls = 0
+    const set: WallSetFn = (x, y, z, matKey) => {
+      if (x >= 0 && y >= 0 && z >= 0 && x < nx && y < ny && z < nz) {
+        let k = 0
+        if (matKey) {
+          k = tmpIdx.get(matKey) || 0
+          if (!k) { k = tmpPal.length; tmpPal.push(matKey); tmpIdx.set(matKey, k) }
         }
-      })
+        base[x + nx * (y + ny * z)] = k
+      }
+      calls++
+    }
+    if (def.build) {
+      const steps = ys ? def.build.steps : undefined
+      if (steps) {
+        // 原版每 set 512 次记 64（Wall.lua 第 164 行）
+        const it = steps(set)
+        let c0 = 0
+        while (!it.next().done) {
+          if (ys!.tick((calls - c0) >> 3)) yield
+          c0 = calls
+        }
+      } else {
+        def.build(set)
+        if (ys && ys.tick(calls >> 3)) yield
+      }
     } else {
       tmpPal.push(this.material)
       base.fill(1)
     }
-    const remap = new Int32Array(tmpPal.length)
-    const pal: (string | null)[] = [null]
-    const cellb = new Uint8Array(n)
-    let total = 0
-    let x = 0, y = 0, z = 0
-    for (let i = 0; i < n; i++) {
-      const m = base[i]
-      if (m) {
-        total++
-        let k = remap[m]
-        if (!k) {
-          k = pal.length
-          if (k > 63) throw new Error('一栋楼最多 63 种材质')
-          pal.push(tmpPal[m])
-          remap[m] = k
-        }
-        const t = this.toneFor(x, y, z, tmpPal[m])
-        cellb[i] = k * 4 + (t - 1) % 4
-      }
-      if (++x === nx) { x = 0; if (++y === ny) { y = 0; z++ } }
+    // 按下标顺序编调色板、算色调（原版每 2048 格记 300，第 192 行）
+    const pb: PalBuild = { base, tmpPal, remap: new Int32Array(tmpPal.length), pal: [null], cellb: new Uint8Array(n), total: 0 }
+    const sl = ys ? 2048 : Math.max(n, 1)
+    for (let i0 = 0; i0 < n; i0 += sl) {
+      this.paletteRange(pb, i0, Math.min(n, i0 + sl))
+      if (ys && ys.tick(300)) yield
     }
-    this.cellb = cellb
-    this.pal = pal
-    this.total = total
+    this.cellb = pb.cellb
+    this.pal = pb.pal
+    this.total = pb.total
     this.solid = 0
     this.hp = new Float64Array(n)
     this.refreshPalette()
 
+    // 分块（原版每一层块记 ncx*ncy*8，第 207 行）
     this.ncx = Math.ceil(nx / CHUNK)
     this.ncy = Math.ceil(ny / CHUNK)
     this.ncz = Math.ceil(nz / CHUNK)
     this.chunks = []
     for (let cz = 0; cz < this.ncz; cz++) {
+      if (ys && ys.tick(this.ncx * this.ncy * 8)) yield
       for (let cy = 0; cy < this.ncy; cy++) {
         for (let cx = 0; cx < this.ncx; cx++) {
           this.chunks.push({
@@ -355,14 +428,23 @@ export class Wall {
       this.jitter = def.jitter ?? 0
       this.innerMat = def.innerMat
       this.hasStairs = d.kinds.indexOf(Synty.K_STAIR) >= 0
+      // 碎块 → 格子表（CSR）：先数每块几格，再按下标顺序填（原版这里没让出；这边每 16384 格记 300）
       const np = d.pieceAnchor.length
       const po = d.pieceOf
+      const pn = po.length
       const start = new Int32Array(np + 1)
-      for (let i = 0; i < po.length; i++) if (po[i] >= 0) start[po[i] + 1]++
+      const sk = ys ? 16384 : Math.max(pn, 1)
+      for (let i0 = 0; i0 < pn; i0 += sk) {
+        csrCount(po, start, i0, Math.min(pn, i0 + sk))
+        if (ys && ys.tick(300)) yield
+      }
       for (let p = 0; p < np; p++) start[p + 1] += start[p]
       const cells = new Int32Array(start[np])
       const fill = start.slice(0, np)
-      for (let i = 0; i < po.length; i++) if (po[i] >= 0) cells[fill[po[i]]++] = i
+      for (let i0 = 0; i0 < pn; i0 += sk) {
+        csrFill(po, cells, fill, i0, Math.min(pn, i0 + sk))
+        if (ys && ys.tick(300)) yield
+      }
       this.pieceStart = start
       this.pieceCells = cells
       const cp: number[][] = []
@@ -375,7 +457,32 @@ export class Wall {
       this.chunkPieces = cp
       this.seenStamp = new Int32Array(np)
     }
-    this.fill(this.ny)
+    yield* this.fillSteps(this.ny, ys)
+  }
+
+  /** 编调色板、算色调：处理下标 [i0, i1) 的格子（按下标顺序第一次出现的材质先编号） */
+  private paletteRange(pb: PalBuild, i0: number, i1: number): void {
+    const nx = this.nx, ny = this.ny
+    const base = pb.base, tmpPal = pb.tmpPal, remap = pb.remap, pal = pb.pal, cellb = pb.cellb
+    let total = pb.total
+    let x = i0 % nx, y = Math.floor(i0 / nx) % ny, z = Math.floor(i0 / (nx * ny))
+    for (let i = i0; i < i1; i++) {
+      const m = base[i]
+      if (m) {
+        total++
+        let k = remap[m]
+        if (!k) {
+          k = pal.length
+          if (k > 63) throw new Error('一栋楼最多 63 种材质')
+          pal.push(tmpPal[m])
+          remap[m] = k
+        }
+        const t = this.toneFor(x, y, z, tmpPal[m])
+        cellb[i] = k * 4 + (t - 1) % 4
+      }
+      if (++x === nx) { x = 0; if (++y === ny) { y = 0; z++ } }
+    }
+    pb.total = total
   }
 
   /** 按调色板重算血量、裂纹阈值、支撑衰减、分组槽号（CONFIG.Materials 改过时可再调） */
@@ -467,11 +574,31 @@ export class Wall {
 
   /** 按蓝图填满前 rows 行（rows = ny 即整栋）≈ Fill */
   fill(rows: number): void {
-    const nx = this.nx, ny = this.ny, n = this.cellb.length
+    runSteps(this.fillSteps(rows, null))
+  }
+
+  /** fill 的分帧版（原版每一层 z 记 nx*ny/6，Wall.lua 第 424 行）；ys = null 一口气做完 */
+  private *fillSteps(rows: number, ys: YieldBatch | null): Generator<void, void, void> {
+    const nz = this.nz
+    const dz = ys ? 1 : Math.max(nz, 1)
+    const k = Math.floor(this.nx * this.ny / 6)
+    let solid = 0
+    for (let z = 0; z < nz; z += dz) {
+      if (ys && ys.tick(k)) yield
+      solid += this.fillSlab(rows, z, Math.min(nz, z + dz))
+    }
+    this.solid = solid
+    this.markAllDirty()
+  }
+
+  /** 填 z ∈ [z0, z1) 这几层，返回实心格数 */
+  private fillSlab(rows: number, z0: number, z1: number): number {
+    const nx = this.nx, ny = this.ny, nxy = nx * ny
     const cb = this.cellb, hp = this.hp, palHp = this.palHp
     let solid = 0
     let x = 0, y = 0
-    for (let i = 0; i < n; i++) {
+    const n = nxy * z1
+    for (let i = nxy * z0; i < n; i++) {
       const b = cb[i]
       if (b >= 4 && y < rows) {
         hp[i] = palHp[b >> 2]
@@ -481,8 +608,7 @@ export class Wall {
       }
       if (++x === nx) { x = 0; if (++y === ny) y = 0 }
     }
-    this.solid = solid
-    this.markAllDirty()
+    return solid
   }
 
   isSolid(x: number, y: number, z: number): boolean {
@@ -599,20 +725,41 @@ export class Wall {
 
   /** 开局：失去支撑的装饰件（屋顶广告牌、挑出的雨棚等）钉住，算作有支撑；返回钉住的格子数 ≈ AnchorLoose */
   anchorLoose(): number {
-    const loose = this.solveSupport()
+    return runSteps(this.anchorLooseRun(null))
+  }
+
+  /**
+   * anchorLoose 的分帧版（按栋激活用）：生成器，每攒够一批活 yield 一次，跑完返回钉住的格子数；结果和 anchorLoose() 一样。
+   * 中途墙不能给别人用（格子是半算完的）；District 建楼时墙还没放进场景，正好。
+   * @param ys 分帧计数（不给就新建一个，原版批量 3000；传 null = 不让出）
+   */
+  anchorLooseSteps(ys: YieldBatch | null = new YieldBatch()): Generator<void, number, void> {
+    return this.anchorLooseRun(ys)
+  }
+
+  /** anchorLoose / anchorLooseSteps 共用的一份（ys = null 一口气做完） */
+  private *anchorLooseRun(ys: YieldBatch | null): Generator<void, number, void> {
+    // 分帧时用自己的暂存（让出的时候别的墙可能在同步求解，会改共用的那份）
+    let scr = shared_
+    if (ys) {
+      scr = stepScratch_ || newScratch()
+      stepScratch_ = null
+    }
+    const loose = yield* this.solveSupportSteps(ys, scr)
     // 钉子不往外传支撑：钉完再算一遍，新冒出来的悬空格也钉上（最多几轮）
     for (let r = 0; r < 3; r++) {
       if (loose.length === 0) break
       for (const c of loose) if (!this.anchors.has(c.i)) this.anchors.set(c.i, 1)
-      const more = this.solveSupport()
+      const more = yield* this.solveSupportSteps(ys, scr)
       if (more.length === 0) break
       for (const c of more) loose.push(c)
     }
+    if (ys) stepScratch_ = scr
     for (const c of loose) {
       // 1：连着别的格（四周打空了就松开）；2：开局就孤零零的小装饰，一直钉着
       this.anchors.set(c.i, this.hasSolidNeighbor(c.i) ? 1 : 2)
     }
-    if (loose.length > 0) this.fill(this.ny)
+    if (loose.length > 0) yield* this.fillSteps(this.ny, ys)
     return loose.length
   }
 
@@ -745,25 +892,67 @@ export class Wall {
    * 返回顺序：先按 z、y、x 扫出的悬空格，再是碎块带下来的格子（同原版；碎块里的格子按下标从小到大，原版是 pairs 顺序）。
    */
   solveSupport(): WallCellRef[] {
+    return runSteps(this.solveSupportSteps(null, shared_))
+  }
+
+  /** solveSupport 的分帧版（ys = null 一口气做完；scr = 这次用的暂存，分帧时不能用共用的那份） */
+  private *solveSupportSteps(ys: YieldBatch | null, scr: SupportScratch): Generator<void, WallCellRef[], void> {
+    this.supportSeed(scr)
+    if (ys) {
+      // 原版传播时每处理 512 格记 160（Wall.lua 第 910 行）
+      while (!this.supportSpread(scr, 512)) if (ys.tick(160)) yield
+    } else {
+      this.supportSpread(scr, 0x7fffffff)
+    }
+    const out: WallCellRef[] = []
+    const nz = this.nz
+    // 收悬空格：原版这里没让出；分帧时按 fill 的记法每层 z 记 nx*ny/6
+    const dz = ys ? 1 : Math.max(nz, 1)
+    const k = Math.floor(this.nx * this.ny / 6)
+    for (let z = 0; z < nz; z += dz) {
+      this.supportCollect(scr, z, Math.min(nz, z + dz), out)
+      if (ys && ys.tick(k)) yield
+    }
+    if (this.pieceOf && out.length > 0 && !this._expanding) {
+      // 碎块整块掉；多拿掉的格子可能让别处也失去支撑，再算一两轮（上一轮的暂存已经用完，可以接着用）
+      const n0 = out.length
+      this.expandPieces(out)
+      if (out.length > n0) {
+        this._expanding = true
+        for (let r = 0; r < 2; r++) {
+          const more = yield* this.solveSupportSteps(ys, scr)
+          if (more.length === 0) break
+          for (const c of more) out.push(c)
+          const n1 = out.length
+          this.expandPieces(out)
+          if (out.length === n1) break
+        }
+        this._expanding = false
+      }
+    }
+    return out
+  }
+
+  /** 支撑求解第一步：清暂存，放种子（贴地、跨楼挂点满值；钉子只保自己） */
+  private supportSeed(s: SupportScratch): void {
     const nx = this.nx, ny = this.ny, nz = this.nz
-    const hp = this.hp, cb = this.cellb, loss = this.palLoss
+    const hp = this.hp
     const MAX: number = CONFIG.Support.max
-    const HANG: number = CONFIG.Support.hangLoss
     const nxy = nx * ny
     const n = nxy * nz
-    if (val_.length < n) val_ = new Uint8Array(Math.max(n, val_.length * 2))
-    const val = val_
+    if (s.val.length < n) s.val = new Uint8Array(Math.max(n, s.val.length * 2))
+    const val = s.val
     val.fill(0, 0, n)
     for (let v = 0; v <= MAX; v++) {
-      if (!bucket_[v]) bucket_[v] = new Int32Array(1024)
-      blen_[v] = 0
+      if (!s.bucket[v]) s.bucket[v] = new Int32Array(1024)
+      s.blen[v] = 0
     }
     // 贴地的一层满支撑；架空的楼（连廊、桥面、站在裙楼上的塔楼）底层不算地面
     if (!this.elevated) {
       for (let z = 0; z < nz; z++) {
         for (let x = 0; x < nx; x++) {
           const i = x + nxy * z
-          if (hp[i] > 0) { val[i] = MAX; bpush(MAX, i) }
+          if (hp[i] > 0) { val[i] = MAX; bpush(s, MAX, i) }
         }
       }
     }
@@ -772,7 +961,7 @@ export class Wall {
       const probe = this.attachProbe
       for (const a of this.attach) {
         const i = a.i
-        if (hp[i] > 0 && !val[i] && (!probe || probe(a))) { val[i] = MAX; bpush(MAX, i) }
+        if (hp[i] > 0 && !val[i] && (!probe || probe(a))) { val[i] = MAX; bpush(s, MAX, i) }
       }
     }
     // 开局钉住的悬空装饰：只保住自己，不往外传支撑；四周都空了的钉子松开，跟着掉
@@ -782,10 +971,27 @@ export class Wall {
         else this.anchors.delete(i)
       }
     }
-    for (let v = MAX; v >= 1; v--) {
-      let k = 0
-      while (k < blen_[v]) {
-        const i = bucket_[v][k++]
+    s.v = MAX
+    s.k = 0
+  }
+
+  /**
+   * 支撑求解第二步：按支撑值从大到小一桶桶往外传。从 s.v / s.k 接着做，最多处理 limit 个格子（含过期的）就停；
+   * 传完返回 true（分帧时没传完返回 false，下次接着调）
+   */
+  private supportSpread(s: SupportScratch, limit: number): boolean {
+    const nx = this.nx, ny = this.ny, nz = this.nz
+    const hp = this.hp, cb = this.cellb, loss = this.palLoss
+    const HANG: number = CONFIG.Support.hangLoss
+    const nxy = nx * ny
+    const val = s.val, bucket = s.bucket, blen = s.blen
+    let work = 0
+    let v = s.v, k = s.k
+    for (; v >= 1; v--, k = 0) {
+      while (k < blen[v]) {
+        if (work >= limit) { s.v = v; s.k = k; return false }
+        work++
+        const i = bucket[v][k++]
         if (val[i] !== v) continue
         const x = i % nx
         const y = ((i / nx) | 0) % ny
@@ -793,36 +999,44 @@ export class Wall {
         // 往上：不衰减（同一层继续处理）
         if (y < ny - 1) {
           const j = i + nx
-          if (hp[j] > 0 && val[j] < v) { val[j] = v; bpush(v, j) }
+          if (hp[j] > 0 && val[j] < v) { val[j] = v; bpush(s, v, j) }
         }
         // 往下挂
         if (y > 0 && v > HANG) {
           const j = i - nx
           const nv = v - HANG
-          if (hp[j] > 0 && val[j] < nv) { val[j] = nv; bpush(nv, j) }
+          if (hp[j] > 0 && val[j] < nv) { val[j] = nv; bpush(s, nv, j) }
         }
         // 横向四邻
         if (x > 0) {
           const j = i - 1
-          if (hp[j] > 0) { const nv = v - loss[cb[j] >> 2]; if (nv > 0 && val[j] < nv) { val[j] = nv; bpush(nv, j) } }
+          if (hp[j] > 0) { const nv = v - loss[cb[j] >> 2]; if (nv > 0 && val[j] < nv) { val[j] = nv; bpush(s, nv, j) } }
         }
         if (x < nx - 1) {
           const j = i + 1
-          if (hp[j] > 0) { const nv = v - loss[cb[j] >> 2]; if (nv > 0 && val[j] < nv) { val[j] = nv; bpush(nv, j) } }
+          if (hp[j] > 0) { const nv = v - loss[cb[j] >> 2]; if (nv > 0 && val[j] < nv) { val[j] = nv; bpush(s, nv, j) } }
         }
         if (z > 0) {
           const j = i - nxy
-          if (hp[j] > 0) { const nv = v - loss[cb[j] >> 2]; if (nv > 0 && val[j] < nv) { val[j] = nv; bpush(nv, j) } }
+          if (hp[j] > 0) { const nv = v - loss[cb[j] >> 2]; if (nv > 0 && val[j] < nv) { val[j] = nv; bpush(s, nv, j) } }
         }
         if (z < nz - 1) {
           const j = i + nxy
-          if (hp[j] > 0) { const nv = v - loss[cb[j] >> 2]; if (nv > 0 && val[j] < nv) { val[j] = nv; bpush(nv, j) } }
+          if (hp[j] > 0) { const nv = v - loss[cb[j] >> 2]; if (nv > 0 && val[j] < nv) { val[j] = nv; bpush(s, nv, j) } }
         }
       }
     }
-    const out: WallCellRef[] = []
+    s.v = 0
+    s.k = 0
+    return true
+  }
+
+  /** 支撑求解第三步：z ∈ [z0, z1) 里传不到支撑的格子拿掉，按 z、y、x 顺序追加到 out */
+  private supportCollect(s: SupportScratch, z0: number, z1: number, out: WallCellRef[]): void {
+    const nx = this.nx, ny = this.ny
+    const hp = this.hp, val = s.val
     const y0 = this.elevated ? 0 : 1
-    for (let z = 0; z < nz; z++) {
+    for (let z = z0; z < z1; z++) {
       for (let y = y0; y < ny; y++) {
         let i = nx * (y + ny * z)
         for (let x = 0; x < nx; x++, i++) {
@@ -835,24 +1049,6 @@ export class Wall {
         }
       }
     }
-    if (this.pieceOf && out.length > 0 && !this._expanding) {
-      // 碎块整块掉；多拿掉的格子可能让别处也失去支撑，再算一两轮
-      const n0 = out.length
-      this.expandPieces(out)
-      if (out.length > n0) {
-        this._expanding = true
-        for (let r = 0; r < 2; r++) {
-          const more = this.solveSupport()
-          if (more.length === 0) break
-          for (const c of more) out.push(c)
-          const n1 = out.length
-          this.expandPieces(out)
-          if (out.length === n1) break
-        }
-        this._expanding = false
-      }
-    }
-    return out
   }
 
   /** 兼容旧名 ≈ DetachFloating */

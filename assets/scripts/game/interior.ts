@@ -336,7 +336,7 @@ export function furnish(wall: InteriorWall | null, modelName: string): number {
   const used = new Set<number>()
   const key = (x: number, y: number, z: number) => x + 4096 * (z + 4096 * y)
   let count = 0
-  const ys = [...floors.keys()].sort((a, b) => a - b)
+  const ys = Array.from(floors.keys()).sort((a, b) => a - b)
   for (const y of ys) {
     const cells = floors.get(y)!
     if (cells.length < 24) continue

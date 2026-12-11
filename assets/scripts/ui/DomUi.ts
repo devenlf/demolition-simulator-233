@@ -22,7 +22,7 @@ import { C, css, div, pt, setClickSfx, setText, show, span } from './dom'
 import { BriefLayer, ResultLayer } from './docs'
 import { HomeLayer } from './home'
 import { HudLayer } from './hud'
-import { AchievePanel, BoardPanel, CrateOfferPanel, OvertimePanel, PausePanel, SettingsPanel, ShopPanel, ShortPanel } from './panels'
+import { AchievePanel, BoardPanel, CrateOfferPanel, IapPanel, OvertimePanel, PausePanel, SettingsPanel, ShopPanel, ShortPanel } from './panels'
 import { RecordsPanel } from './records'
 import { styleCss } from './style'
 import { TouchPad } from './touchpad'
@@ -66,6 +66,8 @@ export class DomUi {
   readonly short: ShortPanel
   readonly achieve: AchievePanel
   readonly records: RecordsPanel
+  /** 永久免广告卡购买（233 版） */
+  readonly iap: IapPanel
   private readonly popupEls: Record<UiPopup, HTMLElement>
 
   private readonly topLayer: HTMLDivElement
@@ -126,10 +128,11 @@ export class DomUi {
     this.short = new ShortPanel(pl, cb)
     this.achieve = new AchievePanel(pl, cb)
     this.records = new RecordsPanel(pl, cb)
+    this.iap = new IapPanel(pl, cb)
     this.popupEls = {
       brief: this.brief.layer, result: this.result.layer, overtime: this.overtime.p.layer, shop: this.shop.p.layer,
       board: this.board.p.layer, pause: this.pause.p.layer, settings: this.settings.p.layer, crateOffer: this.crateOffer.p.layer,
-      short: this.short.p.layer, achieve: this.achieve.p.layer, records: this.records.p.layer,
+      short: this.short.p.layer, achieve: this.achieve.p.layer, records: this.records.p.layer, iap: this.iap.p.layer,
     }
     for (const k of Object.keys(this.popupEls) as UiPopup[]) show(this.popupEls[k], false)
     // 触控面板编辑条放在弹窗上面
@@ -276,6 +279,7 @@ export class DomUi {
         case 'short': this.short.update(view.short!); break
         case 'achieve': this.achieve.update(view.achieve!); break
         case 'records': this.records.update(view.records!); break
+        case 'iap': this.iap.update(view.iap!); break
       }
     }
 

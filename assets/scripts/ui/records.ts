@@ -19,6 +19,17 @@ function starsText(n: number): string {
   return '★'.repeat(Math.max(0, Math.min(3, n))) + '☆'.repeat(Math.max(0, 3 - n))
 }
 
+/** 稀有度的奖章描边（records.ts TitleRarity；docs/records-titles.md「界面按稀有度画边框」） */
+const RARITY_COLOR: Record<string, string> = { common: C.textDim, rare: '#5aaeff', epic: '#c08cff', legend: C.orange }
+
+/** 最近战绩一条的纪录角标：两样都破了写「新纪录」，否则写破了哪样 */
+function pbText(x: RecordRecentView): string | null {
+  if (x.pbTime && x.pbNet) return '新纪录'
+  if (x.pbTime) return '最快纪录'
+  if (x.pbNet) return '最赚纪录'
+  return null
+}
+
 export class RecordsPanel {
   readonly p: Panel
   private readonly tabs: Tabs
@@ -221,10 +232,7 @@ export class RecordsPanel {
         stat('验收合格', `${fmt(v.totals.clears)} 次`)
         stat('累计净赚', signed(v.totals.net))
         if (v.totals.cells !== undefined) stat('累计拆掉', `${fmt(v.totals.cells)} 格`, C.text)
-        if (v.totals.playSec !== undefined) {
-          const m = Math.floor(v.totals.playSec / 60)
-          stat('游玩时间', m >= 60 ? `${Math.floor(m / 60)} 小时 ${m % 60} 分` : `${m} 分钟`, C.text)
-        }
+        if (v.totals.days !== undefined) stat('来干活', `${fmt(v.totals.days)} 天`, C.text)
       }
     } else {
       let c: RecordContractView | undefined
@@ -256,13 +264,18 @@ export class RecordsPanel {
       e.style.cssText += `text-align:center;color:${C.textDim};font-size:${pt(13)};padding:14px;`
     }
     for (const x of recent) {
-      const row = div('rec-row row' + (x.pb ? ' pb' : ''), list)
+      const pbt = pbText(x)
+      const row = div('rec-row row' + (pbt ? ' pb' : ''), list)
       const at = span('nosh', row, stampText(x.at))
       at.style.cssText += `width:88px;font-size:${pt(11)};color:${C.textDim};`
       const n = span('grow ell', row, `#${x.index} ${x.name}`)
       n.style.fontSize = pt(13)
-      if (x.pb) {
-        const pb = span('tag', row, '新纪录')
+      if (x.replay) {
+        const rp = span('tag', row, '再承包')
+        rp.style.cssText += `color:${C.textDim};border-color:${C.edge};`
+      }
+      if (pbt) {
+        const pb = span('tag', row, pbt)
         pb.style.cssText += `color:${C.yellow};border-color:${C.yellow};`
       }
       const st = span('nosh', row, x.met ? starsText(x.stars) : '违约')
@@ -302,7 +315,9 @@ export class RecordsPanel {
       const secret = !!t.hidden && !t.unlocked
       const el = div('plaque row bv ' + (t.unlocked ? 'on' : 'off'), this.grid)
       el.id = 'title_' + t.id
-      setHtml(div('pq-medal', el), secret ? '？' : iconHtml(t.icon, 28))
+      const medal = div('pq-medal', el)
+      setHtml(medal, secret ? '？' : iconHtml(t.icon, 28))
+      if (t.unlocked && t.rarity && RARITY_COLOR[t.rarity]) medal.style.borderColor = RARITY_COLOR[t.rarity]
       div('pq-name', el, secret ? '？？？' : t.name)
       if (v.equipped === t.id) span('pq-eq', el, '佩戴中')
       if (t.fresh) span('pq-new', el, 'NEW')
@@ -323,11 +338,17 @@ export class RecordsPanel {
     card.addEventListener('click', e => e.stopPropagation())
     const hz = div('nosh', card)
     hz.style.cssText += `align-self:stretch;margin:0 -18px;height:6px;background:repeating-linear-gradient(-45deg,${C.yellow} 0,${C.yellow} 7px,${C.black} 7px,${C.black} 14px);`
-    setHtml(div('t-medal', card), secret ? '？' : iconHtml(t.icon, 46))
+    const medal = div('t-medal', card)
+    setHtml(medal, secret ? '？' : iconHtml(t.icon, 46))
+    const rc = t.rarity ? RARITY_COLOR[t.rarity] : undefined
+    if (t.unlocked && rc) medal.style.borderColor = rc
     const name = div('b', card, `「${secret ? '？？？' : t.name}」`)
     name.style.cssText += `font-size:${pt(20)};color:${t.unlocked ? C.yellow : C.textDim};`
     const catName = v.titleCats.find(c => c.id === t.cat)?.name || ''
-    const meta = div('', card, `${catName ? catName + ' · ' : ''}${t.unlocked ? '已解锁' : '未解锁'}`)
+    const meta = div('', card)
+    // 稀有度（隐藏称号没解锁前不透露）· 分类 · 解锁状态
+    if (t.rarityName && !secret) span('b', meta, t.rarityName + ' · ').style.color = rc || C.textDim
+    span('', meta, `${catName ? catName + ' · ' : ''}${t.unlocked ? '已解锁' : '未解锁'}`)
     meta.style.cssText += `font-size:${pt(11)};color:${C.textDim};`
     const desc = div('', card, secret ? (t.hint || '达成特殊条件后揭晓') : t.desc)
     desc.style.cssText += `font-size:${pt(14)};color:${C.text};line-height:1.5;white-space:pre-line;`

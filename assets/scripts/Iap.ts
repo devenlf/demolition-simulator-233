@@ -1,11 +1,37 @@
+// 233 乐园 H5 内购（window.H5MetaApi，本地发货，没有游戏服务端）。拆楼只卖一件商品：
+//   ¥4.9「永久免广告卡」（productCode ad_free_permanent）——局内宝箱的两个激励视频点位
+//   （crate_weapon 金色军火箱领武器、crate_boost 开箱加倍）不放视频直接领；其余 5 个点位照旧看视频。
+//   规则本身在 game/ads.ts（AD_FREE_PLACEMENTS / AdService.adFree），这里只管买、存、查。
+//
+// appKey / cpId：要等 233 后台建好「拆楼」这款游戏后用 `233 game/iap-config` 查到再填到下面两个常量。
+//   **不要**沿用大海捞针的。留空时 iapConfigured() = false：
+//   入口不显示、不等 SDK、不 init / login / pay、不发任何请求（tools/build.mjs 也不往 index.html 注入内购 SDK）。
+//
+// 稳健做法沿用大海捞针 233 版：
+//   - 权益按 233 账号（login 返回的 uid）分开存：chailou233.v1.iap.<uid>；换号不串权益。
+//   - 发起 pay 之前先把「待支付订单」写进本机存储（兼作存储可写的预检 + 跨刷新的订单锁）；写不进去就不发起支付。
+//   - pay 结果只认数字 0 / 8 / 10（或 { code } 里的这三个数字）：0 成功才发货；8 失败、10 取消解锁；
+//     其余（字符串、缺失、reject、60 秒没回）一律「结果未知」：保留订单锁、不发货、不让重复付款，提示联系客服核对。
+//   - 成功但本地保存失败（storage_error）：回执留在内存里，再点购买 = 重试保存，不会二次扣款。
+//   - 发过货的订单号记在 grantedOrderIds（最近 16 个），同一订单重复回调只发一次（幂等）。
+//   - 支付超时只结束界面等待；迟到的成功回执照样给原 uid 发货。
+
 export const IAP_SDK_SCRIPT_ID = '233-iap-sdk'
 export const IAP_SDK_URL = 'https://wstatic-01-ali.233leyuan.com/common/h5API/mta-h5-api.js'
-export const IAP_APP_KEY = '10000079638'
-export const IAP_CP_ID = '112068707'
+/** 233 后台「拆楼模拟器」的 appKey（建好游戏后填；留空 = 内购关闭） */
+export const IAP_APP_KEY = ''
+/** 233 后台「拆楼模拟器」的 cpId / developerId（建好游戏后填；留空 = 内购关闭） */
+export const IAP_CP_ID = ''
+
+/** appKey 和 cpId 都填了才算开通内购 */
+export function iapConfigured(appKey: string = IAP_APP_KEY, cpId: string = IAP_CP_ID): boolean {
+  return String(appKey || '').trim() !== '' && String(cpId || '').trim() !== ''
+}
 
 export interface IapProduct {
   readonly productCode: string
   readonly productName: string
+  /** 人民币分 */
   readonly price: number
   readonly priceText: string
   readonly description: string
@@ -19,24 +45,11 @@ export const AD_FREE_PRODUCT = pricedProduct({
   productCode: 'ad_free_permanent',
   productName: '永久免广告卡',
   price: 490,
-  description: '一次开通，永久免看游戏内全部激励视频广告，并免费赠送「超载蓝焰 · 焚烧器」与「飓风吸草器 · 烈焰龙卷」两把超级武器！',
+  description: '一次购买，永久生效：局内宝箱的两个视频——金色军火箱领武器、开箱加倍——不用看视频直接领。' +
+    '超时救援、免费升级、免耗材、开工补给、补差价买工具照旧看视频领取。',
 })
 
-export const MECHA_SKIN_PRODUCT = pricedProduct({
-  productCode: 'mecha_blue_flame',
-  productName: '超载蓝焰 · 焚烧器',
-  price: 290,
-  description: `钛白冰蓝涂装 + 电光蓝焰 + 专属「超载等离子炮」技能（10s 冷却），清草速率 +20%、范围 +15%、射程 +10%（买 ${AD_FREE_PRODUCT.priceText} 永久免广告卡免费赠送）。`,
-})
-
-export const STORM_VACUUM_PRODUCT = pricedProduct({
-  productCode: 'storm_vacuum',
-  productName: '飓风吸草器 · 烈焰龙卷',
-  price: 290,
-  description: `永久解锁风系神器「飓风吸草器」+「烈焰龙卷」技能，9 米暴风吸金吸气泡，吸草蓄能或卷入火焰余烬自动掀起移动火龙卷（买 ${AD_FREE_PRODUCT.priceText} 永久免广告卡免费赠送）。`,
-})
-
-export const IAP_PRODUCTS: readonly IapProduct[] = [AD_FREE_PRODUCT, MECHA_SKIN_PRODUCT, STORM_VACUUM_PRODUCT]
+export const IAP_PRODUCTS: readonly IapProduct[] = [AD_FREE_PRODUCT]
 
 export interface IapUserInfo {
   uid: string
@@ -61,7 +74,8 @@ export interface H5MetaApi {
   pay(payInfo: IapPayInfo): Promise<unknown>
 }
 
-export type IapReadyStatus = 'idle' | 'initializing' | 'ready' | 'unavailable' | 'login_failed'
+/** disabled = 没配置 appKey / cpId（内购关闭）；unavailable = 不在 233 乐园里 / SDK 没加载；login_failed = 登录失败 */
+export type IapReadyStatus = 'disabled' | 'idle' | 'initializing' | 'ready' | 'unavailable' | 'login_failed'
 
 export type IapPayOutcomeKind = 'success' | 'owned' | 'failed' | 'cancelled' | 'unknown' | 'error' | 'storage_error' | 'busy' | 'unavailable'
 
@@ -79,14 +93,6 @@ export interface DurableIapState {
   adFreeOrderId?: string
   adFreeUid?: string
   adFreeGrantedAt?: number
-  mechaBlueFlame?: boolean
-  mechaOrderId?: string
-  mechaUid?: string
-  mechaGrantedAt?: number
-  stormVacuum?: boolean
-  stormOrderId?: string
-  stormUid?: string
-  stormGrantedAt?: number
   grantedOrderIds?: string[]
   pendingOrder?: LocalIapOrder
 }
@@ -99,14 +105,17 @@ export interface LocalIapOrder extends IapPayInfo {
 
 export interface IapStorage {
   getItem(key: string): string | null
+  /** 写不进去要抛异常（订单锁靠它判断能不能发起支付） */
   setItem(key: string, value: string): void
 }
 
 export type IapRecovery = 'none' | 'saving' | 'unresolved'
-export const IAP_STATE_KEY = 'needle-haystack.v2.iap'
+export const IAP_STATE_KEY = 'chailou233.v1.iap'
 export const iapAccountKey = (uid: string) => `${IAP_STATE_KEY}.${encodeURIComponent(uid)}`
 const AUTH_TIMEOUT_MS = 15000
 const PAY_TIMEOUT_MS = 60000
+/** grantedOrderIds 保留最近几个订单号 */
+const GRANTED_HISTORY = 16
 
 function deadline<T>(promise: Promise<T>, ms: number): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -136,6 +145,7 @@ function withTimeout<T>(ms: number, fallback: T, start: (finish: (value: T) => v
   })
 }
 
+/** 等 index.html 里的内购 SDK 脚本（<script id="233-iap-sdk">）挂上 window.H5MetaApi；页面里没有这个脚本直接返回 undefined */
 async function waitForMetaApi(timeoutMs = 8000): Promise<H5MetaApi | undefined> {
   if (typeof window === 'undefined' || typeof document === 'undefined') return undefined
   const existing = findMetaApi()
@@ -173,6 +183,7 @@ async function waitForMetaApi(timeoutMs = 8000): Promise<H5MetaApi | undefined> 
   })
 }
 
+/** pay 的返回统一取结果码：数字本身，或 { code: 数字 }；其余（字符串 "0"、布尔、缺失）都是 undefined */
 export function extractPayResultCode(result: unknown): number | undefined {
   if (typeof result === 'number' && Number.isFinite(result)) return result
   if (result && typeof result === 'object' && 'code' in result) {
@@ -184,15 +195,12 @@ export function extractPayResultCode(result: unknown): number | undefined {
 
 export function classifyPayResult(result: unknown, cpOrderId: string, productCode?: string): IapPayOutcome {
   const code = extractPayResultCode(result)
-  const successMessage =
-    productCode === MECHA_SKIN_PRODUCT.productCode
-      ? '支付成功，「超载蓝焰 · 焚烧器」已永久解锁！'
-      : productCode === STORM_VACUUM_PRODUCT.productCode
-      ? '支付成功，「飓风吸草器 · 烈焰龙卷」已永久解锁！'
-      : '支付成功，永久免广告卡及赠送的两把超级武器（「超载蓝焰」+「飓风吸草器」）已生效！'
   switch (code) {
     case 0:
-      return { kind: 'success', code: 0, cpOrderId, productCode, message: successMessage }
+      return {
+        kind: 'success', code: 0, cpOrderId, productCode,
+        message: '支付成功，永久免广告卡已生效：金色军火箱领武器、开箱加倍以后直接领！',
+      }
     case 8:
       return { kind: 'failed', code: 8, cpOrderId, productCode, message: '支付失败，请稍后重试。' }
     case 10:
@@ -202,6 +210,7 @@ export function classifyPayResult(result: unknown, cpOrderId: string, productCod
   }
 }
 
+/** 支付调用异常给玩家看的话：短、不带会话 / 密钥字样，否则换成通用提示 */
 export function normalizePaymentError(error: unknown): string {
   if (error && typeof error === 'object' && 'message' in error) {
     const raw = String((error as { message?: unknown }).message || '').trim()
@@ -212,28 +221,24 @@ export function normalizePaymentError(error: unknown): string {
   return '支付服务暂时不可用，请在 233 乐园 App 内重试。'
 }
 
-export function generateClientOrderId(prefix = 'dhlz'): string {
+function secureRandomBytes(n: number): Uint8Array {
+  const cryptoApi: Crypto | undefined =
+    (typeof window !== 'undefined' && window.crypto) || (globalThis as { crypto?: Crypto }).crypto
+  if (!cryptoApi || typeof cryptoApi.getRandomValues !== 'function') throw Error('Secure order ID generation unavailable')
+  return cryptoApi.getRandomValues(new Uint8Array(n))
+}
+
+/** 客户端订单号：前缀_时间戳(36 进制)_32 位随机十六进制 */
+export function generateClientOrderId(prefix = 'adfree'): string {
   const ts = Date.now().toString(36)
-  let rand = ''
-  if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
-    const bytes = window.crypto.getRandomValues(new Uint8Array(16))
-    rand = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
-  } else {
-    throw Error('Secure order ID generation unavailable')
-  }
+  const rand = Array.from(secureRandomBytes(16), b => b.toString(16).padStart(2, '0')).join('')
   return `${prefix}_${ts}_${rand}`
 }
 
 export function buildClientPayInfo(product: IapProduct, uid: string): IapPayInfo {
   const safeUid = String(uid || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48)
-  const prefix =
-    product.productCode === MECHA_SKIN_PRODUCT.productCode
-      ? 'mecha'
-      : product.productCode === STORM_VACUUM_PRODUCT.productCode
-      ? 'storm'
-      : 'adfree'
   const payInfo: IapPayInfo = {
-    cpOrderId: generateClientOrderId(prefix),
+    cpOrderId: generateClientOrderId('adfree'),
     productCode: product.productCode,
     productName: product.productName,
     price: product.price,
@@ -260,14 +265,10 @@ export function hasAdFreeEntitlement(state: DurableIapState, uid: string): boole
   return Boolean(uid && state && state.adFreePermanent === true && state.adFreeUid === uid)
 }
 
-export function hasMechaSkinEntitlement(state: DurableIapState, uid: string): boolean {
-  return hasAdFreeEntitlement(state, uid) || Boolean(uid && state && state.mechaBlueFlame === true && state.mechaUid === uid)
-}
-
-export function hasStormVacuumEntitlement(state: DurableIapState, uid: string): boolean {
-  return hasAdFreeEntitlement(state, uid) || Boolean(uid && state && state.stormVacuum === true && state.stormUid === uid)
-}
-
+/**
+ * 发货（写权益）：同一订单号已经发过、又没有待处理订单时原样返回（幂等）；否则写 adFreePermanent + 订单号历史、清掉订单锁。
+ * write 抛异常 = 没存上（调用方留着回执稍后重试）。
+ */
 export function persistAdFreeEntitlement(
   snapshot: DurableIapState,
   cpOrderId: string,
@@ -275,149 +276,84 @@ export function persistAdFreeEntitlement(
   write: (next: DurableIapState) => void,
 ): DurableIapState {
   if (!cpOrderId || typeof cpOrderId !== 'string') throw Error('Invalid cpOrderId')
-  if (
-    !uid ||
-    (snapshot.adFreeUid && snapshot.adFreeUid !== uid) ||
-    (snapshot.mechaUid && snapshot.mechaUid !== uid) ||
-    (snapshot.stormUid && snapshot.stormUid !== uid)
-  ) {
-    throw Error('Entitlement account mismatch')
-  }
+  if (!uid || (snapshot.adFreeUid && snapshot.adFreeUid !== uid)) throw Error('Entitlement account mismatch')
   const history = Array.isArray(snapshot.grantedOrderIds) ? snapshot.grantedOrderIds : []
   if (hasAdFreeEntitlement(snapshot, uid) && !snapshot.pendingOrder && (snapshot.adFreeOrderId === cpOrderId || history.indexOf(cpOrderId) >= 0)) {
     return snapshot
   }
   const draft: DurableIapState = JSON.parse(JSON.stringify(snapshot || {}))
-  const nextIds = Array.isArray(draft.grantedOrderIds) ? draft.grantedOrderIds.slice(-15) : []
+  const nextIds = Array.isArray(draft.grantedOrderIds) ? draft.grantedOrderIds.slice(-(GRANTED_HISTORY - 1)) : []
   if (nextIds.indexOf(cpOrderId) < 0) nextIds.push(cpOrderId)
+  // 已经有卡（换了一单重复回调）就保留第一次的订单号和时间
+  if (!hasAdFreeEntitlement(draft, uid)) {
+    draft.adFreeOrderId = cpOrderId
+    draft.adFreeGrantedAt = Date.now()
+  }
   draft.adFreePermanent = true
-  draft.adFreeOrderId = cpOrderId
   draft.adFreeUid = uid
-  draft.adFreeGrantedAt = Date.now()
-  draft.mechaBlueFlame = true
-  draft.mechaOrderId = draft.mechaOrderId || cpOrderId
-  draft.mechaUid = uid
-  draft.mechaGrantedAt = draft.mechaGrantedAt || draft.adFreeGrantedAt
-  draft.stormVacuum = true
-  draft.stormOrderId = draft.stormOrderId || cpOrderId
-  draft.stormUid = uid
-  draft.stormGrantedAt = draft.stormGrantedAt || draft.adFreeGrantedAt
   draft.grantedOrderIds = nextIds
   delete draft.pendingOrder
   write(draft)
   return draft
 }
 
-export function persistMechaSkinEntitlement(
-  snapshot: DurableIapState,
-  cpOrderId: string,
-  uid: string,
-  write: (next: DurableIapState) => void,
-): DurableIapState {
-  if (!cpOrderId || typeof cpOrderId !== 'string') throw Error('Invalid cpOrderId')
-  if (
-    !uid ||
-    (snapshot.adFreeUid && snapshot.adFreeUid !== uid) ||
-    (snapshot.mechaUid && snapshot.mechaUid !== uid) ||
-    (snapshot.stormUid && snapshot.stormUid !== uid)
-  ) {
-    throw Error('Entitlement account mismatch')
-  }
-  const history = Array.isArray(snapshot.grantedOrderIds) ? snapshot.grantedOrderIds : []
-  if (hasMechaSkinEntitlement(snapshot, uid) && !snapshot.pendingOrder && (snapshot.mechaOrderId === cpOrderId || history.indexOf(cpOrderId) >= 0)) {
-    return snapshot
-  }
-  const draft: DurableIapState = JSON.parse(JSON.stringify(snapshot || {}))
-  const nextIds = Array.isArray(draft.grantedOrderIds) ? draft.grantedOrderIds.slice(-15) : []
-  if (nextIds.indexOf(cpOrderId) < 0) nextIds.push(cpOrderId)
-  draft.mechaBlueFlame = true
-  draft.mechaOrderId = cpOrderId
-  draft.mechaUid = uid
-  draft.mechaGrantedAt = Date.now()
-  draft.grantedOrderIds = nextIds
-  delete draft.pendingOrder
-  write(draft)
-  return draft
-}
-
-export function persistStormVacuumEntitlement(
-  snapshot: DurableIapState,
-  cpOrderId: string,
-  uid: string,
-  write: (next: DurableIapState) => void,
-): DurableIapState {
-  if (!cpOrderId || typeof cpOrderId !== 'string') throw Error('Invalid cpOrderId')
-  if (
-    !uid ||
-    (snapshot.adFreeUid && snapshot.adFreeUid !== uid) ||
-    (snapshot.mechaUid && snapshot.mechaUid !== uid) ||
-    (snapshot.stormUid && snapshot.stormUid !== uid)
-  ) {
-    throw Error('Entitlement account mismatch')
-  }
-  const history = Array.isArray(snapshot.grantedOrderIds) ? snapshot.grantedOrderIds : []
-  if (hasStormVacuumEntitlement(snapshot, uid) && !snapshot.pendingOrder && (snapshot.stormOrderId === cpOrderId || history.indexOf(cpOrderId) >= 0)) {
-    return snapshot
-  }
-  const draft: DurableIapState = JSON.parse(JSON.stringify(snapshot || {}))
-  const nextIds = Array.isArray(draft.grantedOrderIds) ? draft.grantedOrderIds.slice(-15) : []
-  if (nextIds.indexOf(cpOrderId) < 0) nextIds.push(cpOrderId)
-  draft.stormVacuum = true
-  draft.stormOrderId = cpOrderId
-  draft.stormUid = uid
-  draft.stormGrantedAt = Date.now()
-  draft.grantedOrderIds = nextIds
-  delete draft.pendingOrder
-  write(draft)
-  return draft
+export interface H5IapClientOptions {
+  /** 不给用上面的 IAP_APP_KEY / IAP_CP_ID（测试里换成假的） */
+  appKey?: string
+  cpId?: string
+  /** 取 SDK（默认等 index.html 的 <script id="233-iap-sdk">；测试里换成假的） */
+  loadApi?: () => Promise<H5MetaApi | undefined>
 }
 
 export class H5IapClient {
   private api: H5MetaApi | null = null
   private userUid = ''
-  private status: IapReadyStatus = 'idle'
+  private status: IapReadyStatus
   private pending = false
   private initPromise: Promise<IapReadyStatus> | null = null
   private loginRefreshRequested = false
   private readonly accounts = new Map<string, { state: DurableIapState; dirty: boolean; readError: boolean }>()
   private activePayment: LocalIapOrder | null = null
+  private readonly appKey: string
+  private readonly cpId: string
+  private readonly loadApi: () => Promise<H5MetaApi | undefined>
 
   constructor(
     private readonly storage: IapStorage,
     private readonly onChange: (outcome?: IapPayOutcome) => void = () => {},
-  ) {}
-
-  private notify(outcome?: IapPayOutcome) {
-    try { this.onChange(outcome) } catch { /* UI failures cannot discard a paid order. */ }
+    opts: H5IapClientOptions = {},
+  ) {
+    this.appKey = String(opts.appKey ?? IAP_APP_KEY).trim()
+    this.cpId = String(opts.cpId ?? IAP_CP_ID).trim()
+    this.loadApi = opts.loadApi ?? (() => waitForMetaApi())
+    this.status = this.configured ? 'idle' : 'disabled'
   }
 
+  /** appKey / cpId 都配了 */
+  get configured(): boolean {
+    return iapConfigured(this.appKey, this.cpId)
+  }
+
+  private notify(outcome?: IapPayOutcome) {
+    try { this.onChange(outcome) } catch { /* 界面出错不能丢掉已付款的订单 */ }
+  }
+
+  /** 当前登录的 233 账号有没有永久免广告卡（没配置 / 没登录 / 购买记录读不出来都算没有） */
   get hasAdFreePass(): boolean {
+    if (!this.configured) return false
     const account = this.accounts.get(this.userUid)
     return Boolean(account && !account.readError && hasAdFreeEntitlement(account.state, this.userUid))
   }
 
-  get hasMechaSkin(): boolean {
-    const account = this.accounts.get(this.userUid)
-    return Boolean(account && !account.readError && hasMechaSkinEntitlement(account.state, this.userUid))
-  }
-
-  get hasStormVacuum(): boolean {
-    const account = this.accounts.get(this.userUid)
-    return Boolean(account && !account.readError && hasStormVacuumEntitlement(account.state, this.userUid))
-  }
-
+  /** saving = 付款成功但权益还没存上（再点购买 = 重试保存）；unresolved = 有结果未知的订单（暂停重复购买） */
   get recovery(): IapRecovery {
     const order = this.accounts.get(this.userUid)?.state.pendingOrder
     return order?.status === 'paid' ? 'saving' : order ? 'unresolved' : 'none'
   }
 
-  get recoveryProductCode(): string | undefined {
-    return this.accounts.get(this.userUid)?.state.pendingOrder?.productCode
-  }
-
   private loadAccount(uid: string) {
     const previous = this.accounts.get(uid)
-    // Keep an uncommitted success receipt and the object owned by an active SDK call.
+    // 还没写进存储的成功回执、正在等 SDK 返回的订单：留着内存里这份
     if (previous && (previous.dirty || this.activePayment?.uid === uid)) return previous
     const account = { state: {} as DurableIapState, dirty: false, readError: false }
     try {
@@ -426,11 +362,7 @@ export class H5IapClient {
         const state = JSON.parse(raw) as DurableIapState
         if (!state || typeof state !== 'object' || Array.isArray(state)) throw Error('Invalid purchase record')
         if (state.adFreeUid && state.adFreeUid !== uid) throw Error('Purchase account mismatch')
-        if (state.mechaUid && state.mechaUid !== uid) throw Error('Purchase account mismatch')
-        if (state.stormUid && state.stormUid !== uid) throw Error('Purchase account mismatch')
         if (state.adFreePermanent === true && (state.adFreeUid !== uid || !state.adFreeOrderId)) throw Error('Invalid entitlement')
-        if (state.mechaBlueFlame === true && (state.mechaUid !== uid || !state.mechaOrderId)) throw Error('Invalid entitlement')
-        if (state.stormVacuum === true && (state.stormUid !== uid || !state.stormOrderId)) throw Error('Invalid entitlement')
         const order = state.pendingOrder
         if (order) {
           validatePayInfo(order)
@@ -440,13 +372,6 @@ export class H5IapClient {
           }
         }
         account.state = state
-      } else {
-        // Existing installations used one device-wide record. Only its recorded owner may inherit it.
-        const legacyRaw = this.storage.getItem(IAP_STATE_KEY)
-        if (legacyRaw) {
-          const legacy = JSON.parse(legacyRaw) as DurableIapState
-          if (hasAdFreeEntitlement(legacy, uid) && legacy.adFreeOrderId) account.state = legacy
-        }
       }
     } catch {
       account.readError = true
@@ -468,24 +393,18 @@ export class H5IapClient {
 
   private finishPaidOrder(order: LocalIapOrder): IapPayOutcome {
     const account = this.accounts.get(order.uid)!
-    // Retain the successful receipt in memory even if the final atomic write fails.
+    // 最后一次写失败也要把成功回执留在内存里
     account.state = { ...account.state, pendingOrder: { ...order, status: 'paid' } }
     account.dirty = true
     try {
-      const persistFn =
-        order.productCode === MECHA_SKIN_PRODUCT.productCode
-          ? persistMechaSkinEntitlement
-          : order.productCode === STORM_VACUUM_PRODUCT.productCode
-          ? persistStormVacuumEntitlement
-          : persistAdFreeEntitlement
-      account.state = persistFn(account.state, order.cpOrderId, order.uid,
+      account.state = persistAdFreeEntitlement(account.state, order.cpOrderId, order.uid,
         next => this.writeAccount(order.uid, next))
       account.dirty = false
       return { ...classifyPayResult(0, order.cpOrderId, order.productCode), uid: order.uid }
     } catch {
       return {
         kind: 'storage_error', cpOrderId: order.cpOrderId, productCode: order.productCode, uid: order.uid,
-        message: `支付已成功，权益尚未保存。请保留当前页面，释放设备空间后点击「重试保存权益」，不会再次扣款。订单：${order.cpOrderId}`,
+        message: `支付已成功，权益尚未保存。请保留当前页面，释放设备空间后再点一次购买按钮重试保存，不会再次扣款。订单：${order.cpOrderId}`,
       }
     }
   }
@@ -496,15 +415,15 @@ export class H5IapClient {
     if (outcome.kind === 'failed' || outcome.kind === 'cancelled') {
       const next = { ...account.state }
       delete next.pendingOrder
-      // A failed write leaves the durable lock in place until a later safe retry.
+      // 写失败时存储里的订单锁还在，下次安全时机再解
       account.state = next
       account.dirty = true
-      try { this.writeAccount(order.uid, next); account.dirty = false } catch { /* retry before another payment */ }
+      try { this.writeAccount(order.uid, next); account.dirty = false } catch { /* 下次购买前重试 */ }
       return { ...outcome, uid: order.uid }
     }
     account.state = { ...account.state, pendingOrder: { ...order, status: 'unknown' } }
     account.dirty = true
-    try { this.writeAccount(order.uid, account.state); account.dirty = false } catch { /* pending was persisted before pay */ }
+    try { this.writeAccount(order.uid, account.state); account.dirty = false } catch { /* 支付前已经写过 pending 锁 */ }
     return this.unresolved(order)
   }
 
@@ -520,7 +439,12 @@ export class H5IapClient {
     return this.userUid
   }
 
+  /** 等 SDK、init、login（没配置时直接返回 disabled，什么都不做） */
   async ensureReady(forceLogin = false): Promise<IapReadyStatus> {
+    if (!this.configured) {
+      this.status = 'disabled'
+      return this.status
+    }
     if (this.initPromise) {
       if (forceLogin) this.loginRefreshRequested = true
       return this.initPromise
@@ -531,19 +455,19 @@ export class H5IapClient {
     this.userUid = ''
     this.loginRefreshRequested = false
     this.initPromise = (async () => {
-      // Install the shared promise before callbacks can request another refresh.
+      // 先把共享的 promise 装好，回调里再要求刷新时能合并
       await Promise.resolve()
       try {
         while (true) {
           let nextStatus: IapReadyStatus = 'unavailable'
           let nextUid = ''
           try {
-            const api = await waitForMetaApi()
+            const api = await this.loadApi()
             if (!api || typeof api.init !== 'function' || typeof api.login !== 'function' || typeof api.pay !== 'function') {
               this.api = null
             } else {
               if (this.api !== api) {
-                await deadline(Promise.resolve(api.init(IAP_APP_KEY, IAP_CP_ID)), AUTH_TIMEOUT_MS)
+                await deadline(Promise.resolve(api.init(this.appKey, this.cpId)), AUTH_TIMEOUT_MS)
                 this.api = api
               }
               const userInfo = await deadline(Promise.resolve(api.login()), AUTH_TIMEOUT_MS)
@@ -553,8 +477,7 @@ export class H5IapClient {
           } catch {
             nextStatus = this.api ? 'login_failed' : 'unavailable'
           }
-          // Coalesce requests from this round, but keep requests received during
-          // the next round. Never expose a superseded account or its entitlement.
+          // 这一轮收到的刷新请求合并掉；下一轮期间收到的照样再跑一轮。绝不把被替换掉的账号和它的权益露出来
           if (this.loginRefreshRequested) {
             this.loginRefreshRequested = false
             continue
@@ -574,10 +497,14 @@ export class H5IapClient {
   }
 
   async purchase(product: IapProduct = AD_FREE_PRODUCT): Promise<IapPayOutcome> {
+    if (!this.configured) {
+      return { kind: 'unavailable', productCode: product.productCode, message: '内购暂未开放。' }
+    }
     if (this.pending) {
       return { kind: 'busy', productCode: product.productCode, message: '正在处理支付，请稍候…' }
     }
     this.pending = true
+    this.notify()
     try {
       const ready = await this.ensureReady(true)
       if (ready !== 'ready' || !this.api || !this.userUid) {
@@ -599,14 +526,8 @@ export class H5IapClient {
       if (previousOrder?.status === 'paid') return this.finishPaidOrder(previousOrder)
       if (previousOrder) return this.unresolved(previousOrder)
       if (!IAP_PRODUCTS.some(p => p.productCode === product.productCode)) throw Error('Unsupported product')
-      if (product.productCode === AD_FREE_PRODUCT.productCode && this.hasAdFreePass) {
-        return { kind: 'owned', uid, productCode: product.productCode, message: '当前账号已开通永久免广告卡（含两把超级武器），无需重复购买。' }
-      }
-      if (product.productCode === MECHA_SKIN_PRODUCT.productCode && this.hasMechaSkin) {
-        return { kind: 'owned', uid, productCode: product.productCode, message: '当前账号已拥有「超载蓝焰 · 焚烧器」，无需重复购买。' }
-      }
-      if (product.productCode === STORM_VACUUM_PRODUCT.productCode && this.hasStormVacuum) {
-        return { kind: 'owned', uid, productCode: product.productCode, message: '当前账号已拥有「飓风吸草器 · 烈焰龙卷」，无需重复购买。' }
+      if (this.hasAdFreePass) {
+        return { kind: 'owned', uid, productCode: product.productCode, message: '当前账号已开通永久免广告卡，无需重复购买。' }
       }
       if (this.activePayment) {
         return { kind: 'busy', productCode: product.productCode, message: '上一笔支付仍在等待返回，请勿重复付款，可先返回继续游戏。' }
@@ -616,7 +537,7 @@ export class H5IapClient {
       const order: LocalIapOrder = { ...payInfo, uid, createdAt: Date.now(), status: 'pending' }
       const next = { ...account.state, pendingOrder: order }
       try {
-        // This write is both a storage preflight and a durable lock across page reloads.
+        // 这次写既是存储可写的预检，也是跨刷新的订单锁
         this.writeAccount(uid, next)
       } catch {
         return { kind: 'storage_error', productCode: product.productCode, message: '当前无法保存购买记录，未发起支付。请释放设备空间后重试。' }
@@ -632,7 +553,7 @@ export class H5IapClient {
         () => this.settleOrder(order, this.unresolved(order)),
       ).then(outcome => {
         if (this.activePayment === order) this.activePayment = null
-        // A timeout only ends the UI wait. A late receipt must still be fulfilled for its original UID.
+        // 超时只结束界面等待；迟到的回执照样按原 uid 处理并通知界面
         this.notify(timedOut ? outcome : undefined)
         return outcome
       })

@@ -25,6 +25,7 @@ export type UiPopup =
   | 'short' // 金币不够（ShortPanel）
   | 'achieve' // 成就
   | 'records' // 成绩 + 称号墙（替代原版排行榜 RankPanel）
+  | 'iap' // 永久免广告卡购买（233 版新增）
 
 /** 训练任务卡的箭头 + 黄框要指的界面按钮（原版 Training STEPS[i].ui） */
 export type UiTarget =
@@ -63,6 +64,8 @@ export interface UiView {
   short?: ShortView | null
   achieve?: AchieveView | null
   records?: RecordsView | null
+  /** 永久免广告卡购买弹窗（233 版） */
+  iap?: IapView | null
   /** 新手训练场任务卡（Training.Build / refreshCard / Update）；null = 不在训练 */
   training?: TrainingView | null
   /** 手机触控面板（TouchPad.SetStatus + 存档里的布局） */
@@ -276,6 +279,8 @@ export interface HomeView {
   daily?: { title: string; sub: string } | null
   /** 各入口红点（预留：称号墙有新称号时 records 红点） */
   dots?: { board?: boolean; catalog?: boolean; achieve?: boolean; records?: boolean }
+  /** 右上「免广告卡」小入口（233 版，PlatformApi.iap）：null / 不给 = 不显示（没配置 appKey、不在 233 里） */
+  iap?: { priceText: string; owned: boolean } | null
 }
 
 // ============================================================================ 合同书（Hud.ShowBrief）
@@ -632,39 +637,47 @@ export interface AchieveView {
 }
 
 // ============================================================================ 成绩 + 称号墙（替代原版排行榜；数据来自 records.ts）
+// 字段对应 records.ts：每一单 = Records.contractBest(id)（ContractBest），最近战绩 = Records.data.recent（RecentRun），
+// 称号 = TITLE_DEFS + Records.data.titles；拼法见 main/views.ts recordsView。训练场（练习单）不进成绩。
 
 export interface RecordContractView {
   id: string
   index: number
   name: string
   unlocked: boolean
-  /** 最好星级 */
+  /** 最好星级（ContractBest.bestStars 和合同记录里大的那个） */
   stars: number
-  /** 验收合格次数 */
+  /** 验收合格次数（ContractBest.clears） */
   clears: number
-  /** 最快完工（秒，开工到收工）；null = 没合格过 */
+  /** 最快完工（秒，开工到收工；只算达标的，ContractBest.bestTime）；null = 没合格过 */
   bestTime?: number | null
-  /** 最赚（本单净赚最高） */
+  /** 最赚（达标那几次里本单净赚最高，ContractBest.bestNet） */
   bestNet?: number | null
-  /** 最近一次（毫秒时间戳） */
+  /** 最近一次结算（毫秒时间戳，ContractBest.lastAt） */
   lastAt?: number | null
 }
 
+/** 最近战绩一条（records.ts RecentRun） */
 export interface RecordRecentView {
   /** 毫秒时间戳 */
   at: number
-  /** 合同 id（点合同时按它筛选）、序号、名字 */
+  /** 合同 id（点合同时按它筛选）、序号（RecentRun.no）、名字 */
   id: string
   index: number
   name: string
   stars: number
+  /** 达标；false = 违约 */
   met: boolean
-  /** 用时（秒） */
+  /** 用时（秒，RecentRun.timeUsed） */
   time: number
   net: number
-  /** 破纪录：「新纪录」 */
-  pb?: boolean
-  training?: boolean
+  /** 这次刷新了这单的最快 / 最赚（「新纪录」） */
+  pbTime?: boolean
+  pbNet?: boolean
+  /** 再承包（这单以前达标过） */
+  replay?: boolean
+  /** settle 收工 / timeout 工期到了 */
+  reason?: string
 }
 
 export interface TitleView {
@@ -676,6 +689,9 @@ export interface TitleView {
   cat: string
   /** 解锁条件（点开看） */
   desc: string
+  /** 稀有度（records.ts TitleRarity：common / rare / epic / legend）与叫法（普通 / 稀有 / 史诗 / 传说）；界面按它给奖章描边 */
+  rarity?: 'common' | 'rare' | 'epic' | 'legend'
+  rarityName?: string
   unlocked: boolean
   /** 解锁时间（毫秒时间戳） */
   at?: number | null
@@ -695,13 +711,13 @@ export interface RecordsView {
   tab?: 'records' | 'titles'
   /** 打开时选中哪一单（验收单「本单成绩」进来）；不给选「总览」 */
   select?: string | null
-  /** 最高合同（验收合格的最高一单）；null = 还没有 */
-  top?: { index: number; name: string; stars: number } | null
+  /** 最高合同（验收合格的最高一单，Records.topContract：第几单 + 合同）；null = 还没有。总星看 totalStars */
+  top?: { index: number; id: string; name: string } | null
   /** 资质、总星 */
   rank: string
   totalStars: number
-  /** 累计：通关次数、净赚、拆掉格数、游玩秒数 */
-  totals: { clears: number; net: number; cells?: number; playSec?: number }
+  /** 累计：通关次数（Records.totalClears）、净赚（State.wealth）、拆掉格数（State.stats.cells）、来干活天数（Records.data.days） */
+  totals: { clears: number; net: number; cells?: number; days?: number }
   /** 按章分组的每一单 */
   chapters: { name: string; contracts: RecordContractView[] }[]
   /** 最近战绩（新 → 旧，≤ 20 条） */
@@ -774,6 +790,25 @@ export interface PadView {
   editing?: boolean
 }
 
+// ============================================================================ 永久免广告卡（233 版新增；数据来自 PlatformGlue 的 PlatformApi.iap）
+
+export interface IapView {
+  /** 打开时 +1（不给也行） */
+  openSeq?: number
+  /** 商品名「永久免广告卡」、权益说明、价格「¥4.9」 */
+  productName: string
+  description: string
+  priceText: string
+  /** 当前 233 账号已拥有：按钮换成「已拥有」 */
+  owned: boolean
+  /** 正在登录 / 支付：按钮置灰「处理中…」 */
+  busy: boolean
+  /** 付款成功但权益没存上（PlatformApi.iap.recovery() = 'saving'）：按钮换成「重试保存权益」 */
+  retrySave?: boolean
+  /** 结果提示（支付成功 / 已取消 / 失败 / 结果待确认…，PlatformApi.iap.message()）；空不显示 */
+  message?: string
+}
+
 // ============================================================================ 回调
 
 export interface UiCallbacks {
@@ -793,6 +828,10 @@ export interface UiCallbacks {
   onHomeSettings(): void
   /** 今日首单补给牌 */
   onHomeDaily(): void
+  /** 右上「免广告卡」小入口：打开 'iap' 弹窗（233 版） */
+  onIapOpen?(): void
+  /** 购买弹窗里的「¥4.9 购买」/「重试保存权益」（233 版；关闭走 onPopupClose('iap')） */
+  onIapBuy?(): void
 
   // ---- 局内 HUD
   /** 工具栏：已有的工具 → 换上（Hud.ClickToolSlot → onToolClick） */

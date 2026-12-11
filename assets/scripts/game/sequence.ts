@@ -96,7 +96,7 @@ export function sequenceCheck(targets: SeqTarget[], charges: { x: number, z: num
   groups.sort((a, b) => a - b)
   let last = -1        // 原版 last = 0（1 基目标号都 ≥ 1）
   for (const gnum of groups) {
-    const ts = [...byGroup.get(gnum)!].sort((a, b) => a - b)
+    const ts = Array.from(byGroup.get(gnum)!).sort((a, b) => a - b)
     if (ts.length > 1) {
       return [false, `第 ${gnum} 组同时炸了「${targets[ts[0]].label}」和「${targets[ts[ts.length - 1]].label}」`]
     }

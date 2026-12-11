@@ -154,29 +154,37 @@ export async function loadRewardedAds(): Promise<RewardedAds> {
   }
 }
 
+/** 播放开始后最长等 10 分钟（迁移验收标准 P3：慢网络下看完了也要能发奖） */
+const SHOW_TIMEOUT_MS = 10 * 60 * 1000
+/** status 1 / 2（关闭 / 跳过）之后再等 1.5 秒，接住迟到的 status 4（迁移验收标准 P3） */
+const LATE_REWARD_GRACE_MS = 1500
+
 function showVideo(sdk: MetaH5Ad) {
-  return withTimeout<RewardedAdResult>(120000, 'failed', finish => {
+  let grace: ReturnType<typeof setTimeout> | undefined
+  const r = withTimeout<RewardedAdResult>(SHOW_TIMEOUT_MS, 'failed', finish => {
     sdk.showAd(REWARD_VIDEO, result => {
       if (result?.code !== 0 || result.adType !== REWARD_VIDEO) {
         finish('failed')
         return
       }
       switch (result.data?.status) {
-        case 0:
-        case 3:
+        case 0: // 播放成功（只说明链路通了，不发奖）
+        case 3: // 点击广告
           return
-        case 1:
-        case 2:
-          finish('dismissed')
+        case 1: // 关闭
+        case 2: // 跳过
+          if (grace === undefined) grace = setTimeout(() => finish('dismissed'), LATE_REWARD_GRACE_MS)
           return
-        case 4:
+        case 4: // 获得激励奖励：唯一发奖的状态
           finish('completed')
           return
-        default:
+        default: // -1 播放失败，或未知状态
           finish('failed')
       }
     })
   })
+  r.promise.then(() => { if (grace !== undefined) clearTimeout(grace) })
+  return r
 }
 
 const CHEST_TIERS = [

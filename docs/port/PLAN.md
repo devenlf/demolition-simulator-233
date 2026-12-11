@@ -63,6 +63,13 @@ assets/scripts/
 ## 4. 进度记录
 
 - 2026-12-11：楼和地块纯逻辑（port/levels）：gen/*、gen、buildings、train-yard、districts、district、level-site、street、props、interior、hazard-tape、sequence、scene-spec、decor；对拍 gen 181 块逐格、60 单场景 / 楼列表 / 街边道具、29 个合同蓝图、13 栋室内摆放、按栋激活状态机、起爆顺序全一致。
+- 2026-12-11：主循环（port/main）：main.lua 整个移植到 `assets/scripts/main/game.ts`（+ site / blast / grinder / props-glue / hud-state / popups / ui-glue / views / prefs），
+  界面接线、平台层（PlatformGlue：存储、激励视频、免广告卡、百度统计、震动、前后台；Iap 只留 ¥4.9 免广告卡、appKey 空着不开放；Sfx 照原版重写）；
+  NullWorld 让主循环在 node 里整局跑，整局测试 game-contract / game-resume-ads / game-levels / game-training（第 1 单走完、训练场 15 站真做完、
+  超时救援、中途存档读回、开箱广告成功 / 失败 / 免广告卡、第三四五章、夜班、分段起爆、定向爆破 / 倒塌）。
+- 2026-12-11 晚：原版 maker工程 新提交 bf6a7dc（拆除区光墙 LightWall.lua、粉碎机头顶大字招牌、新玩家第一次进首页问要不要新手教程、
+  训练场卖钱箭头改指料斗）。主循环只跟了 main.lua 的那一处（粉碎机标签「处理中…」）；光墙 / 招牌 / 首页问教程分别归关卡、渲染、界面，
+  还没跟进——level-site、art 两个对拍测试因此对不上（原版场景多了光墙、粉碎机模型变了）。
 - 2026-12-11：建工程目录 `拆楼模拟器/233`（从大海捞针 233 拷骨架：minidom、MiniDomLayer、TouchPadCanvas、Ads、Analytics、Iap、Sfx、platform、build 工具、.233-agent），删掉干草专用代码。
 
 ## 5. 写代码的约定（并行开发都按这个来）
@@ -88,3 +95,18 @@ assets/scripts/
 - District.lua `Update` 按距离排队用 `table.sort`（不稳定），同距离的几栋先后原版不定；TS 是稳定排序。
 
 - 【经济与规则】`Resume.ApplyWall`（Resume.lua 第 116 行）：存档位图比楼短时中途 `return gone`，不扣 `w.solid`、不标脏；正常存档不会触发（只有楼的蓝图变了才会）。`game/resume.ts` 照搬。
+
+主循环与界面（port/main）：
+- 【移植改动，不是原版问题】大地块存档「已拆格子」TS 是 0 基下标（可能有 0），原版 Resume.EncodeIndices 按差值编码、差值 0 会被当补位丢掉；
+  233 版编码时整体 +1、读回 −1（main/game.ts saveResume / resumeContract）。原版 1 基不会遇到。
+- 工具图鉴不指定段时停在 Run.WindowIndex()（首页背景那单所在的段），不是注释说的「下一单所在的段」。照搬。
+- 超时救援正文写「本单限用 1 次」，角标却是今天剩余次数（AdService.Remaining）。照搬。
+- 验收单上碎渣收入后面的「新纪录！」其实是「星级刷新了」（State.RecordContract 的 improved）。照搬。
+- 工具棚耗材条显示原始单价，没乘本单的耗材系数（Upkeep.Scale）。照搬。
+- 爆破单合同书推荐工具「另有…」里会带上炸药。照搬。
+- 首页四个次按钮的红点原版建了但从来不显示；233 版只给新加的「成绩」红点（有没看过的新称号）。
+- Props.lua 碎片飞散时 rotation 直接换成 Quaternion(angle, axis)，丢了道具原来的朝向（碎片第一帧会「转」一下）。照搬（main/props-glue.ts moveFragment）。
+- Training 的场景目标和开箱气泡名共用场景标签 6 号槽（Hud.SetWorldLabel(6, …)），训练场开箱站两个会互相顶；原版每帧先 Crates 后 Training，训练目标赢。照搬。
+- 偏好（音量、画质…）原版只在关设置时存一次；233 版每改一项就存（H5 随时可能被切走）。
+- 第 1 单首页主按钮「开始拆楼」直接接第 1 单，不经过合同板（原版如此）。
+
