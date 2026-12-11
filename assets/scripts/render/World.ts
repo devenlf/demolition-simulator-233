@@ -4,6 +4,7 @@
 //   格子楼（WallView：分块转好按 4×4×4 拼组）、塌落整块（CollapseView）、碎渣（DebrisView，每帧合批）
 //   场景清单 / 城市包摆放 / 整栋外壳（SceneView：静态的按 64 米格子合成大网格）
 //   程序模型（ModelView：节点树 1:1，网格按混合方式合并）、特效实例（FxView：每层每帧合批）
+//   拆除区光墙（LightWallView：半透明自发光的墙 + 每帧转向镜头的「拆除区」字）
 //
 // 主循环怎么用（顺序和原版一样即可）：
 //   1. await world.preload({ bld, decor, proxy })：建楼 / 摆装饰之前把要用的城市包二进制读好（scene-build.ts 的 sceneAssetNames(spec)
@@ -25,6 +26,7 @@ import type { SceneSpec } from '../game/scene-spec'
 import type { ModelNode, BuiltMesh } from '../game/art/meshkit'
 import type { FxInst } from '../game/art/fx-common'
 import type { MeshData } from '../game/geom'
+import type { LightWallGeom } from '../game/light-wall'
 import * as Synty from '../game/synty'
 import type { GameWorld, Handle, SyntyPlace } from '../world-api'
 import { urhoQuat } from './coords'
@@ -34,6 +36,7 @@ import { DebrisView } from './DebrisView'
 import { SceneView, NodeHandle } from './SceneView'
 import { ModelInst } from './ModelView'
 import { FxView } from './FxView'
+import { LightWallView } from './LightWallView'
 import { applyRig, getMaterial, loadRenderRes, loadRes, materialCount, meshFromMerged } from './meshes'
 import { LIGHT_DAY, LIGHT_NIGHT, LightRig, lightRig, setLightRig } from './light'
 import { projectToScreen } from './proj'
@@ -71,6 +74,8 @@ export class World implements GameWorld {
   readonly scene: SceneView
   readonly fx: FxView
   readonly models = new Set<ModelInst>()
+  /** 拆除区光墙（每帧把「拆除区」字转向镜头） */
+  readonly lightWalls = new Set<LightWallView>()
   collapse: CollapseView | null = null
   debris: DebrisView | null = null
   night = false
@@ -328,6 +333,23 @@ export class World implements GameWorld {
     return h
   }
 
+  /**
+   * （加的，同步原版 bf6a7dc LightWall.Build 建节点）拆除区光墙：墙（9 段半透明自发光网格）+「拆除区」字（画布贴图面片，
+   * 每帧在 sync 里绕竖轴转向镜头），见 LightWallView.ts。返回一个句柄管整圈：setVisible / remove /
+   * setGroupVisible(group) / removeGroup(group) 都有效；remove 时释放墙的网格。
+   */
+  addLightWall(w: LightWallGeom, group = 'lightwall'): Handle {
+    const v = new LightWallView(this.root, w)
+    this.lightWalls.add(v)
+    const h: NodeHandle = {
+      kind: 'lightwall', node: v.node, group,
+      dispose: () => { this.lightWalls.delete(v); v.destroy() },
+    }
+    this.scene.adopt(h)
+    v.face(this.pose.x, this.pose.z)
+    return h
+  }
+
   /** （加的）不动的程序模型整棵摊平成静态网格（场地标记、街道方块这类，比 addModel 省绘制次数） */
   addStaticModel(node: ModelNode, group = 'static'): Handle {
     const n = new Node('static_' + node.name)
@@ -356,7 +378,7 @@ export class World implements GameWorld {
 
   // ---------------------------------------------------------------- 每帧
 
-  /** 每帧：重建脏墙块、摆塌落整块、合并碎渣、合并特效 */
+  /** 每帧：重建脏墙块、摆塌落整块、合并碎渣、合并特效、光墙的字转向镜头 */
   sync(_dt?: number) {
     const t0 = performance.now()
     for (const [, v] of this.walls) if (v.node.active) v.sync()
@@ -364,6 +386,7 @@ export class World implements GameWorld {
     this.collapse?.sync()
     this.debris?.sync()
     this.fx.sync(this.pose)
+    for (const v of this.lightWalls) v.face(this.pose.x, this.pose.z)
   }
 
   /** 性能统计（预览面板 / 汇报用） */
