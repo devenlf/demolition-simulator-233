@@ -1,0 +1,918 @@
+// 界面的数据接口：主循环每帧把 UiView 喂给 DomUi.update(view, dt)，界面上的按钮通过 UiCallbacks 回调出去。
+// 界面不 import 任何游戏逻辑模块；这里的字段和原版 Lua 界面（Hud / Home / Shop / Board / PauseMenu / Settings /
+// CratePanel / ShortPanel / AchievePanel / Training / TouchPad）用到的数据一一对应，注释里写了原版出处。
+//
+// 约定：
+// - 金额、秒数一律给原始数字，界面自己格式化（千分位、「1.3万」、mm:ss），文案照原版拼。
+// - 屏幕坐标（飘字、场景标签）= 视口 CSS 像素，左上角为原点（和 Cocos 画布同一套坐标）。
+// - 只在数据变化时改 DOM：HUD 每个字段逐个比对；大面板（合同板、工具棚、成绩、成就、合同书、验收单）
+//   带 rev（数据变了就 +1）时只在 rev 变化时重排，不带 rev 就按内容签名比对（每帧 JSON 一次，量小无所谓）。
+// - 弹窗互斥 / ✕ 返回到来处（原版 Theme.BeginPopup / Theme.Back）由主循环负责：界面只显示 popups 里列出的弹窗。
+
+/** 颜色：原版 Hud.WHITE / GOLD / WARN / GOOD 四个关键字，或任意 CSS 颜色（飘字有自定义色） */
+export type UiColor = 'white' | 'gold' | 'warn' | 'good' | 'bad' | 'orange' | (string & {})
+
+/** 弹窗种类（原版 Theme.RegisterPopup 的 name） */
+export type UiPopup =
+  | 'brief' // 合同书（Hud.ShowBrief）
+  | 'result' // 工程验收单（Hud.ShowResult）
+  | 'overtime' // 超时救援（Hud.ShowOvertime）
+  | 'shop' // 工具棚 / 工具图鉴（Shop.Open / Shop.OpenCatalog）
+  | 'board' // 合同板
+  | 'pause' // 暂停菜单
+  | 'settings' // 设置
+  | 'crateOffer' // 金色军火箱领取弹窗（CratePanel.ShowOffer）
+  | 'short' // 金币不够（ShortPanel）
+  | 'achieve' // 成就
+  | 'records' // 成绩 + 称号墙（替代原版排行榜 RankPanel）
+
+/** 训练任务卡的箭头 + 黄框要指的界面按钮（原版 Training STEPS[i].ui） */
+export type UiTarget =
+  | 'upgrade' // 右上「升级」（Hud.UpgradeTile）
+  | 'unstuck' // 右上「脱困」（Hud.UnstuckTile）
+  | 'pause' // 右上「暂停」
+  | 'settle' // 合同条「收工结算」（Hud.SettleButton）
+  | 'group' // 右上「编组」
+  | { tool: string } // 工具栏上某件工具的格子（Hud.ToolSlotWidget(id)）
+
+export interface UiView {
+  /** 页面：loading 加载中；home 首页（局内 HUD 藏起来）；play 局内 */
+  page: 'loading' | 'home' | 'play'
+  /** 弹窗栈（下 → 上）。原版同一时间只开一个；首页开着时弹窗盖在首页背景上（首页按钮层藏起来） */
+  popups: UiPopup[]
+  /** 手机按键模式（原版 Hud.SetMobile）：不显示键位提示，显示触控面板 */
+  mobile: boolean
+  /** 黑场不透明度 0..1（原版 Hud.FadeIn：脱困传送时黑一下）；不给 = 0 */
+  fade?: number
+  /** 局中提示条（原版 Hud.Toast）：seq 变了就重新显示 dur 秒 */
+  toast?: ToastView | null
+  /** 称号解锁小横幅（成绩系统；seq 变了弹一条，3.3 秒自己消失，可叠几条） */
+  titleToast?: TitleToastView | null
+  /** 加载页 */
+  loading?: LoadingView | null
+  hud: HudView
+  home: HomeView
+  brief?: BriefView | null
+  result?: ResultView | null
+  overtime?: OvertimeView | null
+  shop?: ShopView | null
+  board?: BoardView | null
+  pause?: PauseView | null
+  settings?: SettingsView | null
+  crateOffer?: CrateOfferView | null
+  short?: ShortView | null
+  achieve?: AchieveView | null
+  records?: RecordsView | null
+  /** 新手训练场任务卡（Training.Build / refreshCard / Update）；null = 不在训练 */
+  training?: TrainingView | null
+  /** 手机触控面板（TouchPad.SetStatus + 存档里的布局） */
+  pad: PadView
+}
+
+export interface ToastView {
+  /** 每次 Hud.Toast 调用 +1 */
+  seq: number
+  text: string
+  color?: UiColor
+  /** 显示秒数（原版默认 1.8） */
+  dur?: number
+}
+
+export interface TitleToastView {
+  seq: number
+  /** 称号名 */
+  name: string
+  /** 称号图标：一个字 / emoji，或 ./ui/xxx.png */
+  icon?: string
+}
+
+export interface LoadingView {
+  /** 0..1 */
+  progress: number
+  text?: string
+}
+
+// ============================================================================ 局内 HUD（Hud.lua）
+
+export interface HudView {
+  /** 本单资金（左上角金币；界面自己做滚动计数） */
+  coins: number
+  /** 金币跳一下（原版 Hud.PulseCoins）：每次 +1 */
+  coinPulse?: number
+  /** 渣土袋 */
+  bag: number
+  bagCap: number
+  /** 准星：none 灰白点 / ok 白点（对准能砸的）/ warn 橙点（砸不动、太远） */
+  aim: 'none' | 'ok' | 'warn'
+  /** 准星下方的提示（橙字，原版 info.aimText） */
+  aimText?: string
+  /** 蓄力条（大锤按住）：charging 时显示，charge 0..1 */
+  charging: boolean
+  charge: number
+  /** 连击数（≥3 才显示「连击 ×N」） */
+  combo: number
+  /** 底部提示条（原版 info.hint，如「渣土袋满了 → 去场地左边的粉碎机（黄线处）倒料」） */
+  hint?: string
+  /** 底部工具栏，从左到右 ≤ 9 格（原版 Hud.ToolbarIds）；数字键 1–9 对应 */
+  tools: ToolSlotView[]
+  /** 右上「升级」按钮红点（State.CanAffordSomething） */
+  upgradeDot: boolean
+  /** 隐藏右上「升级」（原版一直有；预留） */
+  hideUpgrade?: boolean
+  /** 右上「脱困」闪烁（Hud.FlashUnstuck 的剩余秒数 > 0 时为 true；界面自己 4Hz 闪） */
+  unstuckFlash: boolean
+  /** 右上「编组」（拿炸药时出现）：文字如「编组 1」；null 收起（Hud.SetGroupTile） */
+  group?: string | null
+  /** 右上待领武器按钮（Hud.SetPendingOffer）；null 收起 */
+  offer?: PendingOfferView | null
+  /** 左侧限时道具竖排（Hud.SetBuffs），≤ 6 个 */
+  buffs: BuffView[]
+  /** 顶部合同条（Hud.UpdateContract）；null 隐藏（自由拆 / 没接活） */
+  contract?: ContractBarView | null
+  /** 合同条收起成一行（Prefs.hudMini）；点「收起」/ 点那一行回调 onContractMini */
+  contractMini: boolean
+  /** 奇点炮大招按钮（拿着「超载蓝焰拆楼炮」时给）：cd 剩余秒数，0 = 可用 */
+  ult?: { cd: number } | null
+  /** 顶部「免耗材 3 分钟」激励补给条（Hud.SetAdBanner）；null 收起 */
+  banner?: AdBannerView | null
+  /** 开箱加倍卡片（CratePanel.ShowBoost）；null 收起 */
+  boost?: BoostCardView | null
+  /** 飘字（Hud.Float）：主循环负责每帧把世界坐标投影到屏幕，界面按 t 算淡出和弹跳 */
+  floats: FloatView[]
+  /** 场景标签（Hud.SetWorldLabel：楼名 · 已拆%、粉碎机、训练目标…）；屏幕坐标 */
+  labels: WorldLabelView[]
+  /** 性能面板文字（测试期）；null 隐藏 */
+  perf?: string | null
+}
+
+export interface ToolSlotView {
+  /** 工具 id（图标 ./ui/tool_<id>.png） */
+  id: string
+  /** 格子上的短名（不给就用界面里原版 SHORT_TOOL 表：fist→手套、sledge→大锤…） */
+  name?: string
+  /** active 在手 / usable 已有能拿 / locked 没买（显示本单价格） */
+  state: 'active' | 'usable' | 'locked'
+  /** 没买的：本单价格（Run.ToolPrice）；null 显示「—」 */
+  price?: number | null
+  /** 没买且本单资金买得起：黄字价格 + 红点 */
+  canBuy?: boolean
+  /** 金色箱试用的武器：橙边、橙字 */
+  trial?: boolean
+}
+
+export interface PendingOfferView {
+  /** 武器 id（图标 tool_<id>.png） */
+  id: string
+  /** 武器名：按钮写「领取 <name>」 */
+  name?: string
+  /** 剩余领取秒数：「04:22 内有效」 */
+  remain: number
+  /** 自定义图标路径（不给用 tool_<id>.png） */
+  icon?: string
+}
+
+export interface BuffView {
+  id: string
+  /** 道具名（黄字），如「加速卡」 */
+  name: string
+  /** 图标：./ui/xxx.png 路径，或一个字符（⚡ ✊ ×2 …） */
+  icon?: string
+  /** 剩余秒数 / 总秒数（倒计时圈；≤5 秒变橙） */
+  remain: number
+  total: number
+}
+
+export interface ContractBarView {
+  /** 合同名（「老平房」「新手训练场」） */
+  title: string
+  /** 剩余工期（秒）；≤30 秒变橙并跳动 */
+  timeLeft: number
+  /** 拆除率 0..1 */
+  demolish: number
+  /** 验收线 0..1（达标线刻度） */
+  target: number
+  /** 分项验收：主楼拆除率 / 主楼要求（有就显示「拆除 0%·主楼 0/90%」） */
+  main?: number | null
+  mainTarget?: number | null
+  /** 是否已达标（不给就按 demolish ≥ target）：拆除条变绿 */
+  met?: boolean
+  /** 清运率 0..1 */
+  clear: number
+  /** 达标了：显示「收工结算」按钮 */
+  reached: boolean
+  /** 本单已花耗材（金额）；null 不显示 */
+  spent?: number | null
+  /** 特殊验收状态说明（「保留建筑：完好（零损伤才拿满星）」「炸药 16/24 · 点「引爆」」）；空不显示 */
+  special?: string
+  /** 特殊说明颜色：true 绿 / false 橙 */
+  specialOk?: boolean
+}
+
+export interface AdBannerView {
+  /** 点位（回调时原样带回），如 free_upkeep */
+  kind: string
+  /** 按钮文字（「免耗材 3 分钟」） */
+  text: string
+  /** 今天 / 本单还剩几次（角标 remain/total）；不给不显示 */
+  remain?: number | null
+  total?: number | null
+}
+
+export interface BoostCardView {
+  /** 卡片标题（「铁皮工具箱：道具时长 ×3」） */
+  title: string
+  /** 广告按钮文字 */
+  button: string
+  remain?: number | null
+  total?: number | null
+  /** 卡片还剩多久自己收起 0..1（CratePanel.SetBoostLeft） */
+  left: number
+  /** 买了免广告卡：按钮不显示电视图标，直接领 */
+  adFree?: boolean
+}
+
+export interface FloatView {
+  /** 稳定 id（同一条飘字每帧同一个 id） */
+  id: number
+  text: string
+  /** 屏幕坐标（已经加上上升量） */
+  x: number
+  y: number
+  /** 出现了多少秒（原版 life 1.1 秒：前 60% 不透明，之后淡出；前 0.12 秒放大弹一下） */
+  t: number
+  color?: UiColor
+  /** 字号 pt（原版默认 18） */
+  size?: number
+  /** 投影失败（在背后）时给 false 隐藏 */
+  visible?: boolean
+}
+
+export interface WorldLabelView {
+  /** 槽位 1..6（原版 worldLabels_ 下标） */
+  id: number
+  text: string
+  x: number
+  y: number
+  color?: UiColor
+}
+
+// ============================================================================ 首页（Home.lua）
+
+export interface HomeView {
+  /** 主按钮：continue 继续施工 / start 开始拆楼（首次）/ next 接下一单 */
+  mainMode: 'continue' | 'start' | 'next'
+  /** 主按钮小字，主循环照原版拼好：「#15 旧机关大院 · 价款 20,000」「第 1 单 · 路边小平房」「#4 老公寓 · 拆除 37%」 */
+  mainSub: string
+  /** 主按钮对应的合同 id（回调 onHomeMain 带回） */
+  contractId?: string | null
+  /** 资质（D/C/B/A/S…）与总星：「资质 S 级 · 总星 35」 */
+  rank: string
+  totalStars: number
+  /** 已验收单数：「砸墙拆除工程队 · 已验收 14 单」 */
+  completed: number
+  /** 新手训练没做完：「新手教程」红点 + 「第一次玩？先来 5 分钟训练」 */
+  trainingFresh: boolean
+  /** 右下今日首单补给牌（Home.SetDailyCrate）；null 隐藏 */
+  daily?: { title: string; sub: string } | null
+  /** 各入口红点（预留：称号墙有新称号时 records 红点） */
+  dots?: { board?: boolean; catalog?: boolean; achieve?: boolean; records?: boolean }
+}
+
+// ============================================================================ 合同书（Hud.ShowBrief）
+
+export interface BriefToolView {
+  id: string
+  /** 短名（不给用 SHORT_TOOL） */
+  name?: string
+  /** 开工在手（入门工具）：绿字「开工在手」 */
+  entry?: boolean
+  /** 本单价格（炸药是每包价，perPack = true 写「每包 X」） */
+  price?: number | null
+  perPack?: boolean
+}
+
+export interface BriefView {
+  /** 换一份合同 / 重新打开时 +1（盖章动画复位） */
+  seq: number
+  /** 合同在合同板上的序号（第几单）：合同编号 CL-004 */
+  index: number
+  /** 章名「第一章 · 单栋拆除」 */
+  chapterName: string
+  name: string
+  client: string
+  /** 乙方（Hud.COMPANY，默认「砸墙拆除工程队」） */
+  company?: string
+  address?: string
+  /** 片区栋数（>1 写「片区 · N 栋楼」，否则「单栋」） */
+  area?: number
+  /** 工期（秒） */
+  time: number
+  pay: number
+  /** 验收线 / 清运加星线 / 提前收工加星线（剩余工期比例），0..1 */
+  target: number
+  clearTarget: number
+  timeStar: number
+  bonus2: number
+  bonus3: number
+  /** 工程内容正文（def.desc） */
+  desc: string
+  /** 推荐工具（Hud.RecommendText 的素材）：入门工具名、本段主力名（可空）、主力是不是这单的硬骨头（def.reqTool）、其余几件名字 */
+  entryName: string
+  mainName?: string | null
+  mainIsReq?: boolean
+  otherNames: string[]
+  /** 第二条 本单工具（本段 5–8 件 + 炸药） */
+  tools: BriefToolView[]
+  /** 开工备用金（Run.StartBudget） */
+  startBudget: number
+  /** 特殊条件：tutorial / training / precision / topple / blast / bridge / sequence / night */
+  special?: string | null
+  /** 第三章起的大地块合同（def.level 存在） */
+  level?: boolean
+  /** 分项验收：主楼拆除率要求 */
+  mainTarget?: number | null
+  /** 保留建筑每格扣款 */
+  penalty?: number
+  /** 再承包（以前验收过）：价款比例（Config.Econ.replayPay）；null = 第一次 */
+  replayPay?: number | null
+  /** 资质、总星（右栏「砸墙拆除工程队 / 资质 S 级 · 总星 35」） */
+  rank: string
+  totalStars: number
+  /** 开工补给按钮（广告 start_supply，Hud.SetBriefSupply）；null 不出 */
+  supply?: { text: string; remain?: number | null; total?: number | null; done?: boolean; adFree?: boolean } | null
+  /** 今日首单补给（不看视频，开工自动到账）金额，>0 时按钮上方写一行 */
+  daily?: number
+}
+
+// ============================================================================ 验收单（Hud.ShowResult）
+
+export interface ResultView {
+  /** 每次新结果 +1（星星、逐行入账、盖章动画从头播） */
+  seq: number
+  index: number
+  name: string
+  client: string
+  /** 新手训练场的练习单：按钮换成「开始第 1 单 / 回首页 / 再练一遍」，不计星 */
+  training?: boolean
+  /** 拆除率到线（验收合格） */
+  met: boolean
+  /** 没达标的原因：timeout 工期到了没拆完 / 其他 = 没达到拆除线 */
+  reason?: 'timeout' | 'target' | string
+  stars: number
+  demolish: number
+  target: number
+  clear: number
+  clearTarget: number
+  star2: boolean
+  star3: boolean
+  /** 剩余工期（秒） */
+  timeLeft: number
+  timeStar: number
+  /** 特殊验收（precision / topple）：达成与否、保留建筑受损格数 */
+  special?: string | null
+  specialOk?: boolean
+  protectedDamage?: number
+  /** 合同价款（已扣受损）、受损扣款、星级奖金 */
+  pay: number
+  deduct: number
+  bonus: number
+  /** 碎渣收入（粉碎机卖的钱）、总进账（含开箱 / 道具现金） */
+  debris: number
+  earned: number
+  /** 破了这单的纪录 */
+  improved?: boolean
+  /** 再承包：原价款（价款按 replayPay 结算） */
+  replay?: { payFull: number; ratio: number } | null
+  /** 本单净赚（记进成绩）；null 不写 */
+  net?: number | null
+  /** 本单资金余额（收工清零）；null 不写 */
+  runLeft?: number | null
+  /** 耗材明细 */
+  upkeep?: { spent: number; explosive: number; fuel: number; power: number } | null
+  /** 追加的账目行（Hud.AddResultLines）：接着逐行入账的节奏亮出来；emph = 红字放大 */
+  extraLines?: { text: string; emph?: boolean }[]
+}
+
+export interface OvertimeView {
+  /** 当前拆除率、验收线 0..1 */
+  demolish: number
+  target: number
+  /** 广告剩余次数角标 */
+  remain?: number | null
+  total?: number | null
+  adFree?: boolean
+}
+
+// ============================================================================ 工具棚 / 工具图鉴（Shop.lua）
+
+export interface ToolStatsView {
+  /** 伤害每秒（吸渣机是每秒吸几块：suck = true） */
+  dps: number
+  suck?: boolean
+  /** 半径（米）、射程（米） */
+  radius: number
+  range: number
+  /** 耗材：每秒（或炸药每包）金额；kind 为空 = 不花钱 */
+  upkeep: number
+  upkeepKind?: 'power' | 'fuel' | 'explosive' | null
+  /** 四根数值条的长度 0..1（原版 norm：按普通武器最大值开方归一，神装顶满） */
+  norm: [number, number, number, number]
+}
+
+export interface ShopToolView {
+  id: string
+  /** 全名（卡片、详情标题） */
+  name: string
+  /** 档位 1..4（手工 / 电动 / 机械 / 神装）：「机械 · 第 3 档」 */
+  tier: number
+  desc: string
+  stats: ToolStatsView
+  // ---- 单内工具棚
+  /** 已拥有（含试用） */
+  owned?: boolean
+  /** 金色箱试用中 */
+  trial?: boolean
+  /** 正拿在手里 */
+  using?: boolean
+  /** 本单等级、满级、下一级价格（null = 满级） */
+  level?: number
+  maxLevel?: number
+  levelCost?: number | null
+  /** 本单价格（null = 这一段不卖） */
+  price?: number | null
+  /** 能看视频免费升一级（广告 free_upgrade）：剩余 / 总次数 */
+  freeLevel?: { remain?: number | null; total?: number | null } | null
+  // ---- 首页工具图鉴
+  /** 这段的入门工具（开工在手） */
+  entry?: boolean
+  /** 价格约为这单全清碎渣收入的比例 0..1 */
+  ratio?: number
+}
+
+export interface ShopUpgradeView {
+  id: string
+  name: string
+  desc: string
+  level: number
+  max: number
+  /** 下一级价格；null = 已满级 */
+  cost: number | null
+  /** 能看视频免费升这一项 */
+  free?: boolean
+}
+
+export interface CatalogSegView {
+  /** 段名：新手 / 电动入门 / 钢混 / 挖掘机 / 长臂 / 铁球 / 神装 */
+  name: string
+  /** 合同范围「#1–3」 */
+  range: string
+  /** 入门工具名 */
+  entryName: string
+  tools: ShopToolView[]
+}
+
+export interface ShopView {
+  /** shop 单内工具棚 / catalog 首页工具图鉴（只读） */
+  mode: 'shop' | 'catalog'
+  /** 打开时 +1：界面按 tab / select / seg 复位选择 */
+  openSeq: number
+  rev?: number
+  /** 本单资金 */
+  coins: number
+  /** 打开时停在哪一页（原版 Shop.Open({ tab })）：tools 本段工具 / up 通用升级 */
+  tab?: 'tools' | 'up'
+  /** 打开时选中哪件（原版：本段还没买的最便宜那件；工具栏点进来的那件） */
+  select?: string | null
+  /** 本段工具页的卡片（本段窗口 + 本单试用的武器，炸药不在内） */
+  tools: ShopToolView[]
+  /** 通用升级页（臂力、渣土袋、吸渣范围、粉碎机、劳保鞋、安全帽） */
+  upgrades: ShopUpgradeView[]
+  /** 免费升级（广告）本单剩余 / 总次数；null = 没有免费升级可用 */
+  freeUpgrade?: { remain: number; total: number } | null
+  /** 页签红点 */
+  dots?: { tools?: boolean; up?: boolean }
+  /** 图鉴：7 段 + 打开时停在第几段（0 基） */
+  segs?: CatalogSegView[]
+  seg?: number
+  adFree?: boolean
+}
+
+// ============================================================================ 合同板（Board.lua）
+
+export interface BoardChapterView {
+  /** 章号 1..5 */
+  id: number
+  /** 页签短名「一 · 单栋」 */
+  short: string
+  /** 章名「第三章 · 大楼与连体建筑」（敬请期待时用） */
+  name: string
+  stars: number
+  maxStars: number
+}
+
+export interface BoardContractView {
+  id: string
+  /** 序号（第几单） */
+  index: number
+  chapter: number
+  name: string
+  stars: number
+  pay: number
+  /** 工期（秒） */
+  time: number
+  unlocked: boolean
+  /** 解锁要的总星数 */
+  unlockAt: number
+  /** 片区栋数（>1 出「N 栋」标签） */
+  area?: number
+  /** 特殊条件 → 标签：新手 / 精准拆除 / 定向倒塌 / 爆破许可 / 连廊 / 分段起爆 / 夜班 */
+  special?: string | null
+  /** 分项验收 */
+  mainTarget?: number | null
+  /** 本段主力（「主力 挖掘机」）：短名 */
+  reqTool?: string | null
+}
+
+export interface BoardView {
+  openSeq: number
+  rev?: number
+  /** 资质、总星、下一级要的星（null = 满） */
+  rank: string
+  totalStars: number
+  nextAt?: number | null
+  /** 打开时停在第几章（原版：进度所在的章） */
+  chapter: number
+  chapters: BoardChapterView[]
+  contracts: BoardContractView[]
+  /** 推荐的那一单（已解锁、还没验收的第一单） */
+  recommended?: string | null
+  /** 测试：全部显示（State.unlockAll） */
+  unlockAll?: boolean
+  /** 测试入口「测试全开」 */
+  dev?: boolean
+}
+
+// ============================================================================ 暂停（PauseMenu.lua）
+
+export interface PauseView {
+  /** working 合同进行中 / free 自由拆 / none 还没接活 */
+  state: 'working' | 'free' | 'none'
+  index?: number
+  name?: string
+  timeLeft?: number
+  demolish?: number
+  target?: number
+  clear?: number
+  /** 本单资金 */
+  coins: number
+  /** 工具棚红点 */
+  shopDot: boolean
+}
+
+// ============================================================================ 设置（Settings.lua + Prefs.lua）
+
+export type SettingKey = 'sfx' | 'mute' | 'quality' | 'fps' | 'sens' | 'stick' | 'vibrate'
+
+export interface SettingsView {
+  openSeq: number
+  /** 打开时停在哪页（不给停在上次那页） */
+  page?: 'sound' | 'graphics' | 'controls' | 'other' | 'dev' | null
+  /** 手机：操作页显示摇杆 / 自定义按键 / 震动；电脑：键位说明 / 在电脑上试手机按键 */
+  mobile: boolean
+  sfx: number
+  mute: boolean
+  quality: 'low' | 'mid' | 'high'
+  fps: 30 | 60
+  /** 视角灵敏度 0.4..2.5 */
+  sens: number
+  /** 摇杆浮动 / 固定 */
+  floating: boolean
+  vibrate: boolean
+  version: string
+  company?: string
+  /** 测试页（Config.DevTools）；unlockAll = State.unlockAll */
+  dev?: { unlockAll: boolean } | null
+}
+
+// ============================================================================ 开箱（CratePanel.lua）与金币不够（ShortPanel.lua）
+
+export interface CrateOfferView {
+  /** 武器 id（图标 tool_<id>.png） */
+  tool: string
+  name: string
+  /** 「神装 · 第 4 档」 */
+  tierName: string
+  desc: string
+  /** 剩余领取秒数 / 总秒数（倒计时圈） */
+  remain: number
+  total?: number
+  /** 按钮文字（训练场「免费领取（训练场）」） */
+  watchText?: string
+  adRemain?: number | null
+  adTotal?: number | null
+  /** 买了免广告卡：直接领（按钮不画电视） */
+  adFree?: boolean
+}
+
+export interface ShortView {
+  tool: string
+  name: string
+  price: number
+  have: number
+  gap: number
+  /** 差额 ≤ 20% 且能看广告：「看广告补齐差价，直接拥有」；null 不出 */
+  ad?: { remain?: number | null; total?: number | null } | null
+}
+
+// ============================================================================ 成就（AchievePanel.lua）
+
+export interface AchieveView {
+  rev?: number
+  list: { id: string; name: string; desc: string; done: boolean }[]
+}
+
+// ============================================================================ 成绩 + 称号墙（替代原版排行榜；数据来自 records.ts）
+
+export interface RecordContractView {
+  id: string
+  index: number
+  name: string
+  unlocked: boolean
+  /** 最好星级 */
+  stars: number
+  /** 验收合格次数 */
+  clears: number
+  /** 最快完工（秒，开工到收工）；null = 没合格过 */
+  bestTime?: number | null
+  /** 最赚（本单净赚最高） */
+  bestNet?: number | null
+  /** 最近一次（毫秒时间戳） */
+  lastAt?: number | null
+}
+
+export interface RecordRecentView {
+  /** 毫秒时间戳 */
+  at: number
+  /** 合同 id（点合同时按它筛选）、序号、名字 */
+  id: string
+  index: number
+  name: string
+  stars: number
+  met: boolean
+  /** 用时（秒） */
+  time: number
+  net: number
+  /** 破纪录：「新纪录」 */
+  pb?: boolean
+  training?: boolean
+}
+
+export interface TitleView {
+  id: string
+  name: string
+  /** 图标：一个字 / emoji，或 ./ui/xxx.png */
+  icon: string
+  /** 分类 id（对应 titleCats） */
+  cat: string
+  /** 解锁条件（点开看） */
+  desc: string
+  unlocked: boolean
+  /** 解锁时间（毫秒时间戳） */
+  at?: number | null
+  /** 隐藏称号：没解锁时显示「？？？」和 hint */
+  hidden?: boolean
+  hint?: string
+  /** 进度 [当前, 目标]（目标 > 1 才画进度条） */
+  progress?: [number, number] | null
+  /** 新解锁、还没看过（NEW 角标；打开称号墙时回调 onTitlesSeen） */
+  fresh?: boolean
+}
+
+export interface RecordsView {
+  openSeq: number
+  rev?: number
+  /** 打开时停在哪个页签 */
+  tab?: 'records' | 'titles'
+  /** 打开时选中哪一单（验收单「本单成绩」进来）；不给选「总览」 */
+  select?: string | null
+  /** 最高合同（验收合格的最高一单）；null = 还没有 */
+  top?: { index: number; name: string; stars: number } | null
+  /** 资质、总星 */
+  rank: string
+  totalStars: number
+  /** 累计：通关次数、净赚、拆掉格数、游玩秒数 */
+  totals: { clears: number; net: number; cells?: number; playSec?: number }
+  /** 按章分组的每一单 */
+  chapters: { name: string; contracts: RecordContractView[] }[]
+  /** 最近战绩（新 → 旧，≤ 20 条） */
+  recent: RecordRecentView[]
+  titles: TitleView[]
+  titleCats: { id: string; name: string }[]
+  /** 佩戴中的称号 id */
+  equipped?: string | null
+}
+
+// ============================================================================ 新手训练场（Training.lua）
+
+export interface TrainingView {
+  /** 第几站 1..total */
+  step: number
+  total: number
+  title: string
+  /** 正文（手机有专门写法的用手机版） */
+  body: string
+  /** 进度行（黄字）；空不显示 */
+  progress?: string
+  /** 这一步刚完成：「✓ 完成！」 */
+  done?: boolean
+  /** 讲解步：「明白了」按钮文字 */
+  button?: string | null
+  /** 最后一站没有「跳过这步」 */
+  canSkip: boolean
+  /** 箭头 + 黄框指着的界面按钮；null 不指 */
+  pointAt?: UiTarget | null
+}
+
+// ============================================================================ 手机触控面板（TouchPad.lua）
+
+/** 一个按键在屏幕上的摆放（设计单位：屏幕短边 = 1080，已扣安全区） */
+export interface PadSlot {
+  /** 横向贴哪条边 / 纵向贴哪条边 */
+  ax: 'l' | 'r'
+  ay: 't' | 'b'
+  /** 中心离那条边的距离 */
+  x: number
+  y: number
+  /** 大小倍数 0.6..1.6、透明度 0.3..1 */
+  size: number
+  alpha: number
+}
+
+export type PadKey = 'stick' | 'hit' | 'loop' | 'swap' | 'blast' | 'jump'
+export type PadLayout = Record<PadKey, PadSlot>
+
+export interface PadView {
+  /** 启用（手机，或电脑上「在电脑上试手机按键」= forced） */
+  active: boolean
+  forced?: boolean
+  /** 手上的工具（出手键图标 tool_<id> 与动词）、上一件（「切换」图标） */
+  tool: string
+  prevTool?: string | null
+  /** 蓄力 */
+  charge: number
+  charging: boolean
+  /** 已贴炸药包数（>0 才出「引爆」） */
+  blast: number
+  /** 正在出手（出手键亮） */
+  firing?: boolean
+  /** 能不能跳（空中半透明） */
+  canJump?: boolean
+  /** 存档里的布局（缺的补默认）、摇杆浮动 */
+  layout?: Partial<PadLayout> | null
+  floating: boolean
+  /** 正在编辑布局（设置 → 自定义按键 → 主循环关掉设置后置 true） */
+  editing?: boolean
+}
+
+// ============================================================================ 回调
+
+export interface UiCallbacks {
+  /** 任何按钮按下（点击音效） */
+  onUiClick?(): void
+
+  // ---- 首页
+  /** 主按钮：continue 继续施工 / start 开始拆楼（直接进第 1 单）/ next 接下一单（id） */
+  onHomeMain(mode: HomeView['mainMode'], contractId: string | null): void
+  onHomeTraining(): void
+  onHomeBoard(): void
+  /** 「工具图鉴」 */
+  onHomeCatalog(): void
+  onHomeAchieve(): void
+  /** 「成绩」（原版排行榜位置） */
+  onHomeRecords(): void
+  onHomeSettings(): void
+  /** 今日首单补给牌 */
+  onHomeDaily(): void
+
+  // ---- 局内 HUD
+  /** 工具栏：已有的工具 → 换上（Hud.ClickToolSlot → onToolClick） */
+  onToolClick(id: string): void
+  /** 工具栏：没买的 → 钱够直接买下换上，钱不够弹「金币不够」（main 的 tryBuyFromBar） */
+  onToolBuy(id: string): void
+  /** 右上「升级」：打开工具棚本段工具页 */
+  onUpgrade(): void
+  onUnstuck(): void
+  onPause(): void
+  /** 右上「编组」 */
+  onGroup(): void
+  /** 右上待领武器 */
+  onOffer(): void
+  /** 奇点炮 */
+  onUltimate(): void
+  /** 合同条「收工结算」 */
+  onSettle(): void
+  /** 合同条收起 / 展开（记进 Prefs.hudMini） */
+  onContractMini(mini: boolean): void
+  /** 免耗材补给条：看广告 / 不用 */
+  onBannerAd(kind: string): void
+  onBannerDismiss(kind: string): void
+  /** 开箱加倍卡片：看视频 / 不用 */
+  onBoostWatch(): void
+  onBoostDismiss(): void
+
+  // ---- 弹窗通用
+  /** 弹窗右上 ✕（原版各面板 onClose：工具棚 / 合同板 / 设置 / 成就 / 成绩 → Theme.Back；暂停 → 继续；
+   *  金色箱 → 稍后再领；超时救援 → 直接违约结算；金币不够 → 知道了） */
+  onPopupClose(popup: UiPopup): void
+
+  // ---- 合同书
+  /** 盖章落下那一刻（原版 cb.onStamp：盖章音效）；met = 验收单上是不是「合格」章 */
+  onStamp?(met: boolean): void
+  /** 合同书盖章动画放完（原版 cb.onBegin：开工） */
+  onBriefBegin(): void
+  /** 「再想想」：回合同板 */
+  onBriefBack(): void
+  /** 开工补给（广告 start_supply） */
+  onBriefSupply(): void
+
+  // ---- 验收单
+  /** 「回合同板」（训练场是「开始第 1 单」→ onTrainingNext） */
+  onResultBoard(): void
+  onTrainingNext(): void
+  /** 「再承包一次」（训练场「再练一遍」） */
+  onResultRestart(): void
+  onResultHome(): void
+  /** 「本单成绩」 */
+  onResultRecords(): void
+  /** 「继续自由拆」 */
+  onResultFree(): void
+  /** 星星点亮 / 逐行入账（音效） */
+  onStar?(i: number): void
+  onLedger?(i: number): void
+
+  // ---- 超时救援
+  onOvertimeAd(): void
+  onOvertimeSkip(): void
+
+  // ---- 工具棚
+  /** 详情主按钮：购买 / 装备 / 买下试用的（原版 cb.onShopTool） */
+  onShopTool(id: string): void
+  /** 详情里的升级（本单工具等级） */
+  onShopLevelUp(id: string): void
+  /** 详情里「看视频免费升一级」 */
+  onShopFreeLevel(id: string): void
+  /** 通用升级「升级 X」 */
+  onShopUpgrade(id: string): void
+  /** 通用升级「免费升级」（广告） */
+  onShopFreeUpgrade(id: string): void
+
+  // ---- 合同板
+  /** 点卡片（只有解锁的才回调）：打开合同书 */
+  onBoardPick(id: string): void
+  /** 测试「测试全开」 */
+  onBoardUnlockAll?(): void
+
+  // ---- 暂停
+  onResume(): void
+  onPauseShop(): void
+  onPauseBoard(): void
+  onPauseSettings(): void
+  onPauseHome(): void
+
+  // ---- 设置
+  onSetting(key: SettingKey, value: number | boolean | string): void
+  /** 「自定义（拖位置 · 调大小）」：主循环关设置、把 pad.editing 置 true */
+  onPadEditStart(): void
+  /** 「在电脑上试手机按键」 */
+  onTryPad(): void
+  /** 「清空存档重来」二次确认后 */
+  onReset(): void
+  onDevUnlockAll?(): void
+  onDevPerf?(): void
+  onDevPerfDistrict?(): void
+  onDevNextLevel?(): void
+
+  // ---- 金色军火箱
+  onCrateWatch(): void
+  onCrateLater(): void
+  onCrateDecline(): void
+
+  // ---- 金币不够
+  onShortAd(): void
+
+  // ---- 成绩 + 称号墙
+  /** 佩戴 / 取消佩戴（null） */
+  onEquipTitle(id: string | null): void
+  /** 打开称号墙：把新称号标成看过 */
+  onTitlesSeen(): void
+
+  // ---- 新手训练场
+  onTrainSkip(): void
+  onTrainExit(): void
+  /** 讲解步「明白了」 */
+  onTrainConfirm(): void
+
+  // ---- 触控面板布局编辑
+  /** 保存（saved = true，带新布局）/ 取消 */
+  onPadEditEnd(saved: boolean, layout: PadLayout | null): void
+}
