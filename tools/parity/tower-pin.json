@@ -1,0 +1,1 @@
+{ "commit": "2bf27d7", "note": "爬塔对拍 / 导出基线（原版 feat/tower = origin/main 2bf27d7，自测 1.0.27）。独立于 maker-pin.json（合同模式同步用），合并后两个应该都指向同一个提交；爬塔数值还在调，出包前 node tools/export-tower.mjs <新提交> 再同步一次" }

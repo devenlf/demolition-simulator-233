@@ -28,6 +28,7 @@ npm test                                   # 全部纯逻辑测试（tools/tests
 npx tsc --noEmit                           # 类型检查（全部）
 npm run check:logic                        # 纯逻辑类型检查（tsconfig.logic.json）
 npx tsc --noEmit -p tsconfig.ui.json       # 界面类型检查
+npm run export-tower [原版提交号]          # 爬塔数据重导（按 tools/parity/tower-pin.json 解原版快照；方案见 docs/port/TOWER-PLAN.md）
 
 sh tools/locked-build.sh                   # Cocos 构建（串行锁 $W/.locks/cocos-build；别直接 npm run build）
 node tools/compat-check.mjs                # 产物兼容复查：Chrome/WebView 80、iOS 15 语法 / API / CSS，包结构，TapTap 字样

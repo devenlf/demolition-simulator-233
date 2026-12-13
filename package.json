@@ -8,6 +8,7 @@
   },
   "scripts": {
     "test": "node tools/run-tests.mjs",
+    "export-tower": "node tools/export-tower.mjs",
     "build": "node tools/build.mjs",
     "check": "tsc --noEmit",
     "export-lua": "lua tools/export-lua.lua ../TapTap/maker工程 assets/scripts/game/data",

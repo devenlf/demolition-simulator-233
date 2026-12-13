@@ -300,6 +300,10 @@ export class Wall {
   innerMat: string | undefined
   /** 有没有楼梯（上不去楼的楼，承重规则放宽） */
   hasStairs: boolean | undefined
+  /** 爬塔（≈ Wall.lua 2bf27d7 第 209–211 行）：耐久倍率 H(N)×疲软、支撑衰减倍率（危楼 1.8）、极脆层（全格 1 血 + 连环脆裂）。默认中性 */
+  towerHpMul = 1.0
+  towerSupportLossMul = 1.0
+  towerFragile = false
 
   // 调色板缓存（下标 = 调色板号）
   private palHp = new Float64Array(64)
@@ -332,6 +336,9 @@ export class Wall {
     this.hpMul = this.cs * this.cs
     this.vol = this.cs * this.cs * this.cs
     this.incomeMul = undefined
+    this.towerHpMul = def.towerHpMul ?? 1.0
+    this.towerSupportLossMul = def.towerSupportLossMul ?? 1.0
+    this.towerFragile = def.towerFragile === true
     // 重活（格子填色、调色板、分块、外壳碎块表、填血量）：同步建一口气跑完；Wall.build 分帧建时交给生成器慢慢做
     if (defer !== DEFER_) runSteps(this.initSteps(def, null))
   }
@@ -491,7 +498,7 @@ export class Wall {
       const m = this.pal[k]!
       const def = CONFIG.Materials[m] || matDef(m)
       this.palHp[k] = def.hp * this.hpMul
-      this.palCrack[k] = def.hp * this.hpMul * CONFIG.CRACK_RATIO
+      this.palCrack[k] = def.hp * this.hpMul * this.towerHpMul * CONFIG.CRACK_RATIO
       this.palLoss[k] = lossOf(m, this.cs)
       const kb = keyBytes(m)
       this.palSlotSkin[k] = (kb.len * 1000 + kb.first + kb.last * 7) * 100
@@ -595,13 +602,14 @@ export class Wall {
   private fillSlab(rows: number, z0: number, z1: number): number {
     const nx = this.nx, ny = this.ny, nxy = nx * ny
     const cb = this.cellb, hp = this.hp, palHp = this.palHp
+    const frag = this.towerFragile, tMul = this.towerHpMul
     let solid = 0
     let x = 0, y = 0
     const n = nxy * z1
     for (let i = nxy * z0; i < n; i++) {
       const b = cb[i]
       if (b >= 4 && y < rows) {
-        hp[i] = palHp[b >> 2]
+        hp[i] = frag ? 1.0 : palHp[b >> 2] * tMul
         solid++
       } else {
         hp[i] = 0
@@ -687,10 +695,14 @@ export class Wall {
 
   // ---------------------------------------------------------------- 碎块、钉子
 
-  /** 有外壳的楼：一格掉了，它所在的碎块整块掉（追加到 list 末尾）≈ ExpandPieces */
-  expandPieces(list: WallCellRef[]): WallCellRef[] {
+  /**
+   * 有外壳的楼：一格掉了，它所在的碎块整块掉（追加到 list 末尾）≈ ExpandPieces / ExpandPiecesCore。
+   * maxCells（爬塔每帧格数预算）：list 到这么多格就停，碎块可能只掉一部分（同原版 2bf27d7 第 348–363 行）
+   */
+  expandPieces(list: WallCellRef[], maxCells?: number | null): WallCellRef[] {
     const pieceOf = this.pieceOf, start = this.pieceStart, cells = this.pieceCells
     if (!pieceOf || !start || !cells || !this.seenStamp) return list
+    if (maxCells != null && list.length >= maxCells) return list
     const hp = this.hp, nx = this.nx, ny = this.ny
     const seen = this.seenStamp
     const gen = ++this.seenGen
@@ -701,6 +713,7 @@ export class Wall {
       if (p >= 0 && seen[p] !== gen) {
         seen[p] = gen
         for (let q = start[p]; q < start[p + 1]; q++) {
+          if (maxCells != null && list.length >= maxCells) return list
           const j = cells[q]
           if (hp[j] > 0) {
             hp[j] = 0
@@ -822,12 +835,17 @@ export class Wall {
   /**
    * 按球形范围造成伤害 ≈ ApplyDamage。cx/cy/cz 世界坐标中心；hitX/Y/Z 是直接命中的格子（一定吃满伤害；不传表示没有直击格）。
    * power 低于材质硬度时伤害 × WEAK_MUL（blocked = true）；bonus：对特定材质键的伤害倍率。
+   * 爬塔（原版 2bf27d7）：maxCells = 这一次最多打掉几格（每帧 3000 格预算用，不传 = 不限）；极脆层每格至少吃 1 点伤害、不看硬度和
+   * bonus，打碎后连环脆裂（见 fragileChain）。默认中性，合同模式结果不变。
    */
   applyDamage(cx: number, cy: number, cz: number, radius: number, damage: number, power: number,
-    hitX?: number | null, hitY?: number | null, hitZ?: number | null, bonus?: Record<string, number> | null): DamageResult {
+    hitX?: number | null, hitY?: number | null, hitZ?: number | null, bonus?: Record<string, number> | null, maxCells?: number | null): DamageResult {
     const destroyed: WallCellRef[] = []
     let damaged = 0
     let blocked = false
+    if (maxCells != null && maxCells <= 0) return { destroyed, damaged, blocked, matKey: this.material }
+    const capped = maxCells != null
+    const frag = this.towerFragile
     const cell = this.cell
     const r = Math.max(radius, 0.001)
     const lx = cx - this.ox, ly = cy - this.oy, lz = cz - this.oz
@@ -840,16 +858,21 @@ export class Wall {
     const hp = this.hp, cb = this.cellb, nx = this.nx, ny = this.ny
     const WEAK = CONFIG.WEAK_MUL
     const hitCell = (x: number, y: number, z: number, dmg: number) => {
+      if (capped && destroyed.length >= maxCells!) return
       const i = x + nx * (y + ny * z)
       let h = hp[i]
       if (!(h > 0)) return
       const k = cb[i] >> 2
       const m = this.pal[k]!
       const def = CONFIG.Materials[m]
-      if (bonus && bonus[m]) dmg = dmg * bonus[m]
-      if (power < def.hardness) {
-        dmg = dmg * WEAK
-        blocked = true
+      if (frag) {
+        dmg = Math.max(dmg, 1.0)
+      } else {
+        if (bonus && bonus[m]) dmg = dmg * bonus[m]
+        if (power < def.hardness) {
+          dmg = dmg * WEAK
+          blocked = true
+        }
       }
       const before = h
       h = h - dmg
@@ -868,8 +891,11 @@ export class Wall {
     if (hasHit) hitCell(hitX!, hitY!, hitZ!, damage)
     if (radius > 0.001) {
       for (let z = z0; z <= z1; z++) {
+        if (capped && destroyed.length >= maxCells!) break
         for (let y = y0; y <= y1; y++) {
+          if (capped && destroyed.length >= maxCells!) break
           for (let x = x0; x <= x1; x++) {
+            if (capped && destroyed.length >= maxCells!) break
             if (!(x === hitX && y === hitY && z === hitZ)) {
               const ccx = (x + 0.5) * cell - lx, ccy = (y + 0.5) * cell - ly, ccz = (z + 0.5) * cell - lz
               const d = Math.sqrt(ccx * ccx + ccy * ccy + ccz * ccz)
@@ -879,8 +905,119 @@ export class Wall {
         }
       }
     }
-    if (this.pieceOf && destroyed.length > 0) this.expandPieces(destroyed)
+    if (frag && destroyed.length > 0 && Wall.fragFrameRemain > 0) this.fragileChain(destroyed, maxCells)
+    if (this.pieceOf && destroyed.length > 0) this.expandPieces(destroyed, maxCells)
     return { destroyed, damaged, blocked, matKey: hitMat }
+  }
+
+  // ---------------------------------------------------------------- 爬塔（≈ 原版 2bf27d7 Wall.lua：字段第 209–211 行，
+  // SetTowerHpMul / SetTowerSupportLossMul / SetTowerFragile 第 519–564 行，BeginFrame 第 85–88 行，ApplyDamage 极脆连环第 1109–1158 行，
+  // 支撑衰减倍率第 1175–1192 行）。合同模式不调这些，字段保持 1 / 1 / false，所有结果和原来逐位一样。
+
+  /** 极脆层连环脆裂：每帧全局最多扩散这么多格（多点同帧命中不卡顿） */
+  static FRAG_FRAME_BUDGET = 420
+  static fragFrameRemain = 420
+  private static fragEpoch = 1
+  private static fragSeen = new Int32Array(0)
+  private static fragQ = new Int32Array(97 * 3)
+
+  /** 每帧开始重置极脆层连环格数预算（≈ Wall.BeginFrame） */
+  static beginFrame(): void {
+    Wall.fragFrameRemain = Wall.FRAG_FRAME_BUDGET
+  }
+
+  /** 按 H(N) × 疲软缩放格子耐久（不改输入伤害，裂纹口径跟着变）≈ SetTowerHpMul */
+  setTowerHpMul(mul: number | null | undefined): void {
+    const nextMul = (mul != null && mul > 0) ? mul : 1.0
+    const prevMul = this.towerHpMul
+    if (nextMul === prevMul) return
+    const ratio = nextMul / prevMul
+    this.towerHpMul = nextMul
+    this.refreshPalette()
+    if (this.towerFragile) return
+    const hp = this.hp
+    for (let i = 0; i < hp.length; i++) if (hp[i] > 0) hp[i] = hp[i] * ratio
+  }
+
+  /** 危楼词缀：支撑衰减倍率（>1 更容易塌）≈ SetTowerSupportLossMul */
+  setTowerSupportLossMul(mul: number | null | undefined): void {
+    this.towerSupportLossMul = (mul != null && mul > 0) ? mul : 1.0
+  }
+
+  /** 极脆层（全格 1 血 + 命中连环脆裂）；关掉时按材质 × hpMul × towerHpMul 恢复 ≈ SetTowerFragile */
+  setTowerFragile(on: boolean): void {
+    const nextOn = on === true
+    if (this.towerFragile === nextOn) return
+    this.towerFragile = nextOn
+    const hp = this.hp, cb = this.cellb, tMul = this.towerHpMul
+    for (let i = 0; i < hp.length; i++) {
+      if (hp[i] > 0) {
+        if (nextOn) {
+          hp[i] = 1.0
+        } else {
+          const b = cb[i]
+          const m = b >= 4 ? this.pal[b >> 2]! : this.material
+          const def = CONFIG.Materials[m] || CONFIG.Materials.brick
+          hp[i] = def.hp * this.hpMul * tMul
+        }
+      }
+    }
+  }
+
+  /** 危楼的横向支撑衰减表（按调色板；每格 max(1, floor(原衰减 × 倍率 + 0.5))） */
+  private towerLossTable(): Int32Array {
+    const smul = this.towerSupportLossMul
+    if (this._towerLossMul !== smul || !this._towerLoss) {
+      const t = new Int32Array(64)
+      for (let k = 0; k < 64; k++) t[k] = Math.max(1, Math.floor(this.palLoss[k] * smul + 0.5))
+      this._towerLoss = t
+      this._towerLossMul = smul
+    }
+    return this._towerLoss
+  }
+  private _towerLoss: Int32Array | null = null
+  private _towerLossMul = 0
+
+  /**
+   * 极脆层：本次打碎的格子向六邻连环脆裂（广度优先；种子只取前 36 格、队列最多 96 格；
+   * 本次最多 min(本帧剩余, 220, max(16, 种子数×6)) 格，有 maxCells 时再扣掉种子数）
+   */
+  private fragileChain(destroyed: WallCellRef[], maxCells: number | null | undefined): void {
+    const seedN = destroyed.length
+    let maxChain = Math.min(Wall.fragFrameRemain, Math.min(220, Math.max(16, seedN * 6)))
+    if (maxCells != null) maxChain = Math.min(maxChain, Math.max(0, maxCells - seedN))
+    const nx = this.nx, ny = this.ny, nz = this.nz, hp = this.hp
+    if (Wall.fragSeen.length < hp.length) Wall.fragSeen = new Int32Array(hp.length)
+    const seen = Wall.fragSeen, Q = Wall.fragQ
+    const epoch = ++Wall.fragEpoch
+    let added = 0, qHead = 0, qTail = 0
+    for (let k = 0; k < seedN; k++) {
+      const c = destroyed[k]
+      seen[c.x + nx * (c.y + ny * c.z)] = epoch
+      if (k < 36) { Q[qTail * 3] = c.x; Q[qTail * 3 + 1] = c.y; Q[qTail * 3 + 2] = c.z; qTail++ }
+    }
+    while (qHead < qTail && added < maxChain) {
+      const cx0 = Q[qHead * 3], cy0 = Q[qHead * 3 + 1], cz0 = Q[qHead * 3 + 2]
+      qHead++
+      for (let d = 0; d < 6; d++) {
+        if (added >= maxChain) break
+        // 原版 FRAG_DIRS：+x、−x、+y、−y、+z、−z
+        const xx = cx0 + FN[d * 3], yy = cy0 + FN[d * 3 + 1], zz = cz0 + FN[d * 3 + 2]
+        if (xx >= 0 && xx < nx && yy >= 0 && yy < ny && zz >= 0 && zz < nz) {
+          const ii = xx + nx * (yy + ny * zz)
+          if (seen[ii] !== epoch && hp[ii] > 0) {
+            seen[ii] = epoch
+            hp[ii] = 0
+            this.solid--
+            destroyed.push(this.ref(ii, xx, yy, zz))
+            this.markDirty(xx, yy, zz)
+            added++
+            if (added < maxChain && qTail < 96) { Q[qTail * 3] = xx; Q[qTail * 3 + 1] = yy; Q[qTail * 3 + 2] = zz; qTail++ }
+          }
+        }
+      }
+    }
+    Wall.fragFrameRemain -= added
   }
 
   // ---------------------------------------------------------------- 支撑
@@ -981,8 +1118,10 @@ export class Wall {
    */
   private supportSpread(s: SupportScratch, limit: number): boolean {
     const nx = this.nx, ny = this.ny, nz = this.nz
-    const hp = this.hp, cb = this.cellb, loss = this.palLoss
-    const HANG: number = CONFIG.Support.hangLoss
+    const hp = this.hp, cb = this.cellb
+    const smul = this.towerSupportLossMul
+    const loss = smul === 1.0 ? this.palLoss : this.towerLossTable()
+    const HANG: number = smul === 1.0 ? CONFIG.Support.hangLoss : Math.max(1, Math.floor(CONFIG.Support.hangLoss * smul + 0.5))
     const nxy = nx * ny
     const val = s.val, bucket = s.bucket, blen = s.blen
     let work = 0
@@ -1348,7 +1487,7 @@ export class Wall {
             const useInner = shell && roomSide
             let m: string, def: any, base: number
             if (useInner) { m = inner!; def = innerDef; base = innerSlot } else { m = this.pal[k]!; def = CONFIG.Materials[m]; base = this.palSlotSkin[k] }
-            const cracked = h < def.hp * this.hpMul * CONFIG.CRACK_RATIO
+            const cracked = h < def.hp * this.hpMul * this.towerHpMul * CONFIG.CRACK_RATIO
             let tone = (b & 3) + 1
             const nt = def.tones.length
             if (tone > nt) tone = (tone - 1) % nt + 1
