@@ -1,6 +1,6 @@
 // 程序模型（game/art 的 ModelNode / BuiltMesh / FxInst）→ 合批网格（纯计算，不 import 'cc'）。
-//   - BuiltMesh：原版每个材质一段子几何；这里明暗烘进顶点色以后，同一种混合方式（不透明 / 半透明 / 叠加）的段合成一份，
-//     一个网格节点最多三次绘制。
+//   - BuiltMesh：原版每个材质一段子几何；材质参数写进顶点属性以后（light.ts），同一种混合方式（不透明 / 半透明 / 叠加）的段合成一份，
+//     一个网格节点最多三次绘制。光照在 shader 里按世界法线算，网格不分朝向。
 //   - 内置模型零件（Mat.Part）：按（模型、材质）缓存一份局部网格。
 //   - 节点树的局部变换（原版左手系）→ Cocos：位置 z 取反、四元数 (w, x, y, z) → (w, -x, -y, z)。
 //   - flattenModel：整棵树摊成世界坐标合成几份（不动的模型、测试用）。
@@ -14,7 +14,7 @@ import { GeoBuilder, MergedGeo, quatMul, eulerQuat, SrcGeo, Xform } from './merg
 import { primGeo } from './prims'
 
 const shadeCache = new Map<string, ShadeMat>()
-/** 程序模型材质 → 烘焙参数（按原版缓存键缓存） */
+/** 程序模型材质 → 光照参数（按原版缓存键缓存） */
 export function shadeOfArt(m: MatSpec): ShadeMat {
   let s = shadeCache.get(m.key)
   if (!s) { s = fromArtMat(m); shadeCache.set(m.key, s) }
@@ -37,14 +37,13 @@ export function modelGeo(model: string, layer?: string): SrcGeo {
 /** 往按混合方式分的几份缓冲里加一份（每份满了开新的） */
 export class BlendBuilders {
   readonly lists: Record<BlendMode, GeoBuilder[]> = { opaque: [], alpha: [], add: [] }
-  /** shadeQ：只给明暗用的朝向（局部网格摆在转过的节点下时） */
-  add(src: SrcGeo, xf: Xform | null, mat: ShadeMat, shadeQ: ArrayLike<number> | null = null) {
+  add(src: SrcGeo, xf: Xform | null, mat: ShadeMat) {
     const l = this.lists[blendOf(mat)]
     let b = l[l.length - 1]
-    if (!b || b.add(src, xf, mat, shadeQ) < 0) {
+    if (!b || b.add(src, xf, mat) < 0) {
       b = new GeoBuilder(false, 256, 384)
       l.push(b)
-      b.add(src, xf, mat, shadeQ)
+      b.add(src, xf, mat)
     }
   }
   finish(): BlendGeo[] {
@@ -57,28 +56,18 @@ export class BlendBuilders {
   }
 }
 
-/** BuiltMesh（局部坐标）→ 按混合方式合好的几份；shadeQ = 节点建好时在世界里的朝向（明暗按它烘） */
-export function builtMeshGeos(m: BuiltMesh, xf: Xform | null = null, shadeQ: ArrayLike<number> | null = null): BlendGeo[] {
+/** BuiltMesh（局部坐标）→ 按混合方式合好的几份 */
+export function builtMeshGeos(m: BuiltMesh, xf: Xform | null = null): BlendGeo[] {
   const bb = new BlendBuilders()
-  for (const p of m.parts) bb.add(p, xf, shadeOfArt(p.material), shadeQ)
+  for (const p of m.parts) bb.add(p, xf, shadeOfArt(p.material))
   return bb.finish()
 }
 
 /** 内置模型零件（局部坐标，单位尺寸；缩放由节点给） */
-export function partGeos(model: string, mat: MatSpec, shadeQ: ArrayLike<number> | null = null): BlendGeo[] {
+export function partGeos(model: string, mat: MatSpec): BlendGeo[] {
   const bb = new BlendBuilders()
-  bb.add(modelGeo(model), null, shadeOfArt(mat), shadeQ)
+  bb.add(modelGeo(model), null, shadeOfArt(mat))
   return bb.finish()
-}
-
-/** 明暗朝向的缓存键：四元数量化到 0.02（差不多 2°）；不转 = '' */
-export function shadeKey(q: ArrayLike<number> | null): string {
-  if (!q) return ''
-  const r = (v: number) => Math.round(v * 50)
-  // q 和 -q 是同一个朝向：统一成 w ≥ 0
-  const s = q[0] < 0 ? -1 : 1
-  const k = r(q[0] * s) + ',' + r(q[1] * s) + ',' + r(q[2] * s) + ',' + r(q[3] * s)
-  return k === '50,0,0,0' ? '' : k
 }
 
 /** 节点的本地四元数 [w, x, y, z]（原版） */

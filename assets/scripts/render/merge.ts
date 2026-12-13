@@ -1,10 +1,11 @@
 // 合批（纯计算，不 import 'cc'）：把很多份「原版坐标的网格 + 变换 + 材质」摊成世界（或局部）坐标、换到 Cocos 右手系、
-// 按法线烘好顶点色（sRGB 字节），攒进一份大缓冲。渲染层再把缓冲交给 Cocos 建一个网格 = 一次绘制。
+// 写好顶点属性（法线 + 粗糙度、底色、材质参数，见 light.ts encodeVertex），攒进一份大缓冲。渲染层再把缓冲交给 Cocos 建一个网格 = 一次绘制。
+// 光照在 shader 里按世界法线算（chailou.effect），网格不再按朝向烘明暗：同一份局部网格转到哪都对。
 //
 // 换算（见 coords.ts）：原版左手系 → Cocos：位置 / 法线 z 取反；三角形绕序反过来（a, b, c → a, c, b）；
 // 变换里缩放有奇数个负号时本身就镜像了一次，绕序不用再翻。
 // 一份缓冲最多 65535 个顶点（16 位索引，老手机 WebGL1 也能画）；装不下由 BuilderSet 自动开新的一份。
-import { bakeU8, LightRig, lightRig, ShadeMat, withColor } from './light'
+import { encodeVertex, matBytes, ShadeMat, withColor } from './light'
 
 /** 一份源网格（原版左手系；MeshData / BuiltMesh 的一段 / 内置模型都能直接给） */
 export interface SrcGeo {
@@ -73,13 +74,15 @@ export function quatMat(qw: number, qx: number, qy: number, qz: number, m: numbe
 
 export const MAX_VERTS = 65535
 
-const R = new Array(9), SR = new Array(9)
+const R = new Array(9)
 const cm: ShadeMat = { kind: 'lit', r: 1, g: 1, b: 1, a: 1, spec: 0, metal: 0, rough: 1 }
 
-/** 一份合并缓冲（Cocos 坐标、sRGB 字节顶点色、可选 uv、16 位索引） */
+/** 一份合并缓冲（Cocos 坐标、RGBA8 法线 / 底色 / 材质、可选 uv、16 位索引） */
 export class GeoBuilder {
   pos: Float32Array
   col: Uint8Array
+  nrm: Uint8Array
+  mat: Uint8Array
   uv: Float32Array | null
   idx: Uint16Array
   nv = 0
@@ -90,6 +93,8 @@ export class GeoBuilder {
   constructor(readonly hasUv: boolean, vcap = 1024, icap = 1536) {
     this.pos = new Float32Array(vcap * 3)
     this.col = new Uint8Array(vcap * 4)
+    this.nrm = new Uint8Array(vcap * 4)
+    this.mat = new Uint8Array(vcap * 4)
     this.uv = hasUv ? new Float32Array(vcap * 2) : null
     this.idx = new Uint16Array(icap)
   }
@@ -112,6 +117,8 @@ export class GeoBuilder {
       while (cap < needV) cap *= 2
       const p = new Float32Array(cap * 3); p.set(this.pos.subarray(0, this.nv * 3)); this.pos = p
       const c = new Uint8Array(cap * 4); c.set(this.col.subarray(0, this.nv * 4)); this.col = c
+      const n = new Uint8Array(cap * 4); n.set(this.nrm.subarray(0, this.nv * 4)); this.nrm = n
+      const m = new Uint8Array(cap * 4); m.set(this.mat.subarray(0, this.nv * 4)); this.mat = m
       if (this.uv) { const u = new Float32Array(cap * 2); u.set(this.uv.subarray(0, this.nv * 2)); this.uv = u }
     }
     const needI = this.ni + addI
@@ -123,11 +130,10 @@ export class GeoBuilder {
   }
 
   /**
-   * 追加一份源网格：位置按 xf（原版左手系）变换后换到 Cocos；顶点色按（变换后的）法线烘。
-   * shadeQ：只给明暗用的额外旋转（局部网格摆在转过的节点下时，用节点的朝向烘明暗；[w, x, y, z]，原版左手系）。
+   * 追加一份源网格：位置按 xf（原版左手系）变换后换到 Cocos；法线跟着转（按缩放的逆）、z 取反。
    * 返回追加的顶点数（装不下返回 -1，调用方换一份缓冲）。
    */
-  add(src: SrcGeo, xf: Readonly<Xform> | null, mat: ShadeMat, shadeQ: ArrayLike<number> | null = null, rig: LightRig = lightRig()): number {
+  add(src: SrcGeo, xf: Readonly<Xform> | null, mat: ShadeMat): number {
     const nv = src.vertexCount ?? src.positions.length / 3
     if (nv === 0) return 0
     if (!this.fits(nv)) return -1
@@ -136,23 +142,12 @@ export class GeoBuilder {
     this.reserve(nv, ni)
     const x = xf || IDENTITY_XF
     quatMat(x.qw, x.qx, x.qy, x.qz, R)
-    // 明暗用的旋转 = shadeQ · R
-    if (shadeQ) {
-      quatMat(shadeQ[0], shadeQ[1], shadeQ[2], shadeQ[3], SR)
-      const a = SR, b = R
-      const m = [
-        a[0] * b[0] + a[1] * b[3] + a[2] * b[6], a[0] * b[1] + a[1] * b[4] + a[2] * b[7], a[0] * b[2] + a[1] * b[5] + a[2] * b[8],
-        a[3] * b[0] + a[4] * b[3] + a[5] * b[6], a[3] * b[1] + a[4] * b[4] + a[5] * b[7], a[3] * b[2] + a[4] * b[5] + a[5] * b[8],
-        a[6] * b[0] + a[7] * b[3] + a[8] * b[6], a[6] * b[1] + a[7] * b[4] + a[8] * b[7], a[6] * b[2] + a[7] * b[5] + a[8] * b[8],
-      ]
-      for (let k = 0; k < 9; k++) SR[k] = m[k]
-    } else {
-      for (let k = 0; k < 9; k++) SR[k] = R[k]
-    }
+    const SR = R
     const sx = x.sx, sy = x.sy, sz = x.sz
     const isx = sx !== 0 ? 1 / sx : 0, isy = sy !== 0 ? 1 / sy : 0, isz = sz !== 0 ? 1 / sz : 0
     const P = src.positions, N = src.normals, U = src.uvs, C = src.colors
-    const OP = this.pos, OC = this.col, OU = this.uv
+    const OP = this.pos, OC = this.col, ON = this.nrm, OM = this.mat, OU = this.uv
+    const mb0 = C ? null : matBytes(mat)
     const base = this.nv
     const mn = this.min, mx = this.max
     for (let v = 0; v < nv; v++) {
@@ -173,8 +168,10 @@ export class GeoBuilder {
       let nz = SR[6] * nx0 + SR[7] * ny0 + SR[8] * nz0
       const l = Math.sqrt(nx * nx + ny * ny + nz * nz)
       if (l > 1e-12) { nx /= l; ny /= l; nz /= l }
-      const m = C ? withColor(mat, C[v * 4], C[v * 4 + 1], C[v * 4 + 2], C[v * 4 + 3], cm) : mat
-      bakeU8(OC, (base + v) * 4, m, nx, ny, -nz, rig)
+      if (C) {
+        const m = withColor(mat, C[v * 4], C[v * 4 + 1], C[v * 4 + 2], C[v * 4 + 3], cm)
+        encodeVertex(OC, ON, OM, (base + v) * 4, m, nx, ny, -nz, matBytes(mat))
+      } else encodeVertex(OC, ON, OM, (base + v) * 4, mat, nx, ny, -nz, mb0!)
       if (OU && U) { OU[(base + v) * 2] = U[v * 2]; OU[(base + v) * 2 + 1] = U[v * 2 + 1] }
     }
     // 绕序：z 镜像翻一次；缩放有奇数个负号再翻一次
@@ -203,6 +200,8 @@ export class GeoBuilder {
     return {
       positions: this.pos.slice(0, this.nv * 3),
       colors: this.col.slice(0, this.nv * 4),
+      normals: this.nrm.slice(0, this.nv * 4),
+      mats: this.mat.slice(0, this.nv * 4),
       uvs: this.uv ? this.uv.slice(0, this.nv * 2) : null,
       indices: this.idx.slice(0, this.ni),
       min: [this.min[0], this.min[1], this.min[2]],
@@ -216,6 +215,8 @@ export class GeoBuilder {
     return {
       positions: this.pos.subarray(0, this.nv * 3),
       colors: this.col.subarray(0, this.nv * 4),
+      normals: this.nrm.subarray(0, this.nv * 4),
+      mats: this.mat.subarray(0, this.nv * 4),
       uvs: this.uv ? this.uv.subarray(0, this.nv * 2) : null,
       indices: this.idx.subarray(0, this.ni),
       min: this.min, max: this.max,
@@ -223,10 +224,12 @@ export class GeoBuilder {
   }
 }
 
-/** 合并结果（Cocos 坐标） */
+/** 合并结果（Cocos 坐标）：colors = √底色 + 透明度、normals = 法线 + 粗糙度、mats = 金属度 / 高光 / 自发光 / 种类（都是 RGBA8） */
 export interface MergedGeo {
   positions: Float32Array
   colors: Uint8Array
+  normals: Uint8Array
+  mats: Uint8Array
   uvs: Float32Array | null
   indices: Uint16Array
   min: number[]
@@ -237,7 +240,7 @@ export interface MergedGeo {
 export class BuilderSet {
   readonly buckets = new Map<string, { hasUv: boolean; list: GeoBuilder[] }>()
 
-  add(key: string, hasUv: boolean, src: SrcGeo, xf: Readonly<Xform> | null, mat: ShadeMat, shadeQ: ArrayLike<number> | null = null): void {
+  add(key: string, hasUv: boolean, src: SrcGeo, xf: Readonly<Xform> | null, mat: ShadeMat): void {
     let b = this.buckets.get(key)
     if (!b) { b = { hasUv, list: [] }; this.buckets.set(key, b) }
     let g = b.list[b.list.length - 1]
@@ -245,13 +248,13 @@ export class BuilderSet {
     if (!g || !g.fits(nv)) {
       if (nv > MAX_VERTS) {
         // 一份源网格就超过 65535 顶点：按三角形拆开（很少见：最大的城市包整栋代理）
-        splitAdd(this, key, hasUv, src, xf, mat, shadeQ)
+        splitAdd(this, key, hasUv, src, xf, mat)
         return
       }
       g = new GeoBuilder(hasUv, Math.min(MAX_VERTS, Math.max(1024, nv)))
       b.list.push(g)
     }
-    g.add(src, xf, mat, shadeQ)
+    g.add(src, xf, mat)
   }
 
   /** 每个桶的结果：{ key, geo } */
@@ -272,7 +275,7 @@ export class BuilderSet {
 }
 
 /** 超大的源网格拆成几段（按三角形顺序，每段 ≤ 60000 顶点，顶点重新编号） */
-function splitAdd(set: BuilderSet, key: string, hasUv: boolean, src: SrcGeo, xf: Readonly<Xform> | null, mat: ShadeMat, shadeQ: ArrayLike<number> | null) {
+function splitAdd(set: BuilderSet, key: string, hasUv: boolean, src: SrcGeo, xf: Readonly<Xform> | null, mat: ShadeMat) {
   const nv = src.vertexCount ?? src.positions.length / 3
   const I = src.indices
   const ni = I ? (src.indexCount ?? I.length) : nv
@@ -297,7 +300,7 @@ function splitAdd(set: BuilderSet, key: string, hasUv: boolean, src: SrcGeo, xf:
       }
       t += 3
     }
-    set.add(key, hasUv, { positions: pos, normals: nrm, uvs: src.uvs ? uv : null, colors: src.colors ? col : null, indices: idx }, xf, mat, shadeQ)
+    set.add(key, hasUv, { positions: pos, normals: nrm, uvs: src.uvs ? uv : null, colors: src.colors ? col : null, indices: idx }, xf, mat)
   }
   void nv
 }

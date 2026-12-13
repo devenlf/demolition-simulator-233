@@ -85,13 +85,18 @@ for (const [label, xf] of [
   assert.deepEqual(g.min, [11, 2, -9])
 }
 
-// ---------------------------------------------------------------- 明暗跟着变换转：朝上的面转到朝下就暗
+// ---------------------------------------------------------------- 法线跟着变换转：朝上的面转 180° 朝下（a_normal 的 y 字节）
 {
   const top = { positions: [0, 0.5, 0, 1, 0.5, 0, 0, 0.5, 1], normals: [0, 1, 0, 0, 1, 0, 0, 1, 0], indices: [0, 2, 1] }
   const b1 = new R.GeoBuilder(false), b2 = new R.GeoBuilder(false)
   b1.add(top, null, lit)
   b2.add(top, R.xform(0, 0, 0, R.eulerQuat(180, 0, 0)), lit)
-  assert.ok(b1.finish().colors[0] > b2.finish().colors[0], '朝上比朝下亮')
+  assert.equal(b1.finish().normals[1], 255, '朝上：y = +1')
+  assert.equal(b2.finish().normals[1], 0, '转过来朝下：y = -1')
+  // 原版 z 朝前的法线换到 Cocos 是 -z
+  const b3 = new R.GeoBuilder(false)
+  b3.add({ positions: [0, 0, 0, 1, 0, 0, 0, 1, 0], normals: [0, 0, 1, 0, 0, 1, 0, 0, 1] }, null, lit)
+  assert.equal(b3.finish().normals[2], 0, 'z 取反')
 }
 
 // ---------------------------------------------------------------- 四元数换到 Cocos：(w, x, y, z) → (w, -x, -y, z)

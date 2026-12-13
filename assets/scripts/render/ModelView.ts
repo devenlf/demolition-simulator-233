@@ -4,41 +4,35 @@
 // 逻辑每帧原地改节点树（poseViewModel、开箱动画、粉碎机齿辊……），updateModel 把变换同步过来；
 // 零件换了材质（炸药指示灯亮 / 灭）换网格；新长出来的子节点补建、没了的删掉。
 // 句柄 = 一个「摆放节点」（placeModel 摆整体）+ 下面一棵节点树（updateModel 照逻辑摆）。
+// 明暗在 shader 里按世界法线实时算（手持工具转身、开箱动画、粉碎机齿辊的亮面都跟着变），网格只按来源缓存一份。
+// 投影：世界里的模型（粉碎机、箱子、炸药、道具）投影；挂在镜头上的第一人称手持模型不投影（同原版）。
 import { Mesh, MeshRenderer, Node, Quat, Vec3 } from 'cc'
 import type { BuiltMesh, ModelNode } from '../game/art/meshkit'
 import type { MatSpec } from '../game/art/mat-spec'
-import { getMaterial, meshFromMerged } from './meshes'
-import { builtMeshGeos, nodeQuatArr, partGeos, shadeKey, BlendGeo } from './model-geo'
-import { quatMul } from './merge'
+import { getMaterial, meshFromMerged, setShadowFlags } from './meshes'
+import { builtMeshGeos, nodeQuatArr, partGeos, BlendGeo } from './model-geo'
 
 interface CachedMesh { blend: BlendGeo['blend']; mesh: Mesh }
 
-// 网格按（来源、明暗朝向）缓存：明暗按节点建好时在世界里的朝向烘（粉碎机转 90° 摆，正面照样按朝东烘）
-const builtCache = new WeakMap<BuiltMesh, Map<string, CachedMesh[]>>()
+const builtCache = new WeakMap<BuiltMesh, CachedMesh[]>()
 const partCache = new Map<string, CachedMesh[]>()
 
 function meshesOf(geos: BlendGeo[]): CachedMesh[] {
   return geos.map(g => ({ blend: g.blend, mesh: meshFromMerged(g.geo) }))
 }
 
-function builtMeshes(m: BuiltMesh, q: number[] | null): CachedMesh[] {
-  let byQ = builtCache.get(m)
-  if (!byQ) { byQ = new Map(); builtCache.set(m, byQ) }
-  const k = shadeKey(q)
-  let c = byQ.get(k)
-  if (!c) { c = meshesOf(builtMeshGeos(m, null, k ? q : null)); byQ.set(k, c) }
+function builtMeshes(m: BuiltMesh): CachedMesh[] {
+  let c = builtCache.get(m)
+  if (!c) { c = meshesOf(builtMeshGeos(m)); builtCache.set(m, c) }
   return c
 }
 
-function partMeshes(model: string, mat: MatSpec, q: number[] | null): CachedMesh[] {
-  const sk = shadeKey(q)
-  const k = model + '|' + mat.key + '|' + sk
+function partMeshes(model: string, mat: MatSpec): CachedMesh[] {
+  const k = model + '|' + mat.key
   let c = partCache.get(k)
-  if (!c) { c = meshesOf(partGeos(model, mat, sk ? q : null)); partCache.set(k, c) }
+  if (!c) { c = meshesOf(partGeos(model, mat)); partCache.set(k, c) }
   return c
 }
-
-const QI = [1, 0, 0, 0]
 
 /** 节点树里一个节点对应的 Cocos 节点 */
 interface Bound {
@@ -62,22 +56,21 @@ export class ModelInst {
   visible = true
   stats = { nodes: 0, renderers: 0 }
 
-  constructor(parent: Node, readonly model: ModelNode) {
+  /** cast：投影（第一人称手持模型 false） */
+  constructor(parent: Node, readonly model: ModelNode, readonly cast = true) {
     this.place = new Node('model_' + model.name)
     this.place.setParent(parent)
-    this.bound = this.build(model, this.place, QI)
+    this.bound = this.build(model, this.place)
   }
 
-  /** pq：父节点累计的朝向（原版四元数），明暗按 pq·本节点朝向 烘 */
-  private build(n: ModelNode, parent: Node, pq: number[]): Bound {
+  private build(n: ModelNode, parent: Node): Bound {
     const node = new Node(n.name)
     node.setParent(parent)
     const b: Bound = { node, renderers: [], kids: new Map() }
     this.stats.nodes++
     this.applyXf(n, node)
-    const q = quatMul(pq, nodeQuatArr(n))
-    this.attachMeshes(n, b, q)
-    for (const c of n.children) b.kids.set(c, this.build(c, node, q))
+    this.attachMeshes(n, b)
+    for (const c of n.children) b.kids.set(c, this.build(c, node))
     return b
   }
 
@@ -89,14 +82,14 @@ export class ModelInst {
     node.setScale(n.scale[0], n.scale[1], n.scale[2])
   }
 
-  private attachMeshes(n: ModelNode, b: Bound, q: number[]) {
+  private attachMeshes(n: ModelNode, b: Bound) {
     const partKey = n.part ? n.part.model + '|' + n.part.material.key : undefined
     if (b.mesh === n.mesh && b.partKey === partKey && (b.renderers.length > 0 || (!n.mesh && !n.part))) return
     b.mesh = n.mesh
     b.partKey = partKey
     const list: CachedMesh[] = []
-    if (n.mesh) list.push(...builtMeshes(n.mesh, q))
-    if (n.part) list.push(...partMeshes(n.part.model, n.part.material, q))
+    if (n.mesh) list.push(...builtMeshes(n.mesh))
+    if (n.part) list.push(...partMeshes(n.part.model, n.part.material))
     // 份数和混合方式都没变（炸药指示灯亮 / 灭这种只换颜色）：直接换网格，不重建节点
     if (list.length === b.renderers.length && list.every((cm, i) => b.renderers[i].node.name === '#' + cm.blend)) {
       list.forEach((cm, i) => { b.renderers[i].mesh = cm.mesh })
@@ -111,8 +104,7 @@ export class ModelInst {
       const r = c.addComponent(MeshRenderer)
       r.mesh = cm.mesh
       r.material = getMaterial(cm.blend)
-      r.shadowCastingMode = 0
-      r.receiveShadow = 0
+      setShadowFlags(r, this.cast && cm.blend === 'opaque', true)
       b.renderers.push(r)
       this.stats.renderers++
     }
@@ -120,24 +112,22 @@ export class ModelInst {
 
   /** 节点树原地改过之后同步（变换、换材质、增删子节点） */
   update(n: ModelNode = this.model) {
-    this.sync(n, this.bound, QI)
+    this.sync(n, this.bound)
   }
 
-  private sync(n: ModelNode, b: Bound, pq: number[]) {
+  private sync(n: ModelNode, b: Bound) {
     this.applyXf(n, b.node)
     const changed = b.mesh !== n.mesh || (n.part ? n.part.model + '|' + n.part.material.key : undefined) !== b.partKey
     const kids = n.children
     const kidsChanged = kids.length !== b.kids.size || kids.some(c => !b.kids.has(c))
-    // 朝向只在要（重）建网格 / 子节点时才算
-    const q = changed || kidsChanged || kids.length ? quatMul(pq, nodeQuatArr(n)) : pq
-    if (changed) this.attachMeshes(n, b, q)
+    if (changed) this.attachMeshes(n, b)
     if (kidsChanged) {
       // 子节点变了：删掉没了的、补建新的
       const keep = new Set(kids)
       for (const [mn, kb] of b.kids) if (!keep.has(mn)) { kb.node.destroy(); b.kids.delete(mn) }
-      for (const c of kids) if (!b.kids.has(c)) b.kids.set(c, this.build(c, b.node, q))
+      for (const c of kids) if (!b.kids.has(c)) b.kids.set(c, this.build(c, b.node))
     }
-    for (const c of kids) this.sync(c, b.kids.get(c)!, q)
+    for (const c of kids) this.sync(c, b.kids.get(c)!)
   }
 
   /** 摆整体（原版坐标、四元数 (w, x, y, z)、缩放） */

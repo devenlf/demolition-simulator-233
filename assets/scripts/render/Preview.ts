@@ -4,8 +4,9 @@
 //   ?preview=train                   新手训练场（练习墙、砖柱门架、岗亭、水泥墩、小仓库、开箱区、炸药红叉）
 //   ?preview=models&item=hammer_fp   程序模型：<工具>_fp 第一人称（18 把）、grinder、crates、blast、vac_fx_1..3、vac_fx_side、
 //                                    ad_plasma_beam、ad_pulse_flash、ad_projectiles（会动：粉碎机齿辊、开箱动画、旋风、弹道）
-//   公共参数：cam=x,y,z,pitch,yaw[,fov]（原版坐标）、night=1、fire=1（第一人称按住出手）、hud=0（不显示统计）
-// 页面上挂 globalThis.__preview：setCam / lookAt / perf(帧数) / stats() / relight(光照参数) / show(item) / ready，
+//   公共参数：cam=x,y,z,pitch,yaw[,fov]（原版坐标）、night=1、fire=1（第一人称按住出手）、hud=0（不显示统计）、
+//            quality=low|mid|high（画质，默认 high）、light=<json>（look.ts Look 的部分字段，调参）
+// 页面上挂 globalThis.__preview：setCam / lookAt / perf(帧数) / stats() / relight(光照参数) / quality(画质) / show(item) / ready，
 // tools/render-preview/shots.mjs 用它摆相机、截图、量帧率。
 import { Director, ResolutionPolicy, director, view } from 'cc'
 import type { World } from './World'
@@ -32,7 +33,7 @@ import { AdWeaponFx, buildBurst, buildProjectile } from '../game/art/ad-weapon-f
 import { POSES, Tools, VIEW_FIT } from '../game/tools'
 import { makeDistrictHost } from './district-host'
 import { sceneAssetNames } from './scene-build'
-import { cloneRig, LIGHT_DAY, LIGHT_NIGHT, LightRig } from './light'
+import { cloneLook, LOOK_DAY, LOOK_NIGHT, Look, QualityName } from './look'
 import type { CameraPose } from '../game/player'
 
 const MAT_HOUSE = {
@@ -62,7 +63,8 @@ interface PreviewApi {
   lookAt(eye: number[], target: number[], fov?: number): void
   perf(frames?: number): Promise<any>
   stats(): any
-  relight(patch: Partial<LightRig> | null): Promise<number>
+  relight(patch: Partial<Look> | null): Promise<number>
+  quality(q: QualityName): void
   show(item: string): Promise<void>
   items: string[]
   world: World
@@ -118,19 +120,21 @@ export async function runPreview(world: World, params: Record<string, string>) {
     },
     stats: () => world.stats(),
     relight: async () => 0,
+    quality: (q: QualityName) => world.setQuality(q),
     show: async () => {},
   }
   ;(globalThis as any).__preview = api
   hud(world, params.hud !== '0')
 
-  // 光照覆盖（调参）：light=<json>（LightRig 的部分字段）
-  let rigPatch: Partial<LightRig> | null = null
+  if (params.quality === 'low' || params.quality === 'mid' || params.quality === 'high') world.setQuality(params.quality)
+  // 光照覆盖（调参）：light=<json>（Look 的部分字段）
+  let rigPatch: Partial<Look> | null = null
   if (params.light) { try { rigPatch = JSON.parse(params.light) } catch { /* 忽略 */ } }
   const applyLight = (night: boolean) => {
-    const rig = cloneRig(night ? LIGHT_NIGHT : LIGHT_DAY)
-    if (rigPatch) Object.assign(rig, rigPatch)
+    const look = cloneLook(night ? LOOK_NIGHT : LOOK_DAY)
+    if (rigPatch) Object.assign(look, rigPatch)
     world.night = night
-    world.applyLight(rig, true)
+    world.applyLook(look)
   }
 
   let rebuild: (() => Promise<void>) | null = null

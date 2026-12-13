@@ -1,18 +1,18 @@
 // 拆除区光墙的显示（≈ 原版 Game/LightWall.lua 的 LightWall.Build 建节点那一段；几何在 game/light-wall.ts 算好）：
 //   · 墙：w.mesh 的 9 段（8 层下深上浅 + 贴地亮线）。材质照原版是「半透明 + 自发光」（mat-spec.ts emissiveAlpha），
-//     走和 addBuiltMesh 一样的路子：明暗 + 自发光烘进顶点色，按混合方式合成一份，用共享的半透明材质
-//     （不受光、不写深度、不投影不收影）。两面的三角形几何里都有，所以用默认的剔背面。
+//     走和 addBuiltMesh 一样的路子：底色 / 自发光倍数写进顶点属性，按混合方式合成一份，用共享的半透明材质
+//     （受光 + 自发光、不写深度、不投影）。两面的三角形几何里都有，所以用默认的剔背面。
 //   · 字「拆除区」：233 没有 Text3D，字画在画布上做贴图（白字、深青描边，见 lightwall-text.ts），每个字一块面片，
 //     每帧在 World.sync 里绕竖轴转向镜头（≈ FC_LOOKAT_Y）。所有字共用一张贴图、一块面片网格、一个材质（整局只建一次，不随光墙删）。
 //     字的材质：不受光、半透明混合、不写深度（同原版 Text3D：字边是抗锯齿的半透明，用透明度裁切会有锯齿）；
-//     不跟夜班压暗（原版 Text3D 不受光，夜里也是亮的），照样有雾。
+//     不跟夜班变暗（原版 Text3D 不受光，夜里也是亮的），照样有雾；高 / 中画质和别的东西一样过 ACES。
 //   · 一圈光墙（墙 + 字）挂在一个节点下，句柄由 World.addLightWall 登记进 SceneView：setVisible / remove /
 //     setGroupVisible('lightwall') / removeGroup('lightwall') 都对它有效；remove 时释放墙的网格。
 import { Material, Mesh, MeshRenderer, Node, Quat, Texture2D, Vec3, utils } from 'cc'
 import type { LightWallGeom } from '../game/light-wall'
 import { LIGHT_WALL, LIGHT_WALL_TEXT } from '../game/light-wall'
 import { flattenModel } from './model-geo'
-import { getMaterial, loadRenderRes, meshFromMerged, RenderRes } from './meshes'
+import { getMaterial, loadRenderRes, meshFromMerged, RenderRes, setShadowFlags, simpleTexMaterial } from './meshes'
 import { cssColor, faceCameraYawDeg, strokeLineWidth, TEXT_CANVAS, TEXT_FONT, textQuad } from './lightwall-text'
 
 const D2R = Math.PI / 180
@@ -20,7 +20,7 @@ const q = new Quat()
 
 // ---------------------------------------------------------------- 字的共享资源（贴图、面片、材质）
 
-interface TextRes { tex: Texture2D; mesh: Mesh; mat: Material; custom: boolean }
+interface TextRes { tex: Texture2D; mesh: Mesh; mat: Material | null; custom: boolean }
 let textRes_: TextRes | null | undefined
 let warned_ = false
 
@@ -39,13 +39,9 @@ function makeCanvas(w: number, h: number): HTMLCanvasElement | null {
 }
 
 function initTextMat(r: TextRes) {
-  const custom = !!RenderRes.effect
-  // 技术 1 = 半透明（自己的 effect 和 builtin-unlit 顺序一样：不写深度、src_alpha 混合）；不要顶点色、不要夜班头灯
-  const defines = { USE_TEXTURE: true, USE_VERTEX_COLOR: false }
-  if (custom) r.mat.initialize({ effectAsset: RenderRes.effect!, technique: 1, defines })
-  else r.mat.initialize({ effectName: 'builtin-unlit', technique: 1, defines })
-  r.mat.setProperty('mainTexture', r.tex)
-  r.custom = custom
+  // 共享材质表里的「面片」材质（chailou.effect CHAILOU_SIMPLE：mainColor × 贴图、半透明、不受光；跟着画质换 define）
+  r.mat = simpleTexMaterial(r.tex)
+  r.custom = !!RenderRes.effect
 }
 
 /** 画一次「拆除区」贴图、建面片和材质（拿不到画布返回 null：只画墙、不画字） */
@@ -86,10 +82,10 @@ function textRes(): TextRes | null {
     positions: g.positions, normals: g.normals, uvs: g.uvs, indices: g.indices,
     minPos: new Vec3(-g.w / 2, -g.h / 2, 0), maxPos: new Vec3(g.w / 2, g.h / 2, 0),
   })
-  const r: TextRes = { tex, mesh, mat: new Material(), custom: false }
+  const r: TextRes = { tex, mesh, mat: null, custom: false }
   initTextMat(r)
-  // effect 还没读到（一般不会：主循环 preload 时已经等过）：读到后换成自己的 effect（和 meshes.ts 的共享材质一样处理）
-  if (!r.custom) void loadRenderRes().then(() => { if (RenderRes.effect && !r.custom) initTextMat(r) })
+  // effect 还没读到也没关系：共享材质表读到 effect 后会自己换（meshes.ts loadRenderRes）
+  void loadRenderRes()
   textRes_ = r
   return r
 }
@@ -117,8 +113,7 @@ export class LightWallView {
       const r = c.addComponent(MeshRenderer)
       r.mesh = m
       r.material = getMaterial(bg.blend)
-      r.shadowCastingMode = 0
-      r.receiveShadow = 0
+      setShadowFlags(r, false, false)
     }
     // 字：每个一块面片（共用网格 / 材质），位置 = 字中心
     const tr = g.texts.length > 0 ? textRes() : null
@@ -129,9 +124,8 @@ export class LightWallView {
         t.setPosition(p[0], p[1], -p[2])
         const r = t.addComponent(MeshRenderer)
         r.mesh = tr.mesh
-        r.material = tr.mat
-        r.shadowCastingMode = 0
-        r.receiveShadow = 0
+        r.material = simpleTexMaterial(tr.tex)   // 换过画质的话是新的那个
+        setShadowFlags(r, false, false)
         this.texts.push({ node: t, x: p[0], z: p[2], yaw: NaN })
       }
     }
