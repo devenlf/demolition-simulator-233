@@ -74,6 +74,12 @@ export interface UiView {
   training?: TrainingView | null
   /** 手机触控面板（TouchPad.SetStatus + 存档里的布局） */
   pad: PadView
+  /** 爬塔整备面板（原版 2bf27d7 TowerPanel「爬塔整备」）；null 不开 */
+  towerPrep?: TowerPrepView | null
+  /** 爬塔通关 / 失败 / 巨锤引导 / 工地三选一卡（TowerCards；控件状态照原版逐个给）；null 都不开 */
+  towerCards?: TowerCardsView | null
+  /** 爬塔「搬运中…」遮罩（≈ Hud.SetLoading：全屏暗色 + 金边面板，拦点击）；null 收起 */
+  towerLoading?: string | null
 }
 
 export interface ToastView {
@@ -157,6 +163,138 @@ export interface HudView {
   labels: WorldLabelView[]
   /** 性能面板文字（测试期）；null 隐藏 */
   perf?: string | null
+  /**
+   * 爬塔局内（原版 2bf27d7 Hud info.tower）：合同条换成「第N层 · mm:ss · d%/100%」一行 + 词缀小字；渣土袋、耗材行藏起来；
+   * 右上「升级」换成「整备」、多一个「首页」，方块收窄到 50。null = 合同模式
+   */
+  tower?: TowerHudView | null
+}
+
+/** 爬塔局内顶栏（≈ Hud.lua 第 2992–3045 行 UpdateContract 的爬塔分支；拼法在 game/tower/tower-hud.ts） */
+export interface TowerHudView {
+  /** 顶栏有没有（合同没在干活时没有，同原版 cinfo = nil） */
+  bar: {
+    /** 「第3层 · 01:15 · 42%/100%」或「第3层·前往目标」 */
+    line: string
+    /** 进度条 0..1、达标变绿 */
+    value: number
+    ok: boolean
+    /** 验收线刻度 0..1（≥0.955 画在最右 = 100%） */
+    marker: number
+    /** 剩 ≤30 秒：橙字 + 每秒脉动放大 */
+    urgent: boolean
+    pulse: number
+    /** 下一行词缀 / 特殊层短标签（≤10 字）；空不显示；ok 绿 / 否则橙 */
+    special?: string | null
+    specialOk?: boolean
+  } | null
+  /** 右上「超武」方块（M2 才有超武面板；这一版不出） */
+  superTile?: boolean
+}
+
+// ============================================================================ 爬塔（原版 2bf27d7 TowerPanel / TowerCards）
+
+/** 一个按钮的样子（原版 Theme.Button / AdButton 的可变属性） */
+export interface TowerBtnView {
+  text: string
+  visible?: boolean
+  disabled?: boolean
+  /** primary / secondary / accent / ghost（Theme.SetKind） */
+  kind?: string | null
+}
+
+/** 整备面板武器页一行（≈ TowerPanel buildWeaponRow + refreshWeaponRow） */
+export interface TowerWeaponRowView {
+  id: string
+  name: string
+  /** 名字后面那一小段（「Lv.1/30 · 伤害1.50×」「第3层已解锁」「第8层解锁」…）和颜色（good 绿 / yellow / orange） */
+  lv: string
+  lvColor: 'good' | 'yellow' | 'orange'
+  desc: string
+  /** 绿色小字（「下级 1.68× · 范围1.18×」「售价 6,570 金币」…） */
+  stat: string
+  pin: TowerBtnView
+  /** 免费升（有免费次数时） */
+  free: TowerBtnView
+  up: TowerBtnView
+  /** 装备 / 使用中 / 买 X / 需 X / 未解锁 */
+  act: TowerBtnView
+  /** 看视频解锁（超级武器 / 巨锤；不支持激励视频时不出） */
+  watch: TowerBtnView
+  /** 正在用：黄边 */
+  equipped: boolean
+}
+
+/** 整备面板技能页一行（≈ TowerPanel buildSkillsTab + Refresh 技能页） */
+export interface TowerSkillRowView {
+  id: string
+  name: string
+  lv: string
+  lvColor: 'good' | 'yellow'
+  /** 「当前：… → 下级：…」 */
+  eff: string
+  desc: string
+  free: TowerBtnView
+  up: TowerBtnView
+}
+
+export interface TowerPrepView {
+  /** 打开时 +1（界面复位页签、滚动） */
+  openSeq: number
+  /** 数据变了 +1（只在变了时重排） */
+  rev: number
+  tab: 'weapons' | 'skills'
+  /** 爬塔钱包 */
+  coins: number
+  /** 「第13层 · 最高12 · 免费升×0（今日剩6/6）」 */
+  summary: string
+  /** 「本层词缀：… | 本段增益：…」 */
+  buffLine: string
+  /** 底栏「携带 4/9 把 · 城中村」 */
+  pinSummary: string
+  /** 「开始第 13 层」 */
+  startText: string
+  /** 战前助推栏（失败 ≥1 次）：label 那句话、frenzy「30秒狂暴」按钮、trial「试用X」按钮（null 不出）；整栏 null 不出 */
+  overdrive: { label: string; frenzy: boolean; trial: string | null } | null
+  weapons: TowerWeaponRowView[]
+  skills: TowerSkillRowView[]
+  /** 底栏「超武」（M2 才有超武面板；这一版不出） */
+  superBtn?: boolean
+}
+
+/** TowerCards 的一个控件（game/tower/tower-cards.ts Widget；隐藏的控件文字不清，同原版） */
+export interface TowerWidgetView {
+  text: string
+  visible: boolean
+  disabled: boolean
+  loading: boolean
+  color: string | null
+  kind: string | null
+  count: [number, number] | null
+}
+
+/** 通关 / 失败 / 巨锤引导 / 三选一四张卡（原版 TowerCards.lua；同一时间只开一张） */
+export interface TowerCardsView {
+  rev: number
+  winOpen: boolean
+  failOpen: boolean
+  starterOpen: boolean
+  buffOpen: boolean
+  win: Record<'headline' | 'earned' | 'bossFreeBadge' | 'starterBtn' | 'weaponBtn' | 'doubleBtn' | 'adStrip' | 'freeUpBtn' | 'adHint' | 'note' | 'buffBtn' | 'nextBtn' | 'prepBtn' | 'homeBtn', TowerWidgetView>
+  fail: Record<'headline' | 'info' | 'weakenLabel' | 'weakenBox' | 'reviveBtn' | 'frenzyBtn' | 'trialBtn' | 'adHint' | 'odBox' | 'retryBtn' | 'prepBtn', TowerWidgetView>
+  starter: Record<'title' | 'desc' | 'watchBtn' | 'adHint' | 'goBtn', TowerWidgetView>
+  buff: {
+    sub: TowerWidgetView
+    cards: { id: string | null; card: TowerWidgetView; title: TowerWidgetView; tag: TowerWidgetView; desc: TowerWidgetView; btn: TowerWidgetView }[]
+    replaceTitle: TowerWidgetView
+    replaceBtns: TowerWidgetView[]
+    replaceBox: TowerWidgetView
+    statusLabel: TowerWidgetView
+    rerollBtn: TowerWidgetView
+    skipBtn: TowerWidgetView
+  }
+  /** 不支持激励视频（233 版：卡上所有看视频按钮不出，同原版规则不给替代） */
+  noAds?: boolean
 }
 
 export interface ToolSlotView {
@@ -327,6 +465,11 @@ export interface HomeView {
    * 两个按钮回调 onHomeTutorialAnswer(false / true)
    */
   askTutorial?: boolean
+  /**
+   * 第二按钮「无限爬塔」（原版 2bf27d7 Home.lua home_tower：橙色 236×76，在黄色合同主按钮右边）的小字：
+   * 「第 N 层 · 最高 M 层」/「从第 N 层开拆」/「从第 1 层开拆」；不给 = 不出（老界面）
+   */
+  tower?: { sub: string } | null
 }
 
 // ============================================================================ 合同书（Hud.ShowBrief）
@@ -396,6 +539,7 @@ export interface BriefView {
   /** 233 版：当前环境不支持激励视频（合同书上不写「广告免费领」之类的说法） */
   noAds?: boolean
 }
+
 
 // ============================================================================ 验收单（Hud.ShowResult）
 
@@ -775,6 +919,8 @@ export interface RecordsView {
   totalStars: number
   /** 累计：通关次数（Records.totalClears）、净赚（State.wealth）、拆掉格数（State.stats.cells）、来干活天数（Records.data.days） */
   totals: { clears: number; net: number; cells?: number; days?: number }
+  /** 爬塔最高层（233 版：原版 cl_tower 云排行榜换成本机成绩，Records.data.tower）；不给 = 不出这一栏 */
+  tower?: { best: number; at: number | null } | null
   /** 按章分组的每一单 */
   chapters: { name: string; contracts: RecordContractView[] }[]
   /** 最近战绩（新 → 旧，≤ 20 条） */
@@ -889,6 +1035,8 @@ export interface UiCallbacks {
   onHomeDaily(): void
   /** 「要不要开始新手教程」：false「先不用，直接开工」/ true「开始新手教程」（都记成问过；要 → 进训练场）≈ Home.AnswerTutorial */
   onHomeTutorialAnswer(yes: boolean): void
+  /** 「无限爬塔」：第一次进塔直接开打第 1 层，之后先到整备（≈ Home.PressTower → Tower.EnterFromHome） */
+  onHomeTower?(): void
   /** 右上「免广告卡」小入口：打开 'iap' 弹窗（233 版） */
   onIapOpen?(): void
   /** 购买弹窗里的「¥4.9 购买」/「重试保存权益」（233 版；关闭走 onPopupClose('iap')） */
@@ -914,6 +1062,19 @@ export interface UiCallbacks {
   onPendDrop(key: string): void
   /** 奇点炮 */
   onUltimate(): void
+  /** 爬塔右上「整备」（≈ Hud cb.onTowerPrep → Tower.OpenPrep） */
+  onTowerPrep?(): void
+
+  // ---- 爬塔整备面板（≈ TowerPanel 各按钮）
+  /** 页签 weapons / skills */
+  onTowerPrepTab?(tab: 'weapons' | 'skills'): void
+  /**
+   * 武器行 / 技能行 / 底栏的按钮：pin 携带、free 免费升、up 升级、act 装备 / 买、watch 看视频解锁（武器行）；
+   * skillFree / skillUp（技能行）；frenzy / trial 战前助推；start 开始第 N 层；home 回首页；close ✕
+   */
+  onTowerPrepAction?(action: string, id?: string): void
+  /** 通关 / 失败 / 引导 / 三选一卡上的按钮（action = TowerCards.act 的名字：winNext、failRetry、buffCard …；arg = 卡 / 槽位下标） */
+  onTowerCard?(action: string, arg?: number): void
   /** 合同条「收工结算」 */
   onSettle(): void
   /** 合同条收起 / 展开（记进 Prefs.hudMini） */

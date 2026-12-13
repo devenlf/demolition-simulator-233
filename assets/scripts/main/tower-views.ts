@@ -1,0 +1,262 @@
+// 爬塔界面的视图构建器（原版 2bf27d7 TowerPanel.lua Refresh / refreshWeaponRow、Home.lua 第 336–344 行、Hud.lua UpdateContract
+// 爬塔分支、Hud.ToolbarIds 爬塔分支里「拼数据」的那一半），返回 ui/view.ts 的类型。不 import 'cc'、不碰 DOM、不改游戏状态。
+// 233 版：不支持激励视频时（AdService.adsSupported() 为假）所有看视频按钮不出（用户 2026-12-13 定：同原版规则、不给替代）。
+import type { TowerCardsView, TowerHudView, TowerPrepView, TowerSkillRowView, TowerWeaponRowView, ToolSlotView } from '../ui/view'
+import { AdService } from '../game/ads'
+import { Contract } from '../game/contract'
+import { formatNum } from '../game/hooks'
+import { State } from '../game/state'
+import { Tower } from '../game/tower/tower'
+import { TowerSave } from '../game/tower/tower-save'
+import { TowerTune, WeaponMetaDef } from '../game/tower/tower-tune'
+import { TowerWeapons } from '../game/tower/tower-weapons'
+import { TowerBuffs } from '../game/tower/tower-buffs'
+import { TowerCards } from '../game/tower/tower-cards'
+import { towerHudInfo, towerHudLine } from '../game/tower/tower-hud'
+
+const fmt = formatNum
+const MAX_SLOTS = 9
+
+/** 工具栏 / 整备上的短名（≈ Hud.lua 第 223 行 SHORT_TOOL 的 tower_hammer = 「破城巨锤」+ TowerTune.WeaponShortName） */
+export function towerShortName(id: string): string {
+  if (id === 'tower_hammer') return '破城巨锤'
+  const s = TowerTune.weaponShortName(id)
+  return s && s !== id ? s : (State.toolDef(id)?.name ?? id)
+}
+
+// ============================================================================ 首页「无限爬塔」
+/** 第二按钮小字 ≈ Home.lua 第 336–344 行 Home.Refresh */
+export function homeTowerSub(): string {
+  const best = Tower.best()
+  const f = Tower.floor()
+  if (best > 0) return `第 ${f} 层 · 最高 ${best} 层`
+  if (!Tower.isFirstEntry()) return `从第 ${f} 层开拆`
+  return '从第 1 层开拆'
+}
+
+// ============================================================================ 工具栏
+/** ≈ Hud.ToolbarIds 爬塔分支（第 385–403 行）：Tower.ToolbarIds（勾选携带 + 本层试用，最多 9 格）+ 允许炸药时加一格 */
+export function towerToolbarIds(allowBlast: boolean): string[] {
+  const out: string[] = []
+  const seen: Record<string, boolean> = {}
+  for (const id of Tower.toolbarIds()) {
+    if (out.length < MAX_SLOTS && !seen[id]) { out.push(id); seen[id] = true }
+  }
+  if (allowBlast && !seen.dynamite) {
+    if (out.length < MAX_SLOTS) out.push('dynamite')
+    else out[MAX_SLOTS - 1] = 'dynamite'
+  }
+  return out
+}
+
+/** ≈ Hud.Update 工具栏爬塔分支（第 2015–2023 行）：能拿 = Tower.CanEquip（炸药看许可），不标价格、没有试用橙边 */
+export function towerToolbarView(curTool: string, allowBlast: boolean): ToolSlotView[] {
+  const out: ToolSlotView[] = []
+  for (const id of towerToolbarIds(allowBlast)) {
+    const def = State.toolDef(id)
+    if (!def) continue
+    const usable = (def.blastOnly === true && allowBlast) || Tower.canEquip(id)
+    const active = usable && curTool === id
+    out.push({ id, name: towerShortName(id), state: active ? 'active' : usable ? 'usable' : 'locked', price: null, canBuy: false, trial: false })
+  }
+  return out
+}
+
+// ============================================================================ 局内顶栏
+/** ≈ main.lua 第 6033–6047 行 cinfo + Hud.lua 第 2992–3045 行（拼法在 tower-hud.ts） */
+export function towerHudView(): TowerHudView {
+  const info = towerHudInfo(Contract)
+  if (!info) return { bar: null, superTile: false }
+  const l = towerHudLine(info)
+  return {
+    bar: { line: l.line, value: l.bar, ok: l.barOk, marker: l.marker, urgent: l.urgent, pulse: l.pulse, special: info.special, specialOk: info.specialOk },
+    superTile: false,
+  }
+}
+
+// ============================================================================ 整备面板
+/** ≈ TowerPanel.lua currentEvoHint */
+function currentEvoHint(id: string, lv: number): string {
+  const list = TowerWeapons.evoDescs(id)
+  if (!list || list.length === 0) return ''
+  const unlocked = Math.floor((lv || 1) / 10)
+  if (unlocked <= 0) return list[0]
+  if (unlocked >= list.length) return '全强化已激活'
+  return list[unlocked]
+}
+
+/** ≈ formatSkillCdSec */
+function formatSkillCdSec(cd: number): string {
+  if (Math.abs(cd - Math.floor(cd + 0.5)) < 0.05) return `${Math.floor(cd + 0.5)} 秒`
+  return `${cd.toFixed(1)} 秒`
+}
+
+const f2 = (v: number) => v.toFixed(2)
+
+/** 一行武器 ≈ TowerPanel.lua 第 476–628 行 refreshWeaponRow */
+export function towerWeaponRow(meta: WeaponMetaDef, eq: string, freeUps: number): TowerWeaponRowView {
+  const id = meta.id
+  const d = TowerSave.data
+  const def = State.toolDef(id) as any
+  const isHammer = id === 'tower_hammer'
+  const isSuperAd = meta.kind === 'ad' && !isHammer
+  const owned = TowerSave.hasWeapon(id)
+  const pinned = TowerSave.isPinned(id)
+  const lv = TowerSave.weaponLevel(id)
+  const starter = d.starter ?? 0
+  const stEff = isHammer ? Math.max(1, starter) : starter
+  const tune = TowerTune.weaponTune(id, stEff)
+  const noAds = !AdService.adsSupported()
+  const row: TowerWeaponRowView = {
+    id, name: meta.name, lv: '', lvColor: 'yellow', desc: meta.desc || (def && def.desc) || '', stat: '',
+    pin: { text: '携带', visible: false, kind: 'secondary' }, free: { text: '免费升', visible: false, kind: 'accent' },
+    up: { text: '升级', visible: false, kind: 'primary' }, act: { text: '装备', visible: true, kind: 'primary' },
+    watch: { text: '看视频解锁', visible: false }, equipped: false,
+  }
+  let cdStr: string | undefined
+  if (def && def.skill) cdStr = formatSkillCdSec(TowerWeapons.skillCooldown(def, owned ? lv : 1) * (tune.ultCdMul || 1.0))
+  let baseDesc = row.desc
+  if (cdStr && baseDesc !== '') baseDesc = baseDesc.replace(/\d+\.?\d*\s*秒\s*CD/g, cdStr + ' CD')
+
+  if (owned) {
+    const [dmgMul, radMul] = TowerTune.weaponPanelStats(id, lv, stEff)
+    const cost = TowerTune.weaponUpCost(id, lv)
+    const maxed = lv >= TowerTune.WEAPON_LV_MAX || cost == null
+    const canCoinUp = !maxed && (d.coins ?? 0) >= (cost ?? Infinity)
+    const implemented = State.toolDef(id) != null
+    row.lv = isHammer
+      ? `${Math.max(1, starter)}段 · Lv.${lv}/${TowerTune.WEAPON_LV_MAX} · ${f2(dmgMul)}×`
+      : `Lv.${lv}/${TowerTune.WEAPON_LV_MAX} · 伤害${f2(dmgMul)}×`
+    row.lvColor = 'good'
+    const evoTip = currentEvoHint(id, lv)
+    if (!implemented) row.stat = '敬请期待实装'
+    else if (!maxed) {
+      const [nd, nr] = TowerTune.weaponPanelStats(id, lv + 1, stEff)
+      row.stat = `下级 ${f2(nd)}× · 范围${f2(nr)}×`
+    } else row.stat = `已满级 · 伤害${f2(dmgMul)}× · 范围${f2(radMul)}×`
+    row.desc = evoTip !== '' ? (cdStr ? `${evoTip} · 技能 ${cdStr}CD` : evoTip) : baseDesc
+    row.pin = { text: pinned ? '✓携带' : '携带', visible: implemented, kind: pinned ? 'accent' : 'secondary' }
+    row.up = { text: maxed ? '已满级' : '升 ' + fmt(cost!), visible: implemented, disabled: !implemented || maxed || !canCoinUp, kind: canCoinUp ? 'primary' : 'secondary' }
+    row.free = { text: '免费升', visible: implemented && !maxed && freeUps > 0, kind: 'accent' }
+    if (!implemented) row.act = { text: '已解锁', visible: true, disabled: true, kind: 'secondary' }
+    else row.act = { text: eq === id ? '使用中' : '装备', visible: true, disabled: eq === id, kind: eq === id ? 'secondary' : 'primary' }
+    row.equipped = eq === id && implemented
+    return row
+  }
+
+  row.desc = baseDesc
+  if (isHammer) {
+    row.lv = `进度 ${starter}/3`
+    row.lvColor = 'orange'
+    row.stat = noAds ? '第 1 层免费试用' : '第 1 层免费试用 · 看 1 次视频即可永久保留'
+    row.act = { text: '装备', visible: false }
+    row.watch = { text: '保留(1/3)', visible: !noAds }
+  } else if (isSuperAd) {
+    const [unlocked, req] = Tower.isSuperWeaponUnlocked(id)
+    if (unlocked) {
+      row.lv = `第${req}层首领已击破`
+      row.lvColor = 'yellow'
+      row.stat = noAds ? '' : '可看视频免费永久解锁'
+      row.act = { text: '装备', visible: false }
+      row.watch = { text: '视频解锁', visible: !noAds }
+    } else {
+      row.lv = `第${req}层首领解锁`
+      row.lvColor = 'orange'
+      row.stat = noAds ? '通关对应首领层' : '通关对应首领层即可看视频拥有'
+      row.act = { text: '未解锁', visible: true, disabled: true, kind: 'secondary' }
+    }
+  } else {
+    const [unlocked, req] = Tower.isCoinToolUnlocked(id)
+    if (unlocked) {
+      const price = TowerTune.coinToolPrice(id) ?? 0
+      const canBuy = (d.coins ?? 0) >= price
+      row.lv = `第${req}层已解锁`
+      row.lvColor = 'yellow'
+      row.stat = `售价 ${fmt(price)} 金币`
+      row.act = { text: canBuy ? '买 ' + fmt(price) : '需 ' + fmt(price), visible: true, disabled: !canBuy, kind: canBuy ? 'primary' : 'secondary' }
+    } else {
+      row.lv = `第${req}层解锁`
+      row.lvColor = 'orange'
+      row.stat = '继续攀登塔层解锁'
+      row.act = { text: '未解锁', visible: true, disabled: true, kind: 'secondary' }
+    }
+  }
+  return row
+}
+
+/** 技能一行 ≈ TowerPanel.lua 第 721–744 行 */
+function towerSkillRow(sk: { id: string; name: string; maxLv: number; desc: string }, coins: number, freeUps: number): TowerSkillRowView {
+  const lv = Tower.skillLevel(sk.id)
+  const cost = TowerTune.skillUpCost(sk.id, lv)
+  const maxed = lv >= sk.maxLv || cost == null
+  const canCoin = !maxed && coins >= (cost ?? Infinity)
+  return {
+    id: sk.id, name: sk.name, lv: `Lv.${lv}/${sk.maxLv}`, lvColor: lv > 0 ? 'good' : 'yellow',
+    eff: maxed
+      ? `当前：${TowerTune.skillEffectText(sk.id, lv)}（已满级）`
+      : `当前：${TowerTune.skillEffectText(sk.id, lv)}  →  下级：${TowerTune.skillEffectText(sk.id, lv + 1)}`,
+    desc: sk.desc,
+    free: { text: '免费升', visible: !maxed && freeUps > 0, kind: 'accent' },
+    up: { text: maxed ? '已满级' : '升 ' + fmt(cost!), disabled: maxed || !canCoin, kind: canCoin ? 'primary' : 'secondary', visible: true },
+  }
+}
+
+/**
+ * 整备面板 ≈ TowerPanel.lua 第 663–720 行 TowerPanel.Refresh（整备那块：武器页只放金币工具线，破城巨锤和超级武器在超武面板——M2）。
+ * 注意：Refresh 里原版调了 TowerBuffs.EnsureSegment(f)（会改存档里的区段）；这里在打开面板时由主循环调一次，视图不改状态
+ */
+export function towerPrepView(openSeq: number, rev: number, tab: 'weapons' | 'skills'): TowerPrepView {
+  const d = TowerSave.data
+  const f = d.floor ?? 1
+  const meta = TowerTune.floorMeta(f)
+  const [, dailyCap, remainToday, freeUps] = Tower.dailyFreeUpInfo()
+  const [affs] = Tower.previewAffixes(f)
+  let affPart = ''
+  if (affs.length > 0) affPart = '本层词缀：' + affs.map(a => `${a.name}(${a.desc})`).join(' · ') + ' | '
+  const noAds = !AdService.adsSupported()
+  let overdrive: TowerPrepView['overdrive'] = null
+  const od = Tower.overdriveState()
+  if (od && od.armedForFloor === f) {
+    const odText = od.kind === 'frenzy' ? '狂暴 30 秒（伤害×2 · 攻速×1.5）' : '本层试用：' + towerShortName(od.toolId || '')
+    overdrive = { label: '已准备助推：' + odText, frenzy: false, trial: null }
+  } else if (!noAds && Tower.canOverdrive(f)) {
+    const ns = Tower.nextLockedSuperWeapon()
+    overdrive = { label: '本层战前助推（二选一）：', frenzy: true, trial: ns ? '试用' + towerShortName(ns.id) : null }
+  }
+  const eq = TowerSave.equipped()
+  const weapons = TowerTune.COIN_TOOLS.map(w => towerWeaponRow(w as WeaponMetaDef, eq, freeUps))
+  const skills = TowerTune.SKILLS.map(sk => towerSkillRow(sk, d.coins ?? 0, freeUps))
+  return {
+    openSeq, rev, tab, coins: d.coins ?? 0,
+    summary: `第${f}层 · 最高${d.best ?? 0} · 免费升×${freeUps}（今日剩${remainToday}/${dailyCap}）`,
+    buffLine: affPart + TowerBuffs.summaryText(),
+    pinSummary: `携带 ${TowerSave.pinCount()}/${TowerTune.MAX_TOOLBAR_SLOTS} 把 · ${meta.name}`,
+    startText: `开始第 ${f} 层`,
+    overdrive, weapons, skills, superBtn: false,
+  }
+}
+
+/** 整备面板签名（金币、存档里和面板有关的字段变了就重排） */
+export function towerPrepSig(): string {
+  const d = TowerSave.data
+  return [d.coins, d.floor, d.best, d.starter, d.freeUps, d.equipped, JSON.stringify(d.weapons), JSON.stringify(d.coinTools), JSON.stringify(d.skills),
+    JSON.stringify(d.toolbarPins), d.consecFails, JSON.stringify(Tower.overdriveState()), Tower.dailyFreeUpInfo().join(','), AdService.adsSupported()].join('|')
+}
+
+// ============================================================================ 四张卡
+/** 卡片控件状态原样给界面（TowerCards.view()），加上「不支持激励视频」：看视频的按钮一律不出（233 版） */
+export function towerCardsView(rev: number): TowerCardsView | null {
+  const v = TowerCards.view()
+  if (!v.winOpen && !v.failOpen && !v.starterOpen && !v.buffOpen) return null
+  const noAds = !AdService.adsSupported()
+  const out: TowerCardsView = { rev, winOpen: v.winOpen, failOpen: v.failOpen, starterOpen: v.starterOpen, buffOpen: v.buffOpen, win: v.win, fail: v.fail, starter: v.starter, buff: v.buff, noAds }
+  if (noAds) {
+    // 不支持激励视频：看视频的按钮和「看视频…」的提示一律不出（控件状态拷一份改，不动 TowerCards 自己的）
+    const hide = <T extends { visible: boolean }>(w: T): T => ({ ...w, visible: false })
+    out.win = { ...v.win, starterBtn: hide(v.win.starterBtn), weaponBtn: hide(v.win.weaponBtn), doubleBtn: hide(v.win.doubleBtn), adStrip: hide(v.win.adStrip), freeUpBtn: hide(v.win.freeUpBtn), adHint: hide(v.win.adHint) }
+    out.fail = { ...v.fail, reviveBtn: hide(v.fail.reviveBtn), frenzyBtn: hide(v.fail.frenzyBtn), trialBtn: hide(v.fail.trialBtn), odBox: hide(v.fail.odBox), adHint: hide(v.fail.adHint) }
+    out.starter = { ...v.starter, watchBtn: hide(v.starter.watchBtn), adHint: hide(v.starter.adHint) }
+    out.buff = { ...v.buff, rerollBtn: hide(v.buff.rerollBtn) }
+  }
+  return out
+}

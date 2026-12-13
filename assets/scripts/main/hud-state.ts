@@ -180,6 +180,12 @@ export class HudState {
     if (this.log.length > 200) this.log.splice(0, this.log.length - 200)
   }
 
+  /** ≈ Hud.ClearToast：马上收起提示条（爬塔通关 / 失败卡弹出时，原版 2bf27d7） */
+  clearToast() {
+    this.toastSeq++
+    this.toast = { seq: this.toastSeq, text: '', dur: 0 }
+  }
+
   /** ≈ Hud.Notice(text, dur)：默认 5 秒；text 空 = 收起 */
   showNotice(text: string | null, dur = 5.0) {
     this.noticeSeq++

@@ -14,6 +14,8 @@ export async function loadGame() {
     'assets/scripts/game/contract', 'assets/scripts/game/run', 'assets/scripts/game/crates', 'assets/scripts/game/training',
     'assets/scripts/game/buffs', 'assets/scripts/game/upkeep', 'assets/scripts/game/flow', 'assets/scripts/game/debris', 'assets/scripts/game/collapse',
     'assets/scripts/game/district', 'assets/scripts/game/achieve', 'assets/scripts/game/train-yard', 'assets/scripts/game/interior',
+    'assets/scripts/game/tower/tower', 'assets/scripts/game/tower/tower-save', 'assets/scripts/game/tower/tower-cards', 'assets/scripts/game/tower/tower-tune',
+    'assets/scripts/game/tower/tower-growth', 'assets/scripts/game/tower/tower-buffs', 'assets/scripts/main/tower-views', 'assets/scripts/game/wall',
   ])
   const store = new Map()
   const storage = {
@@ -44,8 +46,11 @@ export async function loadGame() {
       AdService.provider = async () => (adMode === 'ok' ? { ok: true } : adMode === 'fail' ? { ok: false, reason: 'closed' } : { ok: false, reason: 'code_1004' })
       AdService.allowMock = false
       // 模拟「杀进程重进」：各单例回到刚启动的样子
-      const { Contract, Crates, Buffs, Training, Flow, Upkeep, Debris, Collapse, propsClear, district, AdOffers } = M
+      const { Contract, Crates, Buffs, Training, Flow, Upkeep, Debris, Collapse, propsClear, district, AdOffers, Tower, TowerCards, TowerGrowth } = M
       try { district.unload() } catch { /* 还没 init */ }
+      // 爬塔：模块状态回到刚启动（塔存档在 wireRules 里按存储重新读）
+      Tower._resetForTest(); TowerCards._resetForTest(); TowerGrowth.reset()
+      Debris.onTowerSpawn = null; Crates.onTowerCoins = null; Crates.onTowerStat = null
       Contract.abandon(); Contract.state = 'none'; Contract.def = null
       Crates._resetForTest(); Buffs.clear(); Training._resetForTest(); Flow._resetForTest(); AdService._resetForTest()
       AdOffers.resetContract(); Upkeep.reset(); Debris.clearAll(); Collapse.clear()

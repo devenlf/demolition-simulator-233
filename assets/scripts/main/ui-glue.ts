@@ -17,15 +17,26 @@ import { Buffs } from '../game/buffs'
 import type { MainGame } from './game'
 import { Prefs, applySetting } from './prefs'
 import * as V from './views'
+import { Tower } from '../game/tower/tower'
+import { TowerSave, TOWER_SAVE_KEY } from '../game/tower/tower-save'
+import { towerCardsView, towerHudView, towerPrepSig, towerPrepView } from './tower-views'
 
 export { newGameInput } from './game'
 
 /** 平台无关的规则接线（Boot 和 node 测试都调）：中途存档 / 偏好的存储、免广告卡 */
-export function wireRules(opts: { storage: { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void }; adFree?: () => boolean }) {
-  Resume.setStorage(opts.storage)
-  Prefs.storage = opts.storage
+export function wireRules(opts: { storage: { getItem(k: string): string | null; setItem(k: string, v: string): void | boolean; removeItem(k: string): void }; adFree?: () => boolean }) {
+  Resume.setStorage(opts.storage as any)
+  Prefs.storage = opts.storage as any
   if (opts.adFree) AdService.adFree = opts.adFree
+  // 爬塔存档（≈ Start() 第 4315 行 TowerSave.Load）：233 只有本机存储，键 chailou233.v1.tower（不读 TapTap 版的文件）
+  TowerSave.setStorage({
+    read: k => opts.storage.getItem(k),
+    write: (k, t) => opts.storage.setItem(k, t) !== false,
+  })
+  TowerSave.load()
 }
+
+export { TOWER_SAVE_KEY }
 
 /** 底部工具栏顺序（数字键 1–9） */
 export function toolbarIdsSafe(): string[] {
@@ -65,6 +76,9 @@ export class UiGlue {
   private iapState = { busy: false, message: '', seq: 0 }
   /** 这次打开工具棚记过露出的广告按钮（每次打开每种一次 ad_offer，≈ Shop.lua free_.offered / maxOffered / toolOffered） */
   private shopOffered = { seq: -1, set: new Set<string>() }
+  /** 爬塔整备面板：存档签名变了就 +1 重排 */
+  private towerPrepSig = ''
+  private towerPrepRev = 0
 
   constructor(private g: MainGame, private opts: UiGlueOpts = {}) {
     this.view = {
@@ -114,16 +128,27 @@ export class UiGlue {
     g.hud.checkTip('aim', h.aimText, true)   // ≈ Hud.CheckTip（原版 bbb1d77：准星 / 底部 / 合同条特殊条件超 10 字打 [LongTip]）
     g.hud.checkTip('hint', h.hint, true)
     h.tools = V.toolbarView(curId)
-    h.upgradeDot = V.upgradeDot()
-    h.freeHome = Contract.state === 'free'   // 原版 bbb1d77：自由拆右上「首页」
+    const towerOn = Tower.active()
+    h.upgradeDot = !towerOn && V.upgradeDot()
+    h.freeHome = Contract.state === 'free' || towerOn   // 原版 bbb1d77：自由拆右上「首页」；2bf27d7 爬塔也有
+    h.hideUpgrade = towerOn                            // 爬塔：「升级」换成「整备」
     h.unstuckFlash = g.hud.isUnstuckFlashing()
     h.group = g.ui.group
     // 右上「待领」（≈ Hud.SetPending(list)）：第一条最快过期
     const pd = g.ui.pending
     h.offer = pd && pd.length > 0 ? { count: pd.length, key: pd[0].key, name: pd[0].name, remain: pd[0].remain, icon: pd[0].icon } : null
     h.buffs = V.buffsView()
-    h.contract = V.contractBarView(g.specialScene())
-    if (h.contract) g.hud.checkTip('special', h.contract.special, true)
+    if (towerOn) {
+      // 原版 2bf27d7：爬塔顶栏一行 + 词缀小字；耗材行、渣土袋藏起来
+      h.cost = null
+      h.contract = null
+      h.tower = towerHudView()
+      if (h.tower.bar) g.hud.checkTip('special', h.tower.bar.special, true)
+    } else {
+      h.tower = null
+      h.contract = V.contractBarView(g.specialScene())
+      if (h.contract) g.hud.checkTip('special', h.contract.special, true)
+    }
     h.contractMini = Prefs.hudMini
     // 主动技能（原版 2bf27d7：带 skill 的武器；电脑上出按钮，触控面板启用时由面板的「技能」键负责）
     const skill = g.skillStatus()
@@ -138,7 +163,8 @@ export class UiGlue {
 
     // ---------------------------------------------------------------- 首页（数据变了才重拼）
     if (v.page === 'home') {
-      const sig = [Contract_sig(), State.totalStars(), State.tutorialDone, State.tutorialAsked, State.unlockAll, Records.version, JSON.stringify(g.ui.daily)].join('|')
+      const sig = [Contract_sig(), State.totalStars(), State.tutorialDone, State.tutorialAsked, State.unlockAll, Records.version, JSON.stringify(g.ui.daily),
+        Tower.floor(), Tower.best(), Tower.isFirstEntry()].join('|')
       if (!this.homeCache || this.homeCache.sig !== sig) this.homeCache = { sig, v: V.homeView(g.ui.daily) }
       v.home = this.homeCache.v
       if (homeOpen && v.home.askTutorial && !this.askShownLogged) {
@@ -205,6 +231,18 @@ export class UiGlue {
       ;(v as any).iap = null
     }
 
+    // ---------------------------------------------------------------- 爬塔整备 / 卡片 / 搬运中（原版 2bf27d7 TowerPanel / TowerCards / Hud.SetLoading）
+    const tg = g.tower
+    if (tg.prepOpen && Tower.active()) {
+      const sig = towerPrepSig() + '|' + tg.prepRev + '|' + tg.prepTab
+      if (sig !== this.towerPrepSig) { this.towerPrepSig = sig; this.towerPrepRev++ }
+      v.towerPrep = towerPrepView(tg.prepSeq, this.towerPrepRev, tg.prepTab)
+    } else {
+      v.towerPrep = null
+    }
+    v.towerCards = Tower.active() ? towerCardsView(tg.cardsRev) : null
+    v.towerLoading = tg.loadingText
+
     // ---------------------------------------------------------------- 训练任务卡（有弹窗时藏起来）
     const card = Training.card()
     v.training = card && !modal ? V.trainingView(card) : null
@@ -256,6 +294,12 @@ export class UiGlue {
         if (hv.mainMode === 'continue') { g.popups.close('home'); g.popups.resumePlay() } else go(g.requestStart(hv.contractId || CONTRACT_ORDER[0]))
       },
       onHomeTutorialAnswer: yes => go(g.answerTutorial(yes)),
+      // ---- 爬塔（原版 2bf27d7：首页第二按钮、右上整备、整备面板、四张卡）
+      onHomeTower: () => { click('tower'); g.onHomeTower() },
+      onTowerPrep: () => { if (Tower.active()) Tower.openPrep() },
+      onTowerPrepTab: tab => { g.tower.prepTab = tab === 'skills' ? 'skills' : 'weapons'; g.tower.prepRev++ },
+      onTowerPrepAction: (action, id) => g.tower.prepAction(action, id),
+      onTowerCard: (action, arg) => g.tower.cardAction(action, arg),
       // ---- 局内 HUD（≈ Hud.Init 的 cb）
       onToolClick: id => g.equip(id),
       onToolBuy: id => { g.tryBuyFromBar(id) },
@@ -263,7 +307,8 @@ export class UiGlue {
       onUnstuck: () => { g.unstuck() },
       onPause: () => g.openPause(),
       onGroup: () => g.cycleGroup(),
-      onFreeHome: () => g.openHome(),   // ≈ onFreeHome = V2.Home.Open（自由拆没有中途存档可存）
+      // ≈ onFreeHome：爬塔 Tower.Exit（回首页，合同 State 还原），自由拆 V2.Home.Open（没有中途存档可存）
+      onFreeHome: () => { if (Tower.active()) Tower.exit(); else g.openHome() },
       onOffer: () => Crates.openPending(),
       onPendWatch: key => go(Crates.watchPending(key)),
       onPendDrop: key => Crates.dropPending(key),
@@ -357,10 +402,14 @@ export class UiGlue {
       onBoardUnlockAll: () => g.unlockAllForTest(),
       // ---- 暂停（≈ Pause.Build）
       onResume: () => g.closePause(),
-      onPauseShop: () => g.openShop(),
-      onPauseBoard: () => g.toggleBoard(),
+      // ≈ Pause.Build：爬塔里「工具棚」= 整备、「合同板」不响应、「回首页」= 退塔
+      onPauseShop: () => { if (Tower.active()) Tower.openPrep(); else g.openShop() },
+      onPauseBoard: () => { if (!Tower.active()) g.toggleBoard() },
       onPauseSettings: () => g.openSettings(),
-      onPauseHome: () => { g.saveResume(); g.openHome() },
+      onPauseHome: () => {
+        if (Tower.active()) { g.popups.close('pause'); Tower.exit(); return }
+        g.saveResume(); g.openHome()
+      },
       // ---- 设置
       onSetting: (key, value) => {
         applySetting(key, value)
