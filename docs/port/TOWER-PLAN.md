@@ -9,6 +9,10 @@
 > **M3 区段与规则已完成（port/tower-m3，2026-12-13）**：21–40 层大地块（每层一块地、「搬运中…」）、41–80 层整图（LoadTowerWorld 一次装好、同区段换层不重载、
 > 指路光柱、过图走路不计时、3 秒后「直达下一栋」）、Boss 四规则、7 种词缀与互斥、黄金屋 / 极脆层、三选一换一批、结构疲软、夜间层、整图层的投影 / 绘制距离；
 > 接入点见 §2.3，验收见 PLAN 第 7 节末「爬塔 M3」。
+> **M5 前半已完成（port/tower-m5，2026-12-13）**：81–120 层「全城加固」（36 栋 + 第 90 / 100 / 110 / 120 层 Boss）、121 层起无限层（按 81–120 循环、耐久 ×2.5^圈数、
+> cleared 键 reinforce_ / endless_<圈>_、存档只留两圈）整局打通；T06–T09 按真实楼层解锁、成绩页写圈数；8 个 tower_* 埋点全流程核对（node + 浏览器 analytics）；
+> node 全流程测试 game-tower-fullrun（1–240 层逐层 + 81–120 真拆压测）；81–120 / 无限层整图分画质性能。接入点见 §2.4，验收见 PLAN 第 7 节末「爬塔 M5 前半」。
+> 9 把超级武器（M4）、出包前同步原版最新数值（`npm run export-tower`）不在这一轮。
 > 原版爬塔数值还在调（M5tune 第四轮、T6 用实测拆速给 9 把新武器定 `WEAPON_TUNE`）：**出包前 `npm run export-tower <新提交>` 重导一次、跑 `npm test`**。
 
 ## 1. 现状：这一轮做完的
@@ -34,6 +38,7 @@
 | `Tools.lua` 爬塔部分（冷却按武器、ToolCdMul、点按缓冲、巨锤姿态 / glow）/ `buildTowerHammer` | `game/tools.ts`、`game/art/tower-weapon-model.ts`、`render/weapon-mesh.ts` | **M2 完成** | `tools.test` 爬塔模式 1100 帧对拍原版 Tools.lua；整局 `game-tower-m2` |
 | `TowerPanel.lua` 超武那块、Hud 超武方块 / main.lua 武器档位 | `ui/tower.ts`、`main/tower-views.ts`、`main/tower-glue.ts`、`main/game.ts` | **M2 完成**（port/tower-m2，§2.2） | `game-tower-m2`、ui-preview、浏览器 tower-shots / tower-m2-shots / masks |
 | `LevelSite.lua` 整图（LoadTowerWorld / SwitchTowerPlot / PlotInfo / MarkTowerPlotCleared / SetTowerBeacon）、`District.lua` 爬塔模式、main.lua 21–80 层接入 | `game/level-site.ts`、`game/district.ts`、`game/art/tower-beacon.ts`、`main/game.ts` / `tower-glue.ts`、`ui/hud.ts`、`render/render-dist.ts` | **M3 完成**（port/tower-m3，§2.3） | `level-site-tower.test`：厂区 + 小镇整图清单 / 换层 / 光柱 / District 爬塔模式 34 步对拍 2bf27d7；整局 `game-tower-m3` |
+| 1ffe03b 81–120 / 121+ 无限（逻辑 M0 已带）、`Dev/tower_fullrun_test.lua` / `tower_m5floors_test.lua` | `main/game.ts`、`main/tower-glue.ts`、`game/records.ts towerLoopOf`、`tools/tests/game-tower-fullrun.test.mjs` | **M5 前半完成**（port/tower-m5，§2.4） | 整局 `game-tower-fullrun`：1–240 层逐层 + 81–120 真拆压测；浏览器 tower-m5-shots / perf-tower --set m5 / masks / analytics |
 | `Arsenal/*.lua`（5.4k）/ main.lua 其余接入（超武分帧框架） | — | M4 | — |
 
 数据一条命令重导：`npm run export-tower [提交号]`（`tools/export-tower.mjs` → `tools/export-tower.lua`；不碰 `export-lua.lua`）。
@@ -109,6 +114,25 @@ arsenal-frame.ts（预算 / 配额 / 冷却；监听注册表的「模块停用�
 | main.lua 390–409 isCurrentTowerPlotWall / finishTransitIfTargetHit、423–436 hurtProtected 整图分支、528 crumbleTowerRest 用 PlotSlots、866 / 1000 / 2830 / 2917 / 3144 过图只伤本层、3404–3509 placeTowerFloorStart 大地块分支、5985 保留楼标签 | `game.ts` 同名方法 / 同位置 | 完成（ars_ 那两处 2193 / 2266 是 M4） |
 | Hud.lua 1158–1167 hud_tower_next、2410 SetTowerNextVisible、4472 onTowerNext | `ui/hud.ts towerNextTile`、`TowerHudView.next`、`UiCallbacks.onTowerNext` | 完成 |
 | main.lua 155–196 applyLighting towerMode（阴影 2 级 46 米） | 不改（高画质本来 2 级 42 米，不碰 look.ts） | 有意不跟（PLAN §6） |
+
+### 2.4 M5 前半接入点对照（port/tower-m5）
+
+原版 1ffe03b（开放 81–120 / 121+ / 90–120 层 Boss 解锁）是 2bf27d7 的祖先，M0 移植 Tower / TowerTune / TowerSave / TowerCards 时已经带上，M3 接整图时也已按 `opts.clearedKey` 读拆平记录；
+M5 这一轮主要是把它们在主循环里整局打通、补测试和验收，代码改动很少。
+
+| 原版（2bf27d7 / 1ffe03b） | 233 | 状态 |
+|---|---|---|
+| Tower.lua clearedRegionKey / worldSegment_ / worldClearedKey_；StartFloor / NextFloor 三样一致才 canReuse / walkTransit；M1_MAX_FLOOR 不再截断 | `game/tower/tower.ts`（M0，tower-flow 对拍） | 完成；全流程实测换图 / 换区段重装、同图不重载 |
+| main.lua 第 4764–4765 行 onLoadFloor `ClearedMap(loadOpts.clearedKey)` | `main/game.ts loadTowerFloorNow / towerLevelModels`（M3 已接，M5 补注释） | 完成 |
+| TowerTune.FloorMeta 无限元数据（region 无限、affixes 0/3、night 继承）/ Kind / Hardness ×2.5^圈 / TimeLimit / ExpectedRate 回绕 | `game/tower/tower-tune.ts`（M0，tower-tune.test 1–400 层对拍） | 完成；全流程实测第 81 / 121 / 161 / 201 层格子血量 |
+| TowerSave.PruneEndless（开打 / 读档 / 通关推进下一层） | `game/tower/tower-save.ts`（M0） | 完成；全流程实测第 201 / 241 层 |
+| TowerCards ShowWin firstCampaignClear「已开启无限加固！」/「去第 121 层」 | `game/tower/tower-cards.ts`、`ui/tower.ts` | 完成（截图 12 对 m5_07） |
+| Tower.BossUnlockWeapon（AllSuperWeaponIds，90–120 层）、WatchWeaponUnlock | `tower.ts` + `main/tower-glue.ts blockUnported` | 拦下「暂未实装」（M4 武器没移植，PLAN §6） |
+| TowerPanel 未实装武器行「已解锁（实装后可上栏使用）」 | 233 不会走到（拦下不解锁） | 不适用 |
+| Ranking.OnTowerFloor（cl_tower）→ 云榜 | `Records.onTowerFloor` + 成绩页「无限第 k 圈」（`records.ts towerLoopOf` → `views.ts` → `ui/records.ts`） | 完成；T06 / T07 / T08 / T09 在第 100 / 120 / 160 / 240 层解锁 |
+| TowerGrowth 8 个 `_tower_*` 事件 / Growth.Page | `tower-growth.ts` → `Analytics.ts` 映射（M1）→ 百度 | 完成；node 全流程 + `scenarios/analytics.mjs` 核时机和字段 |
+| Dev/tower_fullrun_test.lua、tower_m5floors_test.lua | `tools/tests/game-tower-fullrun.test.mjs` | 完成（见 PLAN 第 7 节） |
+| M5floors F3 帧耗优化（settleStructure 帧预算、Wall 支撑表复用、Collapse / Debris 合批、增量 GC） | 233 是 JS（没有 Lua GC），按栋激活 / 分帧本来就有；node 真拆压测单帧 7 ms、浏览器分画质见 PLAN 7.1 | 不移植（只量） |
 
 ## 3. world-api 要新增的接口（渲染能力）
 
@@ -217,7 +241,7 @@ arsenal-frame.ts（预算 / 配额 / 冷却；监听注册表的「模块停用�
 | **M2 武器与升级（完成，port/tower-m2）** | 破城巨锤（模型 glb、F1 试用、三段、冲击波 / 震裂区、蓄力发光）、现成三把（脉冲 / 火箭 / 蓝焰）爬塔档位、金币工具线、Lv1–30、9 技能、超武面板、通用技能键、`tower_free_up` / `tower_overdrive`；另加爬塔称号 13 个（§9.1） | ① 巨锤 1 段 power 5、2/3 段 6，无冷却手感录屏；② 升级价 / 效果对拍 TowerTune；③ 广告成功 / 关闭 / 无填充三分支（场景测试 `--ad complete/cancel/fail`）；④ 技能键驱动蓝焰炮大招、冷却显示 |
 | **M3 区段与规则（完成，port/tower-m3）** | 21–80 层：大地块（lot）+ 整图（park / town）`LoadTowerWorld` 无缝换层、过图行走 + 直达下一栋、Boss 规则、词缀生效（危楼支撑、防爆、重压、限时、金币楼、宝箱楼、开局加速）、黄金屋 / 极脆层（`setTowerFragile`、每帧 `Wall.beginFrame()`）、三选一 + 换一批、结构疲软、夜间层 | ① 每区段抽 3 层实打；② 41–80 同区段不重载；③ 手机预览帧率 ≥30、可拆格 ≤10 万；④ 词缀互斥 / 奖惩 / 保留楼不折现测试锁定；⑤ 合同地块进度零污染 |
 | **M4 新武器** | 9 把超级武器（模型 glb、TowerFx / 持续体特效、双模普攻 / 大招）、分帧塌落队列（依赖 2bf27d7 Wall 分析器）、Boss 60% 配额接 ctx | ① 每把和原版截图 / 录屏对照（§3.3 美术标准）；② 每把一个对拍或单测锁伤害与范围（原版 `Dev/tower_arsenal_test.lua` / `tower_m4*_test.lua` 有现成用例可对照）；③ 核爆 0.4 秒 5 圈、单帧 ≤3000 格、Boss ≤60%；④ 满屏特效帧率 ≥30（低端机实测） |
-| **M5 收尾** | 81–120 + 无限、`npm run export-tower <最新>` 同步原版调参、成绩 / 称号墙加爬塔、百度埋点、全流程打磨、低端机性能 | ① 1–120 抽测 + 无限 3 圈（node 全流程测试，对照原版 `tower_fullrun_test`）；② 埋点在百度后台可见；③ 合同 + 爬塔全部回归；④ 提交预览给用户 |
+| **M5 收尾**（前半完成，port/tower-m5） | 81–120 + 无限、`npm run export-tower <最新>` 同步原版调参、成绩 / 称号墙加爬塔、百度埋点、全流程打磨、低端机性能 | ① 1–120 抽测 + 无限 3 圈（node 全流程测试，对照原版 `tower_fullrun_test`）；② 埋点在百度后台可见；③ 合同 + 爬塔全部回归；④ 提交预览给用户。**前半已做**：①（逐层 1–240 + 真拆压测）、③、埋点本地核对、整图分画质性能（Mac）；**留到后面**：同步原版数值（主会话打包前）、百度后台实看、真机性能、提交预览 |
 
 ## 9. 要用户拍板的事
 
@@ -266,3 +290,9 @@ arsenal-frame.ts（预算 / 配额 / 冷却；监听注册表的「模块停用�
 - 低端机：整图几十万三角形 + 300–400 个动态特效网格 + 泛光，没实测过。M3 在 Mac 上量过整图层（PLAN §7 末「爬塔 M3」：三档都 60 帧、绘制 270–750 次、三角形 0.3–1.2 百万、
   可拆 ≤10 万格），**真机帧率 / JS 堆（小镇整图约 250–320 MB，GC 前）要主会话在手机上测**；扛不住就按 §9 ⑤ 降档（关整图邻地块代理投影已是原版做法，再缩代理绘制距离 170 → 120 米）。
 - ~~武器 glb 还没在 Cocos 里导入过~~ → M2 已导入 titan_hammer 并在运行时读到（§6）；其余 9 把 M4 照办。
+- **M5 前半之后**：
+  - 81–120 层 lot / park / town 交替，整图重装频繁（一路打到 240 层共 64 次，每次 150–370 ms + 「搬运中…」），低端机上读楼型 + 建 District 的停顿要真机看；Mac 三档 60 帧、JS 堆小镇整图 ≤212 MB（PLAN 7.1 末）。
+  - 90–120 层的 Boss 武器（空袭信标 / 打桩机 / 龙卷风 / 核爆弹）和 30 / 50–80 层的一样还拦着「暂未实装」：玩家打到 120 层也只有破城巨锤 + 脉冲 / 火箭 / 蓝焰四把超武，
+    后期耐久（第 120 层墙耐久倍率约 2600（含加固词缀）、无限每圈再 ×2.5）全靠升级和技能顶，**M4 没合进来之前别对外放 81 层以后**（或者先确认原版数值在只有四把时打得动）。
+  - 全流程测试的独立公式常数取导出数据（出包前重导也能跑），但公式本身照抄原版测试；原版要是改了 TowerTune 的公式（不只是常数），tower-tune 对拍会先挂，跟着改这里。
+  - 原版 e62d4ed 之后 M4 模块短名变了（「空袭标」「风刃枪」），出包前同步数值时 Boss 卡文案会跟着变；全流程测试只核子串「空袭」「风」，两种都过。

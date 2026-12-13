@@ -1,7 +1,8 @@
 # 成绩与称号墙（233 版，替代 TapTap 版云排行榜）
 
 > 代码：`assets/scripts/game/records.ts`（称号表 `TITLE_DEFS`、判定、存储），收工时由 `game/flow.ts` 的 `Flow.settleContract` 记成绩；爬塔由 `main/tower-glue.ts` 把 `Tower` 的事件转给 `Records.onTowerFloor / onTowerEvent`。
-> 测试：`tools/tests/records.test.mjs`（本文件的表要和代码一致，测试会逐条核对编号、名字、条件和第 4 节标题里的个数）；爬塔事件 `tools/tests/tower-titles.test.mjs`。
+> 测试：`tools/tests/records.test.mjs`（本文件的表要和代码一致，测试会逐条核对编号、名字、条件和第 4 节标题里的个数）；爬塔事件 `tools/tests/tower-titles.test.mjs`；
+> 爬塔 M5 起用真实楼层打：`tools/tests/game-tower-fullrun.test.mjs` 从首页逐层打到第 240 层，T06 / T07 / T08 / T09 分别在通关第 100 / 120 / 160 / 240 层时解锁（之前不解锁）。
 > 做法参考大海捞针 233 的 `profile.ts` / `docs/records-titles-design.md`。
 
 ## 1. 为什么改
@@ -16,7 +17,7 @@
 - **每单成绩**（`Records.contractBest(id)`）：结算次数、达标次数（通关次数）、最快完工、最赚钱（本单净赚）、最高星级、最近一次。
 - **累计**：通关总次数（`Records.totalClears()`）、累计净赚（`State.wealth()`，原版财富榜的分）、累计拆掉的格数等（`State.stats`）。
 - **最近 20 次战绩**（`Records.data.recent`）：单名、星级、达标 / 违约、用时、净赚、是不是新纪录（最快 / 最赚）、再承包。
-- **爬塔最高层**（`Records.towerBest()`，替代原版 `cl_tower` 云排行榜）：通关过的最高一层；121 层起写「无限第 k 圈 · 第 N 层」（每圈 40 层）。爬塔金币、武器另算，不进合同成绩。
+- **爬塔最高层**（`Records.towerBest()`，替代原版 `cl_tower` 云排行榜）：通关过的最高一层；121 层起写「无限第 k 圈 · 第 N 层」（每圈 40 层，圈数 `towerLoopOf`；原版顶栏 / 卡片不写圈数，只有这里写）。爬塔金币、武器另算，不进合同成绩。
 - 验收单上：`Flow.settleContract` 返回 `pbTime / pbNet`（新纪录）和这次新解锁的称号。
 
 ## 3. 称号墙

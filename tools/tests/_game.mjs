@@ -60,9 +60,12 @@ export async function loadGame(extra = []) {
       const raw = store.get(SAVE_KEY)
       State.reset()
       if (raw) State.load(JSON.parse(raw))
+      // State.reset() 会顺手存一份默认存档：杀进程重开不该改盘上的东西，读完放回原样（否则连杀两次时第二次读到的是默认档）
+      if (raw) store.set(SAVE_KEY, raw)
       const rr = store.get(RECORDS_KEY)
       Records.reset()
       if (rr) Records.load(JSON.parse(rr))
+      if (rr) store.set(RECORDS_KEY, rr)
       const world = new NullWorld({ buildMeshes: !!opts.buildMeshes, weaponMesh: opts.weaponMesh })
       const g = new MainGame({
         world, syntySync, mobile: !!opts.mobile,

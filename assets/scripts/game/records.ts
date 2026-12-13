@@ -222,6 +222,11 @@ export const SPEED_TARGETS = { fast: 0.5, lightning: 0.7, clutchSec: 10 }
 export const TOWER_MAIN_FLOORS = 120
 export const TOWER_LOOP_FLOORS = 40
 export const towerLoopEnd = (k: number) => TOWER_MAIN_FLOORS + TOWER_LOOP_FLOORS * k
+/**
+ * 第 n 层在无限模式第几圈（0 = 主线 1–120 层；121–160 = 1、161–200 = 2 …，同 tower-save.ts cycleOf / tower-tune.ts hardness 的圈数）。
+ * 成绩页「爬塔最高层」写「无限第 k 圈」用它（M5：界面不再自己照抄一份）
+ */
+export const towerLoopOf = (n: number) => (n > TOWER_MAIN_FLOORS ? Math.floor((n - TOWER_MAIN_FLOORS - 1) / TOWER_LOOP_FLOORS) + 1 : 0)
 /** 爬塔技能项数（TowerTune.SKILLS，T12「9 项技能全部升满」） */
 export const TOWER_SKILL_COUNT = 9
 /** T11「塔中快手」：通关时剩余限时占比要「超过」这个数（正好一半不算） */
