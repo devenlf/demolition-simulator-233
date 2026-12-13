@@ -83,7 +83,7 @@ assets/scripts/
     （不另开层、不动渲染层 / look.ts / chailou.effect / post.ts）、模型走 W.BuildView；WEAPON_GLB 加四行；tower-glue 去掉「暂未实装」兜底（超武面板 / Boss 卡 / 失败卡与整备试用）。game.ts 没加挂钩。
   · 模型（四，964cb8b）：四把 .glb（tools/weapons 从原版 .blend 导出，逐三角形和 Data/WeaponMeshes 完全一致）+ Cocos 构建生成的 .meta（gltf 导入：Body / Body_Glow / 各槽材质 / 预制体）。
   · 整局测试（五，c0078c0）：新 game-tower-m4b（见第 7 节末「爬塔 M4b」）；game-tower-m4a 跟着改（M4b 四把不再拦）；全流程 game-tower-fullrun 照原样跑通（按注册表判断，Boss 解锁 12 把、拦下 0 把）。
-  · 验收（六）：截图脚本 tower-m4b-shots、perf-arsenal --set m4b、masks 加超武面板拉到底 + 手上核爆弹的 HUD、ads（--ad none）加 M4b 视频解锁三分支 / 不支持视频；tower-m5-shots 第 90 层那张改名「解锁后」。验收见第 7 节末「爬塔 M4b」。
+  · 验收（六 cb40001、文档七 08fb0c0）：截图脚本 tower-m4b-shots、perf-arsenal --set m4b、masks 加超武面板拉到底 + 手上核爆弹的 HUD、ads（--ad none）加 M4b 视频解锁三分支 / 不支持视频；tower-m5-shots 第 90 层那张改名「解锁后」。验收见第 7 节末「爬塔 M4b」。
   · 没做（留给后面）：同步原版最新 WEAPON_TUNE（原版 M4b 汇报建议下调四把、还没落地，出包前 export-tower）；真机帧率 / 发热（满屏大招）。
 - 2026-12-14（port/tower-m4a，从 master 703cb1f）：**爬塔 M4a：超级武器框架 + 5 把单发超武**（TOWER-PLAN §8 M4a 行；原版 2bf27d7；接入点对照 TOWER-PLAN §2.5，M4b 怎么接 §11）。逐项：
   · Wall 支撑分析器（一，1c5b69c）：wall.ts 加原版 BeginAnalyzeSupport / StepAnalyzeSupport / AnalyzeSupport / DetachCells（只读传播 + excluded 表 + 碎块预演最多两轮，工作量记法照抄）和 damageSeq
