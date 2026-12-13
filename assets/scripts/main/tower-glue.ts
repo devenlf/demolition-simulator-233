@@ -8,6 +8,10 @@
 // 场景相关（装楼层、换武器、退塔恢复合同 / 首页背景）在 game.ts（loadTowerFloor / restoreFromTower …），这里只做接线和爬塔界面状态。
 // M1 接 1–20 层（街边单原地换楼）；M3 接 21–80 层：大地块 / 整图（CanSwitchPlot / onSwitchFloor / onPlotCleared / 过图行走 onTransitChanged /
 // onTransitFinished / onTeleportNext / PlotRegion / IsInRegion / IsNearTargetPlot，原版 2bf27d7 第 4834–4979 行），场景那一半在 game.ts。
+// M5：81–120 层「全城加固」（lot / park / town 交替，整图 cleared 键 reinforce_<图>）和 121 层起的无限层（按 81–120 循环、耐久 ×2.5^圈数、
+// cleared 键 endless_<圈>_<图>、存档只留当前圈和上一圈）走的是同一套回调：区段 / 图 / cleared 键三样都一样才同图换层（Tower.startFloor canReuse），
+// 原版 1ffe03b 起 onLoadFloor 带 opts.clearedKey，game.ts loadTowerFloor 照用。90 / 100 / 110 / 120 层 Boss 卡「解锁<武器>」同样指向 M4 未移植的武器，
+// 照旧拦下提示「暂未实装」（blockUnported）。
 import type { MainGame } from './game'
 import { Tower } from '../game/tower/tower'
 import { TowerSave } from '../game/tower/tower-save'
@@ -325,8 +329,9 @@ export class TowerGlue {
   }
 
   /**
-   * M4 的 9 把超级武器本身还没移植（M3 开放到第 80 层后，第 30 / 50 / 60 / 70 / 80 层 Boss 卡的「解锁<武器>」、
-   * 失败卡 / 整备战前助推的「试用<武器>」都可能指向它们）：拦下提示「暂未实装」、不拉视频（同 M2 超武面板的兜底）
+   * M4 的 9 把超级武器本身还没移植（第 30 / 50 / 60 / 70 / 80 层、M5 开放后再加 90 / 100 / 110 / 120 层 Boss 卡的「解锁<武器>」、
+   * 失败卡 / 整备战前助推的「试用<武器>」都可能指向它们）：拦下提示「暂未实装」、不拉视频（同 M2 超武面板的兜底）。
+   * 原版 2bf27d7 九把都已实装，看视频解锁后直接装备；233 武器本身 M4 才移植，这里一律拦下（PLAN §6）
    */
   private blockUnported(id: string | null | undefined): boolean {
     if (!id || towerSuperPorted(id)) return false

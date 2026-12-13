@@ -976,8 +976,11 @@ export interface RecordsView {
   totalStars: number
   /** 累计：通关次数（Records.totalClears）、净赚（State.wealth）、拆掉格数（State.stats.cells）、来干活天数（Records.data.days） */
   totals: { clears: number; net: number; cells?: number; days?: number }
-  /** 爬塔最高层（233 版：原版 cl_tower 云排行榜换成本机成绩，Records.data.tower）；不给 = 不出这一栏 */
-  tower?: { best: number; at: number | null } | null
+  /**
+   * 爬塔最高层（233 版：原版 cl_tower 云排行榜换成本机成绩，Records.data.tower）；不给 = 不出这一栏。
+   * loop = 最高层在无限模式第几圈（0 = 主线 1–120；game/records.ts towerLoopOf）
+   */
+  tower?: { best: number; at: number | null; loop?: number } | null
   /** 按章分组的每一单 */
   chapters: { name: string; contracts: RecordContractView[] }[]
   /** 最近战绩（新 → 旧，≤ 20 条） */

@@ -21,7 +21,7 @@ import { Contract, type ContractResult } from '../game/contract'
 import type { BoostInfo, OfferInfo } from '../game/crates'
 import { Flow } from '../game/flow'
 import { formatNum, formatTime } from '../game/hooks'
-import { RARITY_NAMES, Records, TITLE_CATEGORIES, TITLE_DEFS, type StateView } from '../game/records'
+import { RARITY_NAMES, Records, TITLE_CATEGORIES, TITLE_DEFS, towerLoopOf, type StateView } from '../game/records'
 import { Run } from '../game/run'
 import { State } from '../game/state'
 import { Training, type TrainCard } from '../game/training'
@@ -875,7 +875,7 @@ export function recordsView(openSeq: number, rev: number, tab: 'records' | 'titl
     totals: {
       clears: Records.totalClears(), net: State.wealth(), cells: Math.floor(State.stats.cells || 0), days: Records.data.days.length,
     },
-    tower: { best: Records.towerBest(), at: Records.data.tower ? Records.data.tower.at : null },
+    tower: { best: Records.towerBest(), at: Records.data.tower ? Records.data.tower.at : null, loop: towerLoopOf(Records.towerBest()) },
     chapters,
     recent,
     titles,

@@ -2537,7 +2537,11 @@ export class MainGame {
     this.seqTargets = []
   }
 
-  /** ≈ 原版 2bf27d7 main.lua 第 4694–4833 行 onLoadFloor：街边单原地换楼；第 21–40 层装一块大地块；41–80 层 LoadTowerWorld 装整张图 */
+  /**
+   * ≈ 原版 2bf27d7 main.lua 第 4694–4833 行 onLoadFloor：街边单原地换楼；第 21–40 层装一块大地块；41–80 层 LoadTowerWorld 装整张图；
+   * M5：81–120 层（全城加固，lot / park / town 交替）和 121 层起的无限层同样按 meta.map 走大地块 / 整图，整图的拆平记录按 opts.clearedKey
+   * （reinforce_<图> / endless_<圈>_<图>，原版 2bf27d7 第 4764–4765 行）读
+   */
   private loadTowerFloorNow(def: any, hpMul: number, meta: any, opts?: any) {
     this.towerFloorReset()
     this.clearTowerSkillCds() // ≈ ars_.clear(true)
@@ -2664,7 +2668,7 @@ export class MainGame {
     return r.info
   }
 
-  /** 第 41–80 层：整张厂区 / 小镇一次装好（≈ LevelSite.LoadTowerWorld + District.Load(…, { towerMode = true, wholeWorld = true })） */
+  /** 第 41–80 层（和 81 层起 park / town 的层）：整张厂区 / 小镇一次装好（≈ LevelSite.LoadTowerWorld + District.Load(…, { towerMode = true, wholeWorld = true })） */
   private loadTowerWorldScene(mapKind: string, cleared: Record<string, boolean>, firstNo: number): LevelInfo | null {
     this.lightWalls.forget('level')
     const r = levelSiteLoadTowerWorld(mapKind, cleared, firstNo)
