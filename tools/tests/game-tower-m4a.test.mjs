@@ -274,9 +274,14 @@ async function equipAt(id, lv, floor = 7) {
     assert.ok(st.detonations >= 6 && !st.reloading && st.ammo === 6, `1 秒后起爆、连爆、装好弹 ${JSON.stringify({ d: st.detonations, c: st.chainDetonations, ammo: st.ammo })}`)
     assert.ok(g.site.main.solid < s0, '集束枪打碎了墙')
     assert.ok(st.chainDetonations >= 1, '相邻 2 米连环引爆')
-    // 粘弹模型挂在 ArsenalFxRoot（世界模型）
+    // 粘弹模型挂在 ArsenalFxRoot（世界模型）。前面 6 发起爆后原来瞄的那格可能已经没了（分帧塌落按墙钟预算，机器忙时塌得慢、快时塌得多），
+    // 重新找一格还在的外露面再打，不然粘弹会从洞里穿过去、贴不上（全量并行跑测试时偶发失败）
+    T.run(g, 1.0)
+    const c2 = faceWall(5)
     g.tools.resetTowerCooldowns()
-    shoot(c, 0, 0.2)
+    shoot(c2, 0, 0.05)
+    // 前面塌方触发的顿帧 / 慢动作还没过时游戏时间走得慢，粘弹飞到墙上要多等几帧：一小步一小步推进，贴上就停（引信 1 秒，等不到起爆）
+    for (let k = 0; k < 40 && g.arsenal.fxRoot.count() === 0; k++) T.run(g, 0.05, () => aimAt(g, c2.c.x, c2.c.y, c2.c.z))
     assert.equal(g.arsenal.fxRoot.count(), 1, '贴上的粘弹有模型')
     const bomb = g.arsenal.fxRoot.node.children[0]
     const core = bomb.children.find(n => n.name === 'Core')
