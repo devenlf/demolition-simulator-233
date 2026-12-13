@@ -178,6 +178,43 @@ export default async function (t) {
   assert.equal((await t.adShows()) - s0, 1, '拉起一次视频')
   assert.ok(rv.left > 25 && rv.left <= 30.1 && rv.used === 1, `续 30 秒、占 1 次：${JSON.stringify(rv)}`)
   ok(`爬塔失败卡「看视频续 30 秒」：看完续时（剩 ${rv.left.toFixed(1)} 秒）、占 1 次`)
+  // ---------------------------------------------------------------- 爬塔 M2：通关卡「免费升级 +1」（tower_free_up）、整备战前助推「狂暴」（tower_overdrive）——看完 / 关闭 / 失败
+  const freeUp = async mode => {
+    await t.ev(() => { const c = globalThis.__chailou; c.towerCards.closeAll(); c.towerSave.data.freeUps = 0; c.towerStart(3) })
+    await waitFloor(3)
+    await t.ev(() => globalThis.__chailou.towerWin())
+    await until(t, () => globalThis.__chailou.towerCards.view().winOpen, 15000)
+    await t.wait(400)
+    await t.setAd(mode)
+    const b = await t.ev(() => ({ f: globalThis.__chailou.towerSave.data.freeUps || 0, used: globalThis.__chailou.ads.usedToday('tower_free_up') }))
+    const btn = await t.ev(() => globalThis.__chailou.glue.build(() => null).towerCards.win.freeUpBtn)
+    assert.equal(btn.visible, true, '通关卡有「看视频领免费升级」')
+    await t.cb('onTowerCard', 'winFreeUp')
+    await t.wait(4500)
+    const a = await t.ev(() => ({ f: globalThis.__chailou.towerSave.data.freeUps || 0, used: globalThis.__chailou.ads.usedToday('tower_free_up') }))
+    return [a.f - b.f, a.used - b.used]
+  }
+  assert.deepEqual(await freeUp('cancel'), [0, 0]); ok('tower_free_up 关闭：不发奖、不扣次数')
+  assert.deepEqual(await freeUp('fail'), [0, 0]); ok('tower_free_up 播放失败：不发奖、不扣次数')
+  await t.shot('tower-win-freeup')
+  assert.deepEqual(await freeUp('complete'), [1, 1]); ok('tower_free_up 看完：免费升级 +1、占 1 次')
+  const overdrive = async mode => {
+    await t.ev(() => {
+      const c = globalThis.__chailou
+      c.towerCards.closeAll(); c.towerSetConsecFails(1); c.towerSave.data.floor = 4; c.tower.openPrep()
+    })
+    await t.wait(500)
+    await t.setAd(mode)
+    const p = await t.ev(() => globalThis.__chailou.glue.build(() => null).towerPrep)
+    assert.ok(p && p.overdrive && p.overdrive.frenzy, '整备有战前助推「狂暴」')
+    await t.cb('onTowerPrepAction', 'frenzy')
+    await t.wait(4500)
+    return await t.ev(() => { const o = globalThis.__chailou.tower.overdriveState(); return !!(o && o.kind === 'frenzy' && o.armedForFloor === 4) })
+  }
+  assert.equal(await overdrive('cancel'), false); ok('tower_overdrive 关闭：不准备助推')
+  assert.equal(await overdrive('fail'), false); ok('tower_overdrive 播放失败：不准备助推')
+  await t.shot('tower-prep-overdrive')
+  assert.equal(await overdrive('complete'), true); ok('tower_overdrive 看完：本层狂暴 30 秒已准备')
   const shows = await t.adShows()
   console.log(`本场景共拉起视频 ${shows} 次`)
 }

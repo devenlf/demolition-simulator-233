@@ -3454,6 +3454,11 @@ export class MainGame {
         TowerSave.save()
       },
       towerSetConsecFails: (k: number) => { TowerSave.data.consecFails = Math.max(0, Math.floor(k || 0)); TowerSave.save() },
+      // 爬塔 M2（验收截图 / 场景测试用）：特效、武器等级、拥有、放大招
+      towerFx: TowerFx,
+      towerOwn: (id: string) => { TowerSave.ownWeapon(id, false); TowerSave.syncToState(State as any, Run as any) },
+      towerSetWeaponLevel: (id: string, lv: number) => TowerSave.setWeaponLevel(id, lv),
+      skill: () => g.fireUltimate(),
     }
   }
 }

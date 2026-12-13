@@ -602,10 +602,33 @@ export class HudLayer {
     }
 
     this.updateContract(v)
+    this.avoidTopRight(scale)
     this.updateWorld(v, scale)
   }
 
   private lastUltKey = ''
+  /** 爬塔顶栏让开右上方块的那次布局（窗口尺寸 / 缩放 / 方块个数变了才重量） */
+  private twAvoidKey = ''
+
+  /**
+   * 【233 版改动】爬塔顶栏整屏居中，右上多了「超武」方块以后，16:9 这类窄屏上顶栏右端会压住「整备」方块（原版也按 993 宽的安全区设计，见 PLAN §6）。
+   * 压住时把顶栏往左挪到方块左边 6 像素（不越过左上金币）；不压就不动。只在尺寸 / 缩放 / 方块变化时量一次。
+   */
+  private avoidTopRight(scale: number) {
+    const key = `${window.innerWidth}x${window.innerHeight}|${scale}|${this.towerMode ? 1 : 0}|${this.towerSuperTile.style.display}|${this.twLine.textContent ? this.twLine.textContent.length : 0}`
+    if (key === this.twAvoidKey) return
+    this.twAvoidKey = key
+    css(this.ctWrap, 'transform', '')
+    if (!this.towerMode) return
+    const ct = this.ct.getBoundingClientRect(), tr = this.trRow.getBoundingClientRect()
+    const coins = (this.coinText.parentElement || this.coinText).getBoundingClientRect()
+    if (ct.width <= 0 || tr.width <= 0) return
+    const over = ct.right - (tr.left - 6 * scale)
+    if (over <= 0) return
+    const room = Math.max(0, ct.left - (coins.right + 6 * scale))
+    const shift = Math.min(over, room)
+    if (shift > 0) css(this.ctWrap, 'transform', `translateX(${(-shift / scale).toFixed(1)}px)`)
+  }
 
   private updateContract(v: HudView) {
     const tb = v.tower ? v.tower.bar : null
