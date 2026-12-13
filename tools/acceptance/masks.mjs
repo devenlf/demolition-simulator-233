@@ -330,7 +330,11 @@ export default async function (t) {
     const br = ct ? ct.getBoundingClientRect() : null
     const overBar = !!br && br.width > 0 && !(r.left >= br.right - 1 || r.right <= br.left + 1 || r.bottom <= br.top || r.top >= br.bottom)
     const inSafe = r.left >= 0 && r.top >= 0 && r.right <= W - 47 + 1 && r.bottom <= H - 21 + 1
-    return { ok: inSafe && !overBar && r.width >= 100 && r.height >= 36, rect: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)], inSafe, overBar }
+    // 尺寸按 HUD 的缩放比：原版 104×38，「超武」方块原版 50 宽
+    const sup = document.getElementById('hud_tower_super')
+    const k = sup ? sup.getBoundingClientRect().width / 50 : 1
+    const sizeOk = Math.abs(r.width - 104 * k) <= 3 && Math.abs(r.height - 38 * k) <= 3
+    return { ok: inSafe && !overBar && sizeOk, rect: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)], scale: +k.toFixed(3), inSafe, overBar, sizeOk }
   })
   report.nextTile = nextTile
   if (!nextTile.ok) bad++

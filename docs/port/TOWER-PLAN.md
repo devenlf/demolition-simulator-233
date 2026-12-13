@@ -6,6 +6,9 @@
 > **M1 骨架已完成（port/tower-m1，2026-12-13）**：接入点对照见 §2.1，验收见 PLAN 第 7 节末「爬塔 M1」。
 > **M2 武器与升级已完成（port/tower-m2，2026-12-13）**：破城巨锤（.glb 模型 / 三段 / 无冷却 / 点按缓冲 / 冲击波 / 震裂区 / 打击特效）、TowerFx、武器 Lv1–30 与 9 技能接进手感、
 > 三把档位、技能键 / 攻击键倒计时、超武入口和面板、爬塔称号 13 个；接入点见 §2.2，验收见 PLAN 第 7 节末「爬塔 M2」。
+> **M3 区段与规则已完成（port/tower-m3，2026-12-13）**：21–40 层大地块（每层一块地、「搬运中…」）、41–80 层整图（LoadTowerWorld 一次装好、同区段换层不重载、
+> 指路光柱、过图走路不计时、3 秒后「直达下一栋」）、Boss 四规则、7 种词缀与互斥、黄金屋 / 极脆层、三选一换一批、结构疲软、夜间层、整图层的投影 / 绘制距离；
+> 接入点见 §2.3，验收见 PLAN 第 7 节末「爬塔 M3」。
 > 原版爬塔数值还在调（M5tune 第四轮、T6 用实测拆速给 9 把新武器定 `WEAPON_TUNE`）：**出包前 `npm run export-tower <新提交>` 重导一次、跑 `npm test`**。
 
 ## 1. 现状：这一轮做完的
@@ -30,7 +33,8 @@
 | `TowerFx.lua`（643） | `game/art/tower-fx.ts` | **M2 完成** | `tower-fx.test`：本机 lua 跑原版逐帧对拍 300 帧 3490 个实例 + 碎屑 / 闪屏 / 震裂区回调 |
 | `Tools.lua` 爬塔部分（冷却按武器、ToolCdMul、点按缓冲、巨锤姿态 / glow）/ `buildTowerHammer` | `game/tools.ts`、`game/art/tower-weapon-model.ts`、`render/weapon-mesh.ts` | **M2 完成** | `tools.test` 爬塔模式 1100 帧对拍原版 Tools.lua；整局 `game-tower-m2` |
 | `TowerPanel.lua` 超武那块、Hud 超武方块 / main.lua 武器档位 | `ui/tower.ts`、`main/tower-views.ts`、`main/tower-glue.ts`、`main/game.ts` | **M2 完成**（port/tower-m2，§2.2） | `game-tower-m2`、ui-preview、浏览器 tower-shots / tower-m2-shots / masks |
-| `Arsenal/*.lua`（5.4k）/ main.lua 其余接入（大地块 / 整图、超武分帧框架） | — | M3–M4 | — |
+| `LevelSite.lua` 整图（LoadTowerWorld / SwitchTowerPlot / PlotInfo / MarkTowerPlotCleared / SetTowerBeacon）、`District.lua` 爬塔模式、main.lua 21–80 层接入 | `game/level-site.ts`、`game/district.ts`、`game/art/tower-beacon.ts`、`main/game.ts` / `tower-glue.ts`、`ui/hud.ts`、`render/render-dist.ts` | **M3 完成**（port/tower-m3，§2.3） | `level-site-tower.test`：厂区 + 小镇整图清单 / 换层 / 光柱 / District 爬塔模式 34 步对拍 2bf27d7；整局 `game-tower-m3` |
+| `Arsenal/*.lua`（5.4k）/ main.lua 其余接入（超武分帧框架） | — | M4 | — |
 
 数据一条命令重导：`npm run export-tower [提交号]`（`tools/export-tower.mjs` → `tools/export-tower.lua`；不碰 `export-lua.lua`）。
 新 `.ts` 的 Cocos `.meta` 是手工生成的（uuid4，格式同现有），没走构建；合并后统一构建一次确认导入无误。
@@ -70,7 +74,7 @@ arsenal-frame.ts（预算 / 配额 / 冷却；监听注册表的「模块停用�
 
 | 类别 | 原版（main.lua 2bf27d7） | 233 | 状态 |
 |---|---|---|---|
-| A 启动 / 回调 | 4315–4317 读档 / provider；4663–5036 Tower.Init；4462–4472 Hud 回调；4538 重置；4570–4577 首页；4646–4661 暂停 | `wireRules` 接塔存档本机存储并读档；`TowerGlue.install`（State.towerProvider、Tower.setEnv、Tower.init 15 个回调、TowerGrowth.page、TowerCards.onChange）；首页 `onHomeTower`；右上整备 / 首页、暂停菜单三个按钮的爬塔分支；设置清档连塔存档 | 完成（M3 的 CanSwitchPlot / onSwitchFloor / 过图 4 个回调不接） |
+| A 启动 / 回调 | 4315–4317 读档 / provider；4663–5036 Tower.Init；4462–4472 Hud 回调；4538 重置；4570–4577 首页；4646–4661 暂停 | `wireRules` 接塔存档本机存储并读档；`TowerGlue.install`（State.towerProvider、Tower.setEnv、Tower.init 15 个回调、TowerGrowth.page、TowerCards.onChange）；首页 `onHomeTower`；右上整备 / 首页、暂停菜单三个按钮的爬塔分支；设置清档连塔存档 | 完成（CanSwitchPlot / onSwitchFloor / 过图回调 M3 接上，见 §2.3） |
 | B 楼层加载（街边单） | onLoadFloor 4689–4833 街边分支、placeTowerFloorStart 3404–3509、setTowerStreetHidden 3771 | `game.loadTowerFloor`（浏览器缺楼型数据先「搬运中…」）、`placeTowerFloorStart`、`setTowerStreetHidden`；墙上 setTowerHpMul / SupportLossMul / Fragile、黄金屋 +5、宝箱楼 +3、不出金色箱、宝箱运气 | 完成（大地块 / 整图 M3） |
 | C 伤害（M1 用得到的） | 766–824 承重 / 重压 / 承重克星、796 effectivePower、863–894 炸药、2786–2900 暴击 / 余震、3123–3196 塌落 / 眩晕 | `loadStoreys` / `loadPenalty` / `effectivePower` / `onExplode` / `onImpact` / `onChunkImpact` / `stunMul` 爬塔分支 | 完成；巨锤冲击波 / 震裂区、脉冲 / 火箭 / 蓝焰爬塔档位、出手冷却 toolCdMul 是 M2 |
 | D 金币 | 4727 碎渣即时折现、4294 flushTowerPendingCoins、423–481 / 927–932 保留楼 / 保险箱 / 道具、4743 开箱 | `Debris.onTowerSpawn`、`Collapse.flushPendingCoins`、`Flow.onPropBreak / onSafeCells`、`Crates.onTowerCoins / onTowerStat`、`Tower.onProtectedHurt`；爬塔免耗材 / 炸药费 | 完成 |
@@ -93,6 +97,18 @@ arsenal-frame.ts（预算 / 配额 / 冷却；监听注册表的「模块停用�
 | main.lua 323–330 / 4477 / 5742 TowerFx Init / 闪屏 / Update、Clear 各处 | `game.ts` 构造 / 每帧、`tower-glue closeAll`、`loadTowerFloorNow`、`restoreFromTower` | 完成 |
 | TowerPanel super 视图、Hud 1156 / 1348 / 1979 towerSuperTile、Theme 515 SuperButton | `ui/tower.ts`、`ui/hud.ts`、`tower-views.ts towerSuperView`、`tower-glue openSuper / backFromSuper / superAction` | 完成 |
 | tower_free_up / tower_overdrive（通关卡 / 整备战前助推） | M1 已接按钮；M2 补整局三分支测试 | 完成 |
+
+### 2.3 M3 接入点对照（port/tower-m3）
+
+| 原版（2bf27d7） | 233 | 状态 |
+|---|---|---|
+| District.lua towerMode / towerWholeWorld / SetTowerMode、roomFail 0.5 秒退避、emptyDone、makeRoom / enforce 爬塔兜底、WakePlot（主楼按格数排，table.sort）、FreezeOutside、ResetSlotsWhere、HasPlotSlots / PlotSlots / MeasurePlot、Unload 放楼型缓存 | `game/district.ts`（`load(list, name, opts)`、`setTowerMode`、`wakePlot` …；主楼排序用 `lua-compat.ts luaSort` 复现 Lua 的不稳定排序）；代理投影 / 170 米经可选 `DistrictHost.setProxyRender`；233 加 `leanFreeze`（整图冻结时没拆过的退回代理、拆空的不留外观，省内存） | 完成，对拍（level-site-tower）；建网格那步「攒满 2 毫秒再让出」没跟（只影响分帧节奏，PLAN §6） |
+| LevelSite.lua LoadTowerWorld / SwitchTowerPlot / buildPlotOverlay / WorldBounds / PlotInfo / MarkTowerPlotCleared / SetTowerBeacon、整图的树 125 / 远景 240 米、isClearForDecor 整图分支、Slots 带 floorNo | `game/level-site.ts levelSiteLoadTowerWorld / levelSiteSwitchTowerPlot / levelSitePlotInfo / levelSiteWorldBounds / levelSitePlotClearedSlab`（本层叠加单独一份清单 `level-plotfx`，底坪按块分组 `plot<号>`）；`game/art/tower-beacon.ts` | 完成，对拍 |
+| main.lua 4694–4833 onLoadFloor 大地块 / 整图分支、4834 CanSwitchPlot、4837–4942 onSwitchFloor、4943–4979 onPlotCleared / onTransitChanged / onTransitFinished / onTeleportNext / PlotRegion / IsInRegion / IsNearTargetPlot | `game.ts loadTowerFloor（浏览器先读整块地 / 整张图的楼型）/ loadTowerFloorNow / switchTowerFloor / markTowerPlotCleared / teleportToTowerPlot …`，`tower-glue.ts` 接进 Tower.init | 完成 |
+| main.lua 4374–4392 District.onActivate 爬塔段、4287 applyTowerWallDistances、Props.SetTowerMode | `game.ts towerActivate / applyTowerWallDistances`（world-api 可选 `setWallRender`）、`props-glue.ts towerMode`（可选 `setRenderDistance`）；渲染层 `render/render-dist.ts` 按距离开关渲染器 | 完成（树 / 远景的绘制距离只记在清单里，PLAN §6） |
+| main.lua 390–409 isCurrentTowerPlotWall / finishTransitIfTargetHit、423–436 hurtProtected 整图分支、528 crumbleTowerRest 用 PlotSlots、866 / 1000 / 2830 / 2917 / 3144 过图只伤本层、3404–3509 placeTowerFloorStart 大地块分支、5985 保留楼标签 | `game.ts` 同名方法 / 同位置 | 完成（ars_ 那两处 2193 / 2266 是 M4） |
+| Hud.lua 1158–1167 hud_tower_next、2410 SetTowerNextVisible、4472 onTowerNext | `ui/hud.ts towerNextTile`、`TowerHudView.next`、`UiCallbacks.onTowerNext` | 完成 |
+| main.lua 155–196 applyLighting towerMode（阴影 2 级 46 米） | 不改（高画质本来 2 级 42 米，不碰 look.ts） | 有意不跟（PLAN §6） |
 
 ## 3. world-api 要新增的接口（渲染能力）
 
@@ -199,7 +215,7 @@ arsenal-frame.ts（预算 / 配额 / 冷却；监听注册表的「模块停用�
 | **M0（本轮，已完成）** | 数据导出、纯逻辑全部、Wall 爬塔字段、超武框架预算 / 配额 / 冷却、方案 | 对拍全过（§1） |
 | **M1 骨架（完成，port/tower-m1）** | 主循环接 Tower（§2 A / B 的街边单 / D / E / H / J）、首页入口、整备面板（武器 / 技能）、通关 / 失败 / 引导 / 三选一卡、局内顶栏 + 右上方块、搬运中遮罩、7 个广告位接 233、塔存档本机、塔钱包；1–20 层（街边单）；NullWorld 整局测试 | ① 首页一路打通 1–20 层（node 整局测试 + 浏览器场景）；② 失败不清档、金币保留、切后台 / 杀进程后余额不丢；③ 零合同直接进塔能看爬塔视频；④ 合同模式统计 / 成就 / 成绩 / 地块进度零污染，合同整局测试全过；⑤ `towerHpMul` 生效（同一把武器第 1 层和第 20 层打穿同一面墙的次数比 ≈ H(20)/H(1)）；⑥ 不出金色箱，换层 / 退塔无标签 / 光照 / 碰撞残留；⑦ 卡片 / 面板和原版截图对照；⑧ 局内提示全部 ≤10 字 |
 | **M2 武器与升级（完成，port/tower-m2）** | 破城巨锤（模型 glb、F1 试用、三段、冲击波 / 震裂区、蓄力发光）、现成三把（脉冲 / 火箭 / 蓝焰）爬塔档位、金币工具线、Lv1–30、9 技能、超武面板、通用技能键、`tower_free_up` / `tower_overdrive`；另加爬塔称号 13 个（§9.1） | ① 巨锤 1 段 power 5、2/3 段 6，无冷却手感录屏；② 升级价 / 效果对拍 TowerTune；③ 广告成功 / 关闭 / 无填充三分支（场景测试 `--ad complete/cancel/fail`）；④ 技能键驱动蓝焰炮大招、冷却显示 |
-| **M3 区段与规则** | 21–80 层：大地块（lot）+ 整图（park / town）`LoadTowerWorld` 无缝换层、过图行走 + 直达下一栋、Boss 规则、词缀生效（危楼支撑、防爆、重压、限时、金币楼、宝箱楼、开局加速）、黄金屋 / 极脆层（`setTowerFragile`、每帧 `Wall.beginFrame()`）、三选一 + 换一批、结构疲软、夜间层 | ① 每区段抽 3 层实打；② 41–80 同区段不重载；③ 手机预览帧率 ≥30、可拆格 ≤10 万；④ 词缀互斥 / 奖惩 / 保留楼不折现测试锁定；⑤ 合同地块进度零污染 |
+| **M3 区段与规则（完成，port/tower-m3）** | 21–80 层：大地块（lot）+ 整图（park / town）`LoadTowerWorld` 无缝换层、过图行走 + 直达下一栋、Boss 规则、词缀生效（危楼支撑、防爆、重压、限时、金币楼、宝箱楼、开局加速）、黄金屋 / 极脆层（`setTowerFragile`、每帧 `Wall.beginFrame()`）、三选一 + 换一批、结构疲软、夜间层 | ① 每区段抽 3 层实打；② 41–80 同区段不重载；③ 手机预览帧率 ≥30、可拆格 ≤10 万；④ 词缀互斥 / 奖惩 / 保留楼不折现测试锁定；⑤ 合同地块进度零污染 |
 | **M4 新武器** | 9 把超级武器（模型 glb、TowerFx / 持续体特效、双模普攻 / 大招）、分帧塌落队列（依赖 2bf27d7 Wall 分析器）、Boss 60% 配额接 ctx | ① 每把和原版截图 / 录屏对照（§3.3 美术标准）；② 每把一个对拍或单测锁伤害与范围（原版 `Dev/tower_arsenal_test.lua` / `tower_m4*_test.lua` 有现成用例可对照）；③ 核爆 0.4 秒 5 圈、单帧 ≤3000 格、Boss ≤60%；④ 满屏特效帧率 ≥30（低端机实测） |
 | **M5 收尾** | 81–120 + 无限、`npm run export-tower <最新>` 同步原版调参、成绩 / 称号墙加爬塔、百度埋点、全流程打磨、低端机性能 | ① 1–120 抽测 + 无限 3 圈（node 全流程测试，对照原版 `tower_fullrun_test`）；② 埋点在百度后台可见；③ 合同 + 爬塔全部回归；④ 提交预览给用户 |
 
@@ -247,5 +263,6 @@ arsenal-frame.ts（预算 / 配额 / 冷却；监听注册表的「模块停用�
   - `Contract.seqDone`（2bf27d7 新字段）合同线要带上，否则分段起爆层的 ×1.4 奖励永远拿不到（tower.ts 读 `(Contract as any).seqDone`）。
 - **超武分帧塌落**依赖 2bf27d7 的 Wall 分析器（`BeginAnalyzeSupport / StepAnalyzeSupport / DetachCells`）——233 现在没有，M4 前必须有人搬（合同线同步 Wall.lua 时一起最好）。
 - 原版碎块格子表用 `pairs` 建：`maxCells` 截断在碎块中途时先掉哪几格不定（原版自己也不定），233 按下标从小到大。
-- 低端机：整图几十万三角形 + 300–400 个动态特效网格 + 泛光，没实测过。
+- 低端机：整图几十万三角形 + 300–400 个动态特效网格 + 泛光，没实测过。M3 在 Mac 上量过整图层（PLAN §7 末「爬塔 M3」：三档都 60 帧、绘制 270–750 次、三角形 0.3–1.2 百万、
+  可拆 ≤10 万格），**真机帧率 / JS 堆（小镇整图约 250–320 MB，GC 前）要主会话在手机上测**；扛不住就按 §9 ⑤ 降档（关整图邻地块代理投影已是原版做法，再缩代理绘制距离 170 → 120 米）。
 - ~~武器 glb 还没在 Cocos 里导入过~~ → M2 已导入 titan_hammer 并在运行时读到（§6）；其余 9 把 M4 照办。
