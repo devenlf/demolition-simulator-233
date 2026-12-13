@@ -4,6 +4,8 @@
 //     轨道炮（蓄满 / 松手交替：贯穿隧道 + 横切 + 末端爆裂）、打桩机（抽底塌方 + 两次余震）；
 //   另记这段时间里 TowerFx 可见实例峰值、超武自带节点峰值、分帧队列长度峰值、每帧掉落格数峰值（≤ 3000）。
 //   node tools/browser/run.mjs tools/browser/scenarios/perf-arsenal.mjs --gpu --size 844x390@3 --port 18533 --quality <high|mid|low>
+// --set m4b（爬塔 M4b）：黑洞 / 空袭 / 龙卷风 / 核爆都 Lv30，各打 6 秒满屏大招——每 0.6 秒清冷却再放一次大招（黑洞 / 龙卷风场上最多 2 个，
+//   空袭信标 / 核爆叠着放），同时按住普攻（每 0.25 秒清出手冷却）；另记 M4b 特效节点实例峰值（并进 drawFx('towerfx') 的那部分）。
 // 本机（Mac + ANGLE Metal）的数，不代表手机；结果另存 perf-arsenal.json。
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -24,11 +26,13 @@ export default async function (t) {
   await t.wait(300)
   await t.cb('onHomeTower')
   await until(t, () => { const c = globalThis.__chailou; return c.tower.active() && c.contract.working() && !c.game.tower.loadingText }, 90000)
-  const IDS = ['cluster_gun', 'chain_hammer', 'flail', 'railgun', 'quake_piler']
+  const M4B = t.opt('set', '') === 'm4b'
+  const IDS = M4B ? ['black_hole', 'airstrike', 'tornado', 'nuke'] : ['cluster_gun', 'chain_hammer', 'flail', 'railgun', 'quake_piler']
   await t.ev(ids => { const c = globalThis.__chailou; for (const id of ids) { c.towerOwn(id); c.towerSetWeaponLevel(id, 30) } c.towerSave.data.best = 100; c.towerSetCoins(99999) }, IDS)
   const PLAN = {
     cluster_gun: { dist: 7, pump: null }, chain_hammer: { dist: 6, pump: null }, flail: { dist: 2.4, pump: [600, 400] },
     railgun: { dist: 8, pump: [900, 350] }, quake_piler: { dist: 2.5, pump: null },
+    black_hole: { dist: 7, pump: null, ult: true }, airstrike: { dist: 9, pump: null, ult: true }, tornado: { dist: 8, pump: null, ult: true }, nuke: { dist: 11, pump: null, ult: true },
   }
   for (const id of IDS) {
     await t.ev(() => { globalThis.__chailou.towerStart(21) })
@@ -55,13 +59,15 @@ export default async function (t) {
     // 这段时间的峰值（每帧查）
     await t.ev(() => {
       const c = globalThis.__chailou, g = c.game
-      const pk = window.__arsPeak = { fx: 0, nodes: 0, q: 0, cells: 0 }
+      const pk = window.__arsPeak = { fx: 0, nodes: 0, q: 0, cells: 0, m4b: 0 }
+      g.arsenal.m4bPeak = 0
       const tick = () => {
         const s = g.arsenal.stats()
         pk.fx = Math.max(pk.fx, c.towerFx.list().filter(i => i.visible).length)
         pk.nodes = Math.max(pk.nodes, s.fxNodes)
         pk.q = Math.max(pk.q, s.sliced + s.deferred)
         pk.cells = Math.max(pk.cells, s.maxSlicedCells)
+        pk.m4b = Math.max(pk.m4b, g.arsenal.m4bPeak)
         if (window.__arsPeakOn) requestAnimationFrame(tick)
       }
       window.__arsPeakOn = true
@@ -73,6 +79,17 @@ export default async function (t) {
         const c = globalThis.__chailou; const t0 = performance.now()
         while (performance.now() - t0 < 8600) { c.hold(true); await new Promise(r => setTimeout(r, on)); c.hold(false); await new Promise(r => setTimeout(r, off)) }
       }, p.pump[0], p.pump[1])
+    } else if (p.ult) {
+      // M4b：每 0.6 秒清冷却放一次大招 + 一直按着普攻（每 0.25 秒清出手冷却），满屏大招持续体叠着测
+      pump = t.ev(async () => {
+        const c = globalThis.__chailou, g = c.game; const t0 = performance.now(); let k = 0
+        while (performance.now() - t0 < 8600) {
+          g.tools.resetTowerCooldowns()
+          if (k % 12 === 0) { g.skillCds.clear(); c.skill() }
+          k++
+          await new Promise(r => setTimeout(r, 50))
+        }
+      })
     } else {
       // 冷却期间也一直按着（fps 里 hold(true)）；另外每 0.25 秒清一次出手冷却，按满屏特效测
       pump = t.ev(async () => { const g = globalThis.__chailou.game; const t0 = performance.now(); while (performance.now() - t0 < 8600) { g.tools.resetTowerCooldowns(); await new Promise(r => setTimeout(r, 250)) } })
@@ -84,7 +101,7 @@ export default async function (t) {
     const m = await mem(t)
     out.runs.push({ id, target: who, fps: f, peak: pk, mem: { tex: MB(m.tex), rb: MB(m.rb), js: MB(m.js) } })
     console.log(`[${id} Lv30 · ${who}] 帧率 ${f.fps}（rAF ${f.rafFps}，最慢一帧 ${f.worstFrameMs} ms）· 每帧逻辑中位 ${f.logicMedianMs} ms、最慢 ${f.logicMaxMs} ms · 引擎 JS 中位 ${f.tickMedianMs} / 95% ${f.tickP95Ms} ms`)
-    console.log(`    绘制 ${f.draws} 次 · 三角形 ${f.tris} · 每帧 + gl.finish 中位 ${f.gpuMedianMs} ms、95% ${f.gpuP95Ms} ms · TowerFx 峰值 ${pk.fx} 个 · 超武节点峰值 ${pk.nodes} · 队列峰值 ${pk.q} · 每帧掉落峰值 ${pk.cells} 格 · JS 堆 ${MB(m.js)}MB · 贴图 ${MB(m.tex)}MB`)
+    console.log(`    绘制 ${f.draws} 次 · 三角形 ${f.tris} · 每帧 + gl.finish 中位 ${f.gpuMedianMs} ms、95% ${f.gpuP95Ms} ms · TowerFx 峰值 ${pk.fx} 个 · 超武节点峰值 ${pk.nodes} · 队列峰值 ${pk.q} · 每帧掉落峰值 ${pk.cells} 格${M4B ? ` · M4b 节点实例峰值 ${pk.m4b}` : ''} · JS 堆 ${MB(m.js)}MB · 贴图 ${MB(m.tex)}MB`)
   }
-  await writeFile(join(t.outDir, 'perf-arsenal.json'), JSON.stringify(out, null, 2))
+  await writeFile(join(t.outDir, M4B ? 'perf-arsenal-m4b.json' : 'perf-arsenal.json'), JSON.stringify(out, null, 2))
 }
