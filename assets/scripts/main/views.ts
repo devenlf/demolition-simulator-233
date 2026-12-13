@@ -25,6 +25,7 @@ import { RARITY_NAMES, Records, TITLE_CATEGORIES, TITLE_DEFS, type StateView } f
 import { Run } from '../game/run'
 import { State } from '../game/state'
 import { Training, type TrainCard } from '../game/training'
+import { Upkeep } from '../game/upkeep'
 import { Prefs } from './prefs'
 
 // ============================================================================ 常量（原版界面里写死的）
@@ -182,6 +183,25 @@ export function upgradeDot(): boolean {
   return State.canAffordSomething()
 }
 
+/**
+ * 左上金币下面那一行：手上这把工具花多少耗材 ≈ 原版 0d4b045 Hud.CostLine(def, freeAll)。返回 [文字, 种类]
+ * （power / fuel / explosive / free / none，界面按种类着色）；freeAll = 免耗材道具 / 广告「免耗材 3 分钟」生效中（Buffs.FreeUpkeep）
+ */
+export function costLine(def: ToolDef | null | undefined, freeAll: boolean): [string, 'power' | 'fuel' | 'explosive' | 'free' | 'none'] {
+  if (!def) return ['', 'none']
+  const u = def.upkeep
+  if (!u) return [def.name + '：不花耗材', 'none']
+  const name = (CFG.Upkeep.names as Record<string, string>)[u.kind] || '耗材'
+  if (State.isTrialTool(def.id)) return [`${def.name}：${name}全免（试用武器）`, 'free']
+  if (freeAll) return [`${def.name}：${name}全免（免耗材中）`, 'free']
+  if (u.kind === 'explosive') return [`炸药：每包 ${formatNum(Upkeep.packPrice())}（引爆时扣）`, 'explosive']
+  const per = u.per * Upkeep.scale()
+  if (def.mode === 'auto' || def.mode === 'suck') {
+    return [`${def.name}：${name} 约 ${formatNum(Math.max(1, Math.floor(per / (def.cooldown || 1) + 0.5)))}/秒`, u.kind as 'power' | 'fuel']
+  }
+  return [`${def.name}：${name} 每下 ${formatNum(Math.max(1, Math.floor(per + 0.5)))}`, u.kind as 'power' | 'fuel']
+}
+
 /** 左侧限时道具竖排（≈ Hud.lua 第 1597 行 Hud.SetBuffs，最多 6 个；数据就是 Buffs.list()） */
 export function buffsView(): BuffView[] {
   return Buffs.list().slice(0, 6)
@@ -281,7 +301,8 @@ export function contractBarView(s: SpecialScene = {}): ContractBarView | null {
   return {
     title: h.title, timeLeft: h.timeLeft, demolish: h.demolish, target: h.target,
     main: h.main ?? null, mainTarget: h.mainTarget ?? null, met: h.met, clear: h.clear, reached: h.reached,
-    spent: h.spent ?? null, special: special || '', specialOk,
+    spent: h.spent ?? null, spentPower: h.spentPower, spentFuel: h.spentFuel, spentExplosive: h.spentExplosive, earned: h.earned,
+    special: special || '', specialOk,
   }
 }
 

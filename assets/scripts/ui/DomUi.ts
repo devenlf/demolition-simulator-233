@@ -22,7 +22,7 @@ import { C, css, div, pt, setClickSfx, setText, show, span } from './dom'
 import { BriefLayer, ResultLayer } from './docs'
 import { HomeLayer } from './home'
 import { HudLayer } from './hud'
-import { AchievePanel, BoardPanel, CrateOfferPanel, IapPanel, OvertimePanel, PausePanel, SettingsPanel, ShopPanel, ShortPanel } from './panels'
+import { AchievePanel, BoardPanel, CrateOfferPanel, CratePendPanel, IapPanel, OvertimePanel, PausePanel, SettingsPanel, ShopPanel, ShortPanel } from './panels'
 import { RecordsPanel } from './records'
 import { styleCss } from './style'
 import { TouchPad } from './touchpad'
@@ -63,6 +63,8 @@ export class DomUi {
   readonly pause: PausePanel
   readonly settings: SettingsPanel
   readonly crateOffer: CrateOfferPanel
+  /** 待领列表（原版 0d4b045） */
+  readonly cratePend: CratePendPanel
   readonly short: ShortPanel
   readonly achieve: AchievePanel
   readonly records: RecordsPanel
@@ -73,6 +75,8 @@ export class DomUi {
   private readonly topLayer: HTMLDivElement
   private readonly toastWrap: HTMLDivElement
   private readonly toastText: HTMLDivElement
+  private readonly noticeBox: HTMLDivElement
+  private readonly noticeText: HTMLDivElement
   private readonly titleToasts: HTMLDivElement
   private readonly fadeEl: HTMLDivElement
   private readonly loadingEl: HTMLDivElement
@@ -81,6 +85,8 @@ export class DomUi {
 
   private toastSeq: number | undefined
   private toastT = 0
+  private noticeSeq: number | undefined
+  private noticeT = 0
   private titleSeq: number | undefined
   private viewW = 0
   private viewH = 0
@@ -125,13 +131,14 @@ export class DomUi {
     this.pause = new PausePanel(pl, cb)
     this.settings = new SettingsPanel(pl, cb)
     this.crateOffer = new CrateOfferPanel(pl, cb)
+    this.cratePend = new CratePendPanel(pl, cb)
     this.short = new ShortPanel(pl, cb)
     this.achieve = new AchievePanel(pl, cb)
     this.records = new RecordsPanel(pl, cb)
     this.iap = new IapPanel(pl, cb)
     this.popupEls = {
       brief: this.brief.layer, result: this.result.layer, overtime: this.overtime.p.layer, shop: this.shop.p.layer,
-      board: this.board.p.layer, pause: this.pause.p.layer, settings: this.settings.p.layer, crateOffer: this.crateOffer.p.layer,
+      board: this.board.p.layer, pause: this.pause.p.layer, settings: this.settings.p.layer, crateOffer: this.crateOffer.p.layer, cratePend: this.cratePend.p.layer,
       short: this.short.p.layer, achieve: this.achieve.p.layer, records: this.records.p.layer, iap: this.iap.p.layer,
     }
     for (const k of Object.keys(this.popupEls) as UiPopup[]) show(this.popupEls[k], false)
@@ -141,9 +148,18 @@ export class DomUi {
     // 提示条（Hud.Toast）、称号横幅、黑场（Hud.FadeIn）
     this.topLayer = div('layer', this.stage)
     const topSafe = div('safe', this.topLayer)
-    this.toastWrap = div('toast', topSafe)
+    // toast 和醒目提示条一列（原版 Hud.lua：Column top 236、gap 10 { toastLabel_, noticeBox_ }）
+    const toastCol = div('toastcol', topSafe)
+    this.toastWrap = div('toast', toastCol)
     this.toastText = div('toast-t', this.toastWrap)
     show(this.toastWrap, false)
+    // 醒目提示条（原版 0d4b045 Hud.Notice：深底橙边小切角、橙色 ▲ + 黄字，文字定宽 230）
+    this.noticeBox = div('notice row bv bvs', toastCol)
+    this.noticeBox.id = 'hud_notice'
+    span('notice-a', this.noticeBox, '▲')
+    this.noticeText = div('notice-t', this.noticeBox)
+    this.noticeText.id = 'hud_notice_text'
+    show(this.noticeBox, false)
     this.titleToasts = div('layer', topSafe)
     this.fadeEl = div('fade', this.stage)
     show(this.fadeEl, false)
@@ -276,6 +292,7 @@ export class DomUi {
         case 'pause': this.pause.update(view.pause!); break
         case 'settings': this.settings.update(view.settings!); break
         case 'crateOffer': this.crateOffer.update(view.crateOffer!); break
+        case 'cratePend': this.cratePend.update(view.cratePend!); break
         case 'short': this.short.update(view.short!); break
         case 'achieve': this.achieve.update(view.achieve!); break
         case 'records': this.records.update(view.records!); break
@@ -302,6 +319,24 @@ export class DomUi {
       this.toastT -= dt
       if (this.toastT <= 0) show(this.toastWrap, false)
       else if (this.toastT < 0.2) css(this.toastText, 'opacity', (this.toastT / 0.2).toFixed(2))
+    }
+
+    // 醒目提示条（≈ Hud.Notice：到时间收起；text 空 = 马上收起）
+    const n = view.notice
+    if (n && n.seq !== this.noticeSeq) {
+      this.noticeSeq = n.seq
+      if (n.text) {
+        this.noticeT = n.dur ?? 5.0
+        setText(this.noticeText, n.text)
+        show(this.noticeBox, true)
+      } else {
+        this.noticeT = 0
+        show(this.noticeBox, false)
+      }
+    }
+    if (this.noticeT > 0) {
+      this.noticeT -= dt
+      if (this.noticeT <= 0) show(this.noticeBox, false)
     }
 
     // 称号横幅

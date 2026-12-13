@@ -2,13 +2,13 @@
 // 加上各面板自己的「开着没有」（原版每个面板模块里的 open_）。同一时间只开一个；首页 / 暂停菜单也算弹窗。
 // 「模态」（原版 Hud.IsModalOpen：合同书、验收单、超时救援 + RegisterModal 的那些）= 任何一个开着。不 import 'cc'。
 
-/** 弹窗名（原版 Theme.RegisterPopup 的 name；rank → records，crate_offer → crateOffer，tool_short → short；iap 是 233 版内购） */
+/** 弹窗名（原版 Theme.RegisterPopup 的 name；rank → records，crate_offer → crateOffer，crate_pend → cratePend，tool_short → short；iap 是 233 版内购） */
 export type PopupName = 'home' | 'pause' | 'brief' | 'result' | 'overtime' | 'shop' | 'settings' | 'achieve' | 'records' | 'board'
-  | 'crateOffer' | 'short' | 'iap'
+  | 'crateOffer' | 'cratePend' | 'short' | 'iap'
 
 /** 原版注册顺序（Hud.Init 先注册 brief / result / overtime，之后 Board、Shop、Settings、RankPanel、AchievePanel、Home、Pause、CratePanel、ShortPanel） */
 export const POPUP_ORDER: PopupName[] = ['brief', 'result', 'overtime', 'board', 'shop', 'settings', 'records', 'achieve', 'home', 'pause',
-  'crateOffer', 'short', 'iap']
+  'crateOffer', 'cratePend', 'short', 'iap']
 
 export class Popups {
   private open_ = new Set<PopupName>()

@@ -22,6 +22,7 @@ export type UiPopup =
   | 'pause' // 暂停菜单
   | 'settings' // 设置
   | 'crateOffer' // 金色军火箱领取弹窗（CratePanel.ShowOffer）
+  | 'cratePend' // 待领列表弹窗（原版 0d4b045 CratePanel.ShowPendList：金色箱武器 + 没看的开箱加倍，每条单独计时）
   | 'short' // 金币不够（ShortPanel）
   | 'achieve' // 成就
   | 'records' // 成绩 + 称号墙（替代原版排行榜 RankPanel）
@@ -47,6 +48,8 @@ export interface UiView {
   fade?: number
   /** 局中提示条（原版 Hud.Toast）：seq 变了就重新显示 dur 秒 */
   toast?: ToastView | null
+  /** 醒目提示条（原版 0d4b045 Hud.Notice：toast 下面、橙边框 + ▲，开工「先拆上层」这类）：seq 变了重新显示 dur 秒；text 空 = 收起 */
+  notice?: ToastView | null
   /** 称号解锁小横幅（成绩系统；seq 变了弹一条，3.3 秒自己消失，可叠几条） */
   titleToast?: TitleToastView | null
   /** 加载页 */
@@ -61,6 +64,7 @@ export interface UiView {
   pause?: PauseView | null
   settings?: SettingsView | null
   crateOffer?: CrateOfferView | null
+  cratePend?: CratePendView | null
   short?: ShortView | null
   achieve?: AchieveView | null
   records?: RecordsView | null
@@ -105,6 +109,8 @@ export interface HudView {
   /** 渣土袋 */
   bag: number
   bagCap: number
+  /** 左上金币下面一行：手上这把工具花多少耗材（原版 0d4b045 Hud.CostLine）；kind 决定颜色；text 空不显示 */
+  cost?: { text: string; kind: 'power' | 'fuel' | 'explosive' | 'free' | 'none' } | null
   /** 准星：none 灰白点 / ok 白点（对准能砸的）/ warn 橙点（砸不动、太远） */
   aim: 'none' | 'ok' | 'warn'
   /** 准星下方的提示（橙字，原版 info.aimText） */
@@ -126,7 +132,7 @@ export interface HudView {
   unstuckFlash: boolean
   /** 右上「编组」（拿炸药时出现）：文字如「编组 1」；null 收起（Hud.SetGroupTile） */
   group?: string | null
-  /** 右上待领武器按钮（Hud.SetPendingOffer）；null 收起 */
+  /** 右上「待领」按钮（原版 0d4b045 Hud.SetPending：金色箱武器 + 没看的开箱加倍，「升级」正下方）；null 收起 */
   offer?: PendingOfferView | null
   /** 左侧限时道具竖排（Hud.SetBuffs），≤ 6 个 */
   buffs: BuffView[]
@@ -164,14 +170,31 @@ export interface ToolSlotView {
 }
 
 export interface PendingOfferView {
-  /** 武器 id（图标 tool_<id>.png） */
-  id: string
-  /** 武器名：按钮写「领取 <name>」 */
+  /** 一共几条：1 条写「领取 <name> / mm:ss 内有效」，多条写「待领 N 个 / 最快 mm:ss」 */
+  count: number
+  /** 第一条（最快过期）的键（gold / b<seq>）、名字（金色箱是武器名，加倍是「开箱加倍」） */
+  key: string
   name?: string
-  /** 剩余领取秒数：「04:22 内有效」 */
+  /** 第一条剩余秒数 */
   remain: number
-  /** 自定义图标路径（不给用 tool_<id>.png） */
-  icon?: string
+  /** 第一条的图标：图标名（tool_<id> / icon_coin / ui_xxx，./ui/<名>.png）或一个字符（道具字形） */
+  icon: string
+}
+
+/** 待领列表弹窗的一行（原版 CratePanel buildPendList：图标、标题、说明、倒计时、「看视频领取」「放弃」） */
+export interface CratePendRowView {
+  key: string
+  title: string
+  desc: string
+  /** 图标名或一个字符（同 PendingOfferView.icon） */
+  icon: string
+  remain: number
+  /** 233 版：这一条有免广告卡直接领（按钮不画电视、写「直接领取」） */
+  free?: boolean
+}
+
+export interface CratePendView {
+  rows: CratePendRowView[]
 }
 
 export interface BuffView {
@@ -205,6 +228,11 @@ export interface ContractBarView {
   reached: boolean
   /** 本单已花耗材（金额）；null 不显示 */
   spent?: number | null
+  /** 本单耗材分项（电 / 油 / 炸药，四舍五入）和本单进账（原版 0d4b045：合同条写「耗材 X（电 a · 油 b · 炸药 c）· 占进账 y%」，超过一半标红） */
+  spentPower?: number
+  spentFuel?: number
+  spentExplosive?: number
+  earned?: number
   /** 特殊验收状态说明（「保留建筑：完好（零损伤才拿满星）」「炸药 16/24 · 点「引爆」」）；空不显示 */
   special?: string
   /** 特殊说明颜色：true 绿 / false 橙 */
@@ -855,8 +883,11 @@ export interface UiCallbacks {
   onPause(): void
   /** 右上「编组」 */
   onGroup(): void
-  /** 右上待领武器 */
+  /** 右上「待领」：只有金色箱一条 → 领取弹窗，否则待领列表（Crates.OpenPending） */
   onOffer(): void
+  /** 待领列表：看视频领取 / 放弃（key = gold / b<seq>） */
+  onPendWatch(key: string): void
+  onPendDrop(key: string): void
   /** 奇点炮 */
   onUltimate(): void
   /** 合同条「收工结算」 */

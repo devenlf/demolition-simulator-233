@@ -218,6 +218,7 @@ export const Flow = {
   contractHud(): {
     title: string; timeLeft: number; demolish: number; target: number; main?: number; mainTarget?: number
     met: boolean; clear: number; reached: boolean; spent?: number
+    spentPower?: number; spentFuel?: number; spentExplosive?: number; earned?: number
   } | null {
     if (!Contract.working() || !Contract.def) return null
     const def = Contract.def
@@ -227,7 +228,16 @@ export const Flow = {
       met: Contract.met(), clear: Contract.clearRate(), reached: Contract.reached,
     }
     if (def.special === 'training') info.reached = Training.canSettle() // 新手训练场：最后一站才出「收工结算」
-    if (Upkeep.total() > 0) info.spent = Upkeep.total()
+    // 本单资金就是左上角的金币；这里记本单耗材（合计、电 / 油 / 炸药、本单进账，合同条算占进账几成）≈ 原版 0d4b045 cinfo
+    const spent = Upkeep.total()
+    if (spent > 0) {
+      const u = Upkeep.spent
+      info.spent = spent
+      info.spentPower = Math.floor((u.power || 0) + 0.5)
+      info.spentFuel = Math.floor((u.fuel || 0) + 0.5)
+      info.spentExplosive = Math.floor((u.explosive || 0) + 0.5)
+      info.earned = Contract.earned || 0
+    }
     return info
   },
 

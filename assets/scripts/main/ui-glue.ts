@@ -12,6 +12,7 @@ import { Crates } from '../game/crates'
 import { Training } from '../game/training'
 import { Flow } from '../game/flow'
 import { Achieve } from '../game/achieve'
+import { Buffs } from '../game/buffs'
 import type { MainGame } from './game'
 import { Prefs, applySetting } from './prefs'
 import * as V from './views'
@@ -33,7 +34,7 @@ export function toolbarIdsSafe(): string[] {
 /** 界面弹窗名 ← 主循环弹窗名（home 不是弹窗，是页面） */
 const POPUP_MAP: Record<string, UiPopup | null> = {
   home: null, pause: 'pause', brief: 'brief', result: 'result', overtime: 'overtime', shop: 'shop', settings: 'settings',
-  achieve: 'achieve', records: 'records', board: 'board', crateOffer: 'crateOffer', short: 'short', iap: 'iap' as UiPopup,
+  achieve: 'achieve', records: 'records', board: 'board', crateOffer: 'crateOffer', cratePend: 'cratePend', short: 'short', iap: 'iap' as UiPopup,
 }
 
 export interface UiGlueOpts {
@@ -84,6 +85,7 @@ export class UiGlue {
     v.mobile = g.isMobile
     v.fade = g.hud.fadeAlpha()
     v.toast = g.hud.toast
+    v.notice = g.hud.notice
     v.titleToast = g.hud.titleToast
 
     // ---------------------------------------------------------------- HUD
@@ -94,6 +96,9 @@ export class UiGlue {
     h.coinPulse = g.hud.coinPulse
     h.bag = State.bag.count
     h.bagCap = State.bagCap()
+    // 左上耗材行（≈ 原版 0d4b045 Hud.Update 的 costTool = Tools.Current()、costFree = Buffs.FreeUpkeep()）
+    const [costText, costKind] = V.costLine(cur as any, Buffs.freeUpkeep())
+    h.cost = costText ? { text: costText, kind: costKind } : null
     h.aim = g.aim.warn ? 'warn' : g.aim.ok ? 'ok' : 'none'
     h.aimText = g.aim.text
     h.charging = g.tools.isCharging()
@@ -104,8 +109,9 @@ export class UiGlue {
     h.upgradeDot = V.upgradeDot()
     h.unstuckFlash = g.hud.isUnstuckFlashing()
     h.group = g.ui.group
+    // 右上「待领」（≈ Hud.SetPending(list)）：第一条最快过期
     const pd = g.ui.pending
-    h.offer = pd ? { id: pd.id, name: pd.name, remain: pd.remain } : null
+    h.offer = pd && pd.length > 0 ? { count: pd.length, key: pd[0].key, name: pd[0].name, remain: pd[0].remain, icon: pd[0].icon } : null
     h.buffs = V.buffsView()
     h.contract = V.contractBarView(g.specialScene())
     h.contractMini = Prefs.hudMini
@@ -163,6 +169,9 @@ export class UiGlue {
     v.pause = pop.isOpen('pause') ? V.pauseView() : null
     v.settings = pop.isOpen('settings') ? V.settingsView(g.ui.settingsSeq, g.ui.settingsPage, g.isMobile, !!CFG.DevTools) : null
     v.crateOffer = pop.isOpen('crateOffer') && g.ui.offer ? V.crateOfferView(g.ui.offer) : null
+    v.cratePend = pop.isOpen('cratePend')
+      ? { rows: g.ui.pendList.map(e => ({ key: e.key, title: e.title, desc: e.desc, icon: e.icon, remain: e.remain, free: !!e.free })) }
+      : null
     v.short = null
     if (pop.isOpen('short') && g.ui.shortId) {
       // Flow.shortInfo 顺手记露出埋点：每次打开只读一次
@@ -236,7 +245,9 @@ export class UiGlue {
       onUnstuck: () => { g.unstuck() },
       onPause: () => g.openPause(),
       onGroup: () => g.cycleGroup(),
-      onOffer: () => Crates.openOffer(),
+      onOffer: () => Crates.openPending(),
+      onPendWatch: key => go(Crates.watchPending(key)),
+      onPendDrop: key => Crates.dropPending(key),
       onUltimate: () => g.fireUltimate(),
       onSettle: () => g.settleContract('settle'),
       onContractMini: mini => Prefs.setHudMini(mini),

@@ -9,6 +9,10 @@ import type { HudView, ToolSlotView, UiCallbacks, UiTarget } from './view'
 
 const MAX_SLOTS = 9
 const MAX_BUFFS = 6
+/** 左上耗材行的颜色（原版 0d4b045 Hud.lua COST_COLORS） */
+const COST_COLORS: Record<string, string> = {
+  power: 'rgb(140,200,255)', fuel: C.orange, explosive: C.orange, free: C.goodHud, none: 'rgba(204,206,206,0.94)',
+}
 
 interface Slot {
   btn: HTMLDivElement
@@ -45,6 +49,9 @@ export class HudLayer {
   private readonly charge: ReturnType<typeof bar>
   // 左上
   private readonly coinText: HTMLSpanElement
+  /** 金币下面：手上工具的耗材速度（原版 0d4b045 Hud.CostLine，id hud_cost） */
+  private readonly costText: HTMLSpanElement
+  private costKind = ''
   private readonly bagText: HTMLSpanElement
   private readonly bagBar: ReturnType<typeof bar>
   private displayCoins = NaN
@@ -59,6 +66,7 @@ export class HudLayer {
   readonly pauseTile: HTMLDivElement
   private readonly offerBtn: HTMLDivElement
   private readonly offerIcon: HTMLImageElement
+  private readonly offerGlyph: HTMLSpanElement
   private readonly offerTitle: HTMLSpanElement
   private readonly offerTime: HTMLSpanElement
   private offerIconSrc = ''
@@ -134,6 +142,10 @@ export class HudLayer {
     const coinRow = div('hud-coinrow row', coins)
     img(iconUrl('icon_coin'), 26, coinRow)
     this.coinText = span('hud-coin-t', coinRow, '0')
+    // 固定一行高：金币块不能长过 110（左侧道具栏从那儿开始）
+    this.costText = span('hud-cost', coins)
+    this.costText.id = 'hud_cost'
+    show(this.costText, false)
     const bag = div('hud-bag col gy3', coins)
     this.bagText = span('hud-bag-t', bag, '渣土袋 0/40')
     this.bagBar = bar(170, 8, 'warning', bag)
@@ -178,9 +190,14 @@ export class HudLayer {
     span('tile-t', this.pauseTile, '暂停')
     onTap(this.pauseTile, () => this.cb.onPause())
 
-    this.offerBtn = div('offer-btn row bv bvs', tr)
-    this.offerIcon = img(iconUrl('ui_super_weapons'), 34, this.offerBtn)
-    const offerCol = div('col', this.offerBtn)
+    // 「待领」在「升级」正下方（原版 0d4b045：那一排宽 = 升级 + 脱困 + 暂停 + 两个间隔，按钮左边和升级对齐、往右伸，不碰中间的合同条）
+    const offerRow = div('offer-row row', tr)
+    this.offerBtn = div('offer-btn row bv bvs', offerRow)
+    this.offerBtn.id = 'hud_offer'
+    const offerBox = div('offer-ic', this.offerBtn)
+    this.offerIcon = img(iconUrl('ui_super_weapons'), 34, offerBox)
+    this.offerGlyph = span('offer-g', offerBox)
+    const offerCol = div('col offer-c', this.offerBtn)
     this.offerTitle = span('offer-t', offerCol, '待领取')
     this.offerTime = span('offer-s', offerCol, '05:00')
     onTap(this.offerBtn, () => this.cb.onOffer())
@@ -357,6 +374,17 @@ export class HudLayer {
     if (this.coinPulse > 0) this.coinPulse = Math.max(0, this.coinPulse - dt * 4)
     css(this.coinText, 'transform', `scale(${(1 + this.coinPulse * 0.25).toFixed(3)})`)
 
+    // ---- 手上工具的耗材速度（按种类着色：电蓝、油 / 炸药橙、全免绿、不花灰）
+    const cost = v.cost
+    const costT = cost ? cost.text : ''
+    setText(this.costText, costT)
+    show(this.costText, costT !== '')
+    const ck = cost ? cost.kind : 'none'
+    if (ck !== this.costKind) {
+      this.costKind = ck
+      css(this.costText, 'color', COST_COLORS[ck] || COST_COLORS.none)
+    }
+
     const full = v.bag >= v.bagCap
     setText(this.bagText, full ? `渣土袋 ${v.bag}/${v.bagCap} · 满了！` : `渣土袋 ${v.bag}/${v.bagCap}`)
     css(this.bagText, 'color', full ? C.warn : '#fff')
@@ -379,13 +407,25 @@ export class HudLayer {
     cls(this.unstuckTile, 'flash', v.unstuckFlash && Math.floor(this.flashT * 4) % 2 === 0)
     show(this.groupTile, !!v.group)
     if (v.group) setText(this.groupLabel, v.group)
+    // 「待领」（原版 0d4b045 Hud.SetPending）：一条「领取 名字 / mm:ss 内有效」，多条「待领 N 个 / 最快 mm:ss」；
+    // 图标是图标名就画图，是一个字符（道具字形）就写字
     const of = v.offer
     show(this.offerBtn, !!of)
     if (of) {
-      setText(this.offerTitle, of.name ? `领取 ${of.name}` : '待领取武器')
-      const src = of.icon ? iconUrl(of.icon) : of.id ? toolIcon(of.id) : iconUrl('ui_super_weapons')
-      if (src !== this.offerIconSrc) { this.offerIconSrc = src; this.offerIcon.src = src }
-      setText(this.offerTime, `${mmss(of.remain)} 内有效`)
+      const n = of.count
+      setText(this.offerTitle, n > 1 ? `待领 ${n} 个` : (of.name ? `领取 ${of.name}` : '待领取'))
+      const ic = of.icon || 'ui_super_weapons'
+      const isImg = ic.indexOf('/') >= 0 || /^[a-z_0-9]+$/.test(ic)
+      if (isImg) {
+        const src = iconUrl(ic)
+        if (src !== this.offerIconSrc) { this.offerIconSrc = src; this.offerIcon.src = src }
+        show(this.offerIcon, true)
+        setText(this.offerGlyph, '')
+      } else {
+        show(this.offerIcon, false)
+        setText(this.offerGlyph, ic)
+      }
+      setText(this.offerTime, n > 1 ? `最快 ${mmss(of.remain)}` : `${mmss(of.remain)} 内有效`)
     }
 
     // ---- 左侧限时道具
@@ -534,9 +574,26 @@ export class HudLayer {
     setText(this.miniClr, `清运 ${cp}%`)
     this.miniClrBar.set(c.clear)
     this.settleBtn.setVisible(c.reached)
-    const ft = c.spent !== undefined && c.spent !== null ? `本单已花耗材 ${fmt(c.spent)}` : ''
+    // 本单耗材（原版 0d4b045）：展开「耗材 X（电 a · 油 b · 炸药 c）· 占进账 y%」，收起「耗材 X · 占进账 y%」（收起时也显示）；
+    // 花掉超过进账一半标红
+    let ft = '', warnFund = false
+    if (c.spent && c.spent > 0) {
+      const ratio = (c.earned || 0) > 0 ? Math.floor((c.spent / c.earned!) * 100 + 0.5) : null
+      const tail = ratio !== null ? ` · 占进账 ${ratio}%` : ''
+      if (mini) {
+        ft = `耗材 ${fmt(c.spent)}${tail}`
+      } else {
+        const parts: string[] = []
+        if ((c.spentPower || 0) >= 1) parts.push('电 ' + fmt(c.spentPower!))
+        if ((c.spentFuel || 0) >= 1) parts.push('油 ' + fmt(c.spentFuel!))
+        if ((c.spentExplosive || 0) >= 1) parts.push('炸药 ' + fmt(c.spentExplosive!))
+        ft = `耗材 ${fmt(c.spent)}${parts.length > 0 ? '（' + parts.join(' · ') + '）' : ''}${tail}`
+      }
+      warnFund = ratio !== null && ratio > 50
+    }
     setText(this.ctFund, ft)
-    show(this.ctFund, ft !== '' && !mini)
+    show(this.ctFund, ft !== '')
+    css(this.ctFund, 'color', warnFund ? C.warn : C.gold)
     const sp = c.special || ''
     setText(this.ctSpecial, sp)
     show(this.ctSpecial, sp !== '' && !mini)

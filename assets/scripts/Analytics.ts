@@ -390,15 +390,16 @@ export function logGameEvent(event: string, params: Record<string, unknown> = {}
         return
       case 'crate_reward': {
         // reward：coins:120 / buff:speed:30 / coins:50 buff:x2:20 / trial:<武器> / declined:<武器> / expired:<武器> /
-        //         fallback:<原因> / boost_time:<道具> / boost_coins:<金币>
+        //         fallback:<原因> / boost_time:<道具> / boost_coins:<金币>；原版 0d4b045 待领：late_boost_time:<道具> / late_boost_coins:<金币>
+        //         （从待领补领）、boost_declined / boost_expired（待领放弃 / 过期）
         const reward = String(p.reward ?? '').trim()
         const head = reward.split(/\s+/)[0] || ''
         const [kind, arg] = head.split(':')
         let label = `${clean(p.type, 16)}:${clean(kind, 16)}`
         let value: number | undefined
-        if (kind === 'trial' || kind === 'declined' || kind === 'expired' || kind === 'boost_time') label += ':' + clean(arg, 20)
+        if (kind === 'trial' || kind === 'declined' || kind === 'expired' || kind === 'boost_time' || kind === 'late_boost_time') label += ':' + clean(arg, 20)
         else if (kind === 'fallback') label += ':' + clean(adReasonClass(arg), 12)
-        else if (kind === 'coins' || kind === 'boost_coins') value = int(arg)
+        else if (kind === 'coins' || kind === 'boost_coins' || kind === 'late_boost_coins') value = int(arg)
         else if (kind === 'buff') label += ':' + clean(arg, 20)
         if (/\sbuff:/.test(reward)) label += ':buff'
         if (p.via === 'ad_free') label += ':card'

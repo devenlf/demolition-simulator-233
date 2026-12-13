@@ -28,7 +28,7 @@ import { Upkeep } from '../game/upkeep'
 import { Buffs } from '../game/buffs'
 import { Achieve } from '../game/achieve'
 import { AdOffers, AdService } from '../game/ads'
-import { Crates, CrateInst, CrateBubble, CrateWall, SpotGrid, OfferInfo, BoostInfo } from '../game/crates'
+import { Crates, CrateInst, CrateBubble, CrateWall, SpotGrid, OfferInfo, BoostInfo, PendingEntry } from '../game/crates'
 import { Training } from '../game/training'
 import { Records, TITLE_BY_ID } from '../game/records'
 import { Resume, applyWall, encodeIndices, decodeIndices, restoreRules } from '../game/resume'
@@ -48,6 +48,7 @@ import { LightWalls } from './light-walls'
 import { PropsGlue, registerCrateDecor } from './props-glue'
 import { HudState } from './hud-state'
 import { Popups, PopupName } from './popups'
+import { SYNTY_INDEX } from '../game/data/synty-index'
 
 const { min, max, floor, sqrt, abs, sin, cos, atan2, ceil } = Math
 const DEG = 180 / Math.PI
@@ -92,6 +93,11 @@ export interface GameDeps {
   /** 开机已经读好的城市包二进制（街景装饰 / 代理；建街道之前就要有） */
   preloaded?: { dir: 'bld' | 'decor' | 'proxy'; name: string; bytes: Uint8Array }[]
 }
+
+/** 承重提示的间隔（原版 0d4b045 main.lua LOAD_TIP_GAP） */
+const LOAD_TIP_GAP = 60.0
+/** 开工「先拆上层」不提醒的特殊单：定向倒塌 / 定向爆破 / 分段起爆本来就从底下下手，训练场有自己的步骤（原版 TOPDOWN_SKIP） */
+const TOPDOWN_SKIP: Record<string, boolean> = { topple: true, blast: true, sequence: true, training: true }
 
 /** 原版 Hud 颜色关键字 */
 const GOLD: ToastKind = 'gold', WARN: ToastKind = 'warn', WHITE: ToastKind = 'white', GOOD: ToastKind = 'good'
@@ -142,7 +148,8 @@ export class MainGame {
   hardToastTimer = 0.0
   protectedToastTimer = 0.0
   depositAcc = 0.0
-  loadTipShown = false
+  /** 砸承重层的「从上往下拆」提示冷却（原版 0d4b045：每 LOAD_TIP_GAP 秒最多一次，原来每单一次） */
+  loadTipT = 0.0
   bagFullWarned = false
   frame = 0
   /** 自由拆：拆平后多久重盖 */
@@ -223,7 +230,10 @@ export class MainGame {
     shortId: null as string | null,
     shortSeq: 0,
     offer: null as OfferInfo | null,
-    pending: null as null | { id: string; name: string; icon: string; remain: number; total: number },
+    /** 右上「待领」（原版 0d4b045 Hud.SetPending：按剩余时间排好，第一条最快过期）；null 收起 */
+    pending: null as null | PendingEntry[],
+    /** 待领列表弹窗的内容（CratePanel.ShowPendList / UpdatePendList） */
+    pendList: [] as PendingEntry[],
     boost: null as BoostInfo | null,
     boostLeft: 1,
     cratesModal: false,
@@ -655,7 +665,11 @@ export class MainGame {
       hideOffer() { g.popups.close('crateOffer') },
       isOfferOpen() { return g.popups.isOpen('crateOffer') },
       setOfferRemain(sec: number) { if (g.ui.offer) g.ui.offer.remain = sec },
-      setPending(info) { g.ui.pending = info },
+      setPending(list) { g.ui.pending = list },
+      showPendList(list) { g.ui.pendList = list; g.popups.open('cratePend') },
+      updatePendList(list) { g.ui.pendList = list },
+      hidePendList() { g.popups.close('cratePend') },
+      isPendListOpen() { return g.popups.isOpen('cratePend') },
       showBoost(info) { g.ui.boost = info; g.ui.boostLeft = 1 },
       setBoostLeft(frac: number) { g.ui.boostLeft = frac },
       setBuffs() { /* 界面每帧直接读 Buffs.list() */ },
@@ -1312,9 +1326,9 @@ export class MainGame {
       if (chargeK > 0.6 || tool.vehicle) this.player.kickFov(4 + chargeK * 3)
     }
 
-    // 第一次砸承重层：提示从上往下拆
-    if (storeys >= 1 && !this.loadTipShown && !(blocked && nDestroyed === 0)) {
-      this.loadTipShown = true
+    // 砸到承重层：提示从上往下拆（原版 0d4b045：每 60 秒最多一次）
+    if (storeys >= 1 && this.loadTipT <= 0 && !(blocked && nDestroyed === 0)) {
+      this.loadTipT = LOAD_TIP_GAP
       this.hud.showToast(`这是承重层，上面压着 ${floor(storeys + 0.5)} 层，砸着费劲（伤害 ÷${(1 / loadMul).toFixed(1)}）——上楼从上往下拆更快`, WHITE, 3.0)
     }
 
@@ -1618,7 +1632,7 @@ export class MainGame {
     this.blastDirty.clear()
     this.pendingSettle.clear()
     this.freeRebuildWait = -1.0
-    this.loadTipShown = false
+    this.loadTipT = 0.0
     this.combo = 0
     this.forceHeld = false
     this.prevTool = null
@@ -1759,6 +1773,45 @@ export class MainGame {
     this.log(`[Resume] ${data.contract}：复原已拆 ${n} 格、${(data.piles || []).length} 堆碎渣、${(data.charges || []).length} 包炸药`)
   }
 
+  /**
+   * 这一单的楼能走楼梯上几层 ≈ 原版 0d4b045 main.lua contractFloors（承重规则只管城市包外壳的楼：单栋场地看合同楼本身，
+   * 多栋地块看每栋合同楼的楼型）：街边单按楼的 served（拼起来的片区只有 floors）；大地块里生成的楼 0.5 米以下格子、主楼、2 层以上才算
+   * （Gen/Mains 的 stairs 参数），城市包楼查 SyntyIndex.floors
+   */
+  contractFloors(): number {
+    let best = 1
+    for (const w of this.walls) {
+      if (w.contract && !w.protected && !w.district && w.skin && w.hasStairs) {
+        best = max(best, (w.skin.served || []).length, w.skin.floors || 0)
+      }
+    }
+    if (this.district.loaded()) {
+      for (const s of this.district.slots()) {
+        const d = s.def || {}
+        if (d.contract !== false && !d.keep) {
+          if (s.gen) {
+            const g = s.gen
+            const f = Number(g.f) || 0
+            if (d.main && f >= 2 && (Number(g.grid) || 0.25) <= 0.5) best = max(best, f)
+          } else {
+            const e = (SYNTY_INDEX as any)[s.model || '']
+            if (e && e.floors) best = max(best, e.floors)
+          }
+        }
+      }
+    }
+    return best
+  }
+
+  /** 开工提醒「先拆上层」≈ 原版 0d4b045 topDownTip：楼有二楼且能走楼梯上去的单都提醒（橙框提示条 5 秒）；返回提醒了没有 */
+  topDownTip(): boolean {
+    const sp = Contract.special()
+    if (sp && TOPDOWN_SKIP[sp]) return false
+    if (this.contractFloors() < 2) return false
+    this.hud.showNotice('先上顶层，往下拆', 5.0)   // 文案照原版 bbb1d77（≤10 字）
+    return true
+  }
+
   /** 合同书盖章：开工 ≈ beginContract */
   beginContract() {
     this.popups.close('brief')
@@ -1766,6 +1819,7 @@ export class MainGame {
     this.popups.resumePlay()
     const id = Contract.def ? Contract.def.id : ''
     const replay = !!State.contracts[id]
+    this.topDownTip() // 原版 0d4b045：在 Run.Begin 之前（提示条和「开工！」toast 各走各的）
     Flow.beginContract() // 开工备用金、金色箱保底、今日首单补给、提示、新手提示
     this.event('contract_start', { contract: id, mode: replay ? 'replay' : 'new' })
     this.page('/playing/' + id)
@@ -2024,6 +2078,7 @@ export class MainGame {
       case 'result': this.popups.close('result'); break
       case 'overtime': this.popups.close('overtime'); this.settleContract('timeout'); break
       case 'crateOffer': Crates.laterOffer(); break
+      case 'cratePend': this.popups.close('cratePend'); break   // ≈ CratePanel.HidePendList（局内弹的，回到游戏）
       case 'short': this.popups.close('short'); break
       case 'home': this.popups.close('home'); break
       default:
@@ -2268,6 +2323,7 @@ export class MainGame {
     }
     this.weakTimer = max(0, this.weakTimer - realDt)
     this.hardToastTimer = max(0, this.hardToastTimer - realDt)
+    this.loadTipT = max(0, this.loadTipT - realDt)
     // 防穿模墙距探测：确保第一人称工具与重型机械绝不没入房屋模型
     const clear = this.aimRay(2.5)
     this.tools.setWallClearance(clear.wall ? clear.t : 10.0)

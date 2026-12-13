@@ -13,6 +13,8 @@ const FLOAT_SLOTS = 14
 
 export class HudState {
   toast: ToastView | null = null
+  /** 醒目提示条（≈ 原版 0d4b045 Hud.Notice：toast 下面带橙边框，开工「先拆上层」这类一定要看到的提醒；和 toast 分开，不会被顶掉） */
+  notice: ToastView | null = null
   titleToast: TitleToastView | null = null
   /** 黑场剩余秒数（≈ Hud.FadeIn：0.35 秒从黑到透明） */
   fadeT = 0
@@ -23,6 +25,7 @@ export class HudState {
   /** 首页开着时场景标签全收起（≈ Hud.SetWorldLabelsHidden） */
   labelsHidden = false
   private toastSeq = 0
+  private noticeSeq = 0
   private titleSeq = 0
   private floats: FloatSlot[] = []
   private labels: LabelSlot[] = []
@@ -45,6 +48,16 @@ export class HudState {
     this.toast = { seq: this.toastSeq, text, color: kind, dur }
     this.log.push({ text, kind, t: this.clock })
     if (this.log.length > 200) this.log.splice(0, this.log.length - 200)
+  }
+
+  /** ≈ Hud.Notice(text, dur)：默认 5 秒；text 空 = 收起 */
+  showNotice(text: string | null, dur = 5.0) {
+    this.noticeSeq++
+    this.notice = { seq: this.noticeSeq, text: text || '', dur: text ? dur : 0 }
+    if (text) {
+      this.log.push({ text, kind: 'notice', t: this.clock })
+      if (this.log.length > 200) this.log.splice(0, this.log.length - 200)
+    }
   }
 
   /** 称号解锁横幅 */

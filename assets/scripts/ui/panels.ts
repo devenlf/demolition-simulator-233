@@ -3,13 +3,13 @@
 // 超时救援（Hud.lua buildOvertime）。面板只建一次；选中哪件 / 哪一章 / 哪一页这种临时状态由面板自己记，
 // 打开（openSeq 变了）时按 view 给的初值复位。
 import {
-  adButton, bar, button, C, cls, coinChip, confirmBox, css, div, fmt, glyph, hazard, headerRight, img, mss, onTap, panel, pct,
+  adButton, bar, button, C, cls, coinChip, confirmBox, css, div, fmt, glyph, hazard, headerRight, iconUrl, img, mss, onTap, panel, pct,
   pt, redDot, ring, setText, shortPrice, shortTime, show, sigOf, span, statBar, tabs, tag, tintIcon, toolIcon,
   slider, toggle, type AdBtn, type Btn, type Panel, type Tabs,
 } from './dom'
 import { COMPANY } from './home'
 import type {
-  AchieveView, BoardView, CrateOfferView, IapView, OvertimeView, PauseView, SettingsView, ShopToolView, ShopView, ShortView,
+  AchieveView, BoardView, CrateOfferView, CratePendView, IapView, OvertimeView, PauseView, SettingsView, ShopToolView, ShopView, ShortView,
   UiCallbacks,
 } from './view'
 
@@ -901,6 +901,90 @@ export class CrateOfferPanel {
     this.watch.setAdFree(!!v.adFree)
     setText(this.time, '剩余领取时间 ' + mss(v.remain))
     this.ring.set(v.remain / Math.max(1, v.total || 300))
+  }
+}
+
+// ============================================================================ 待领列表（原版 0d4b045 CratePanel buildPendList / ShowPendList）
+const PEND_ROWS = 6
+
+interface PendRow {
+  root: HTMLDivElement
+  icon: HTMLImageElement
+  glyph: HTMLSpanElement
+  title: HTMLDivElement
+  desc: HTMLDivElement
+  time: HTMLSpanElement
+  watch: AdBtn
+  key: string | null
+  iconSig: string
+}
+
+export class CratePendPanel {
+  readonly p: Panel
+  private readonly rows: PendRow[] = []
+  private readonly note: HTMLDivElement
+
+  constructor(parent: HTMLElement, cb: UiCallbacks) {
+    this.p = panel({ name: 'crate_pend', title: '待领奖励', width: 600, maxWidth: '94%', onClose: () => cb.onPopupClose('cratePend') }, parent)
+    const body = div('col gy8', this.p.body)
+    body.style.padding = '14px'
+    for (let i = 0; i < PEND_ROWS; i++) {
+      const root = div('row gx10', body)
+      root.id = `crate_pend_row_${i + 1}`
+      root.style.cssText += `align-items:center;padding:8px 10px;background:${C.panelDark};border-radius:3px;`
+      const box = div('center nosh', root)
+      box.style.cssText += `position:relative;width:48px;height:48px;background:rgb(20,22,26);border:1.5px solid ${C.orange};border-radius:3px;`
+      const icon = img(iconUrl('icon_coin'), 40, box)
+      const gl = span('b', box)
+      gl.style.cssText += `position:absolute;left:0;top:0;width:48px;height:48px;display:flex;align-items:center;justify-content:center;font-size:${pt(22)};color:${C.yellow};`
+      const col = div('col gy2 grow', root)
+      col.style.minWidth = '0'
+      const title = div('b', col)
+      title.style.cssText += `font-size:${pt(15)};color:${C.text};white-space:normal;`
+      const desc = div('', col)
+      desc.style.cssText += `font-size:${pt(11)};color:${C.textDim};white-space:normal;`
+      const time = span('b nosh', root)
+      time.style.cssText += `font-size:${pt(15)};color:${C.orange};width:52px;text-align:center;`
+      const row: PendRow = { root, icon, glyph: gl, title, desc, time, watch: null as unknown as AdBtn, key: null, iconSig: '' }
+      row.watch = adButton('看视频领取', 'sm', () => { if (row.key) cb.onPendWatch(row.key) }, root)
+      row.watch.root.id = `crate_pend_watch_${i + 1}`
+      const drop = button('放弃', 'ghost', 'sm', () => { if (row.key) cb.onPendDrop(row.key) }, root)
+      drop.root.id = `crate_pend_drop_${i + 1}`
+      drop.root.style.width = '64px'
+      show(root, false)
+      this.rows.push(row)
+    }
+    this.note = div('', body)
+    this.note.style.cssText += `font-size:${pt(11)};color:${C.textDim};white-space:normal;width:100%;`
+  }
+
+  update(v: CratePendView) {
+    let anyFree = false
+    this.rows.forEach((r, i) => {
+      const e = v.rows[i]
+      if (!e) {
+        show(r.root, false)
+        r.key = null
+        return
+      }
+      r.key = e.key
+      setText(r.title, e.title)
+      setText(r.desc, e.desc)
+      if (e.icon !== r.iconSig) {
+        r.iconSig = e.icon
+        const isImg = e.icon.indexOf('/') >= 0 || /^[a-z_0-9]+$/.test(e.icon)
+        if (isImg) { r.icon.src = iconUrl(e.icon); show(r.icon, true); setText(r.glyph, '') } else { show(r.icon, false); setText(r.glyph, e.icon) }
+      }
+      setText(r.time, mss(e.remain))
+      // 233 版：免广告卡管的（金色箱 / 开箱加倍）不画电视、写「直接领取」
+      r.watch.setText(e.free ? '直接领取' : '看视频领取')
+      r.watch.setAdFree(!!e.free)
+      if (e.free) anyFree = true
+      show(r.root, true)
+    })
+    setText(this.note, anyFree
+      ? '每条单独计时，到点作废；已开通免广告卡，直接领（开箱加倍每单共 3 次）。'
+      : '每条单独计时，到点作废；看视频领取不扣别的次数（开箱加倍每单共 3 次）。')
   }
 }
 

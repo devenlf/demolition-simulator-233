@@ -138,7 +138,9 @@ for (const mode of ['fail', 'ok', 'adfree']) {
     assert.deepEqual(v.popups, [])
     T.run(g, 0.1)
     v = view()
-    assert.equal(v.hud.offer?.id, 'ad_rocket', '右上角留着待领武器倒计时')
+    assert.equal(v.hud.offer?.key, 'gold', '右上角留着待领武器倒计时')
+    assert.equal(v.hud.offer?.icon, 'tool_ad_rocket')
+    assert.equal(v.hud.offer?.count, 1)
   } else {
     assert.equal(State.trialTool, 'ad_rocket', '领到试用武器')
     assert.equal(State.tool, 'ad_rocket', '直接换上')

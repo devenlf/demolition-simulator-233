@@ -21,6 +21,7 @@ import { Records } from './records'
 // ============================================================================ 常量（原版 Crates.lua 第 36–78 行）
 export const OFFER_SEC = 300 // 金色箱领取窗口
 export const BOOST_SEC = 20 // 「看视频加倍」卡片停留
+export const PEND_SEC = 300 // 加倍卡片没看：留进「待领」，5 分钟内还能看视频补领（原版 0d4b045）
 export const GOLD_FROM = 2 // 第几单起可能出金色箱（第 1 单新手单不出）
 export const GOLD_BASE = 0.6 // 金色箱基础出现概率
 export const GOLD_STEP = 0.25 // 每连续一单没出，概率再加这么多（60% → 85% → 100%）
@@ -543,6 +544,36 @@ export interface OfferInfo {
 
 export interface BoostInfo { title: string; button: string; remain?: number; total?: number; free?: boolean }
 
+/**
+ * 右上「待领」的一条（≈ 原版 0d4b045 Crates.lua pendingEntries）：金色箱武器（key = gold）+ 没看的开箱加倍（key = b<seq>）；
+ * icon = 图标名（tool_<id> / icon_coin / 道具的 ui_ 图标）或一个字符（道具字形）
+ */
+export interface PendingEntry {
+  key: string
+  id: string
+  name: string
+  title: string
+  desc: string
+  icon: string
+  remain: number
+  total: number
+  /** 这条由免广告卡直接领（233 版：金色箱 / 开箱加倍有卡不放视频） */
+  free?: boolean
+}
+
+/** 没看的开箱加倍（卡片 20 秒到了 / 点了「不用」/ 又开出新的顶掉）：5 分钟内在右上「待领」里补领 */
+interface PendBoost {
+  seq: number
+  kind: 'time' | 'coins'
+  type: string
+  bubble: CrateBubble | null
+  buff?: string
+  seconds: number
+  coins: number
+  remain: number
+  total: number
+}
+
 /** 道具箱的外观 / 界面出口（集成层实现；默认空） */
 export interface CratesUi {
   /** 摆一个箱子（建道具 + 外观，把句柄放进 c.prop）；放不下返回 false */
@@ -557,8 +588,13 @@ export interface CratesUi {
   hideOffer(): void
   isOfferOpen(): boolean
   setOfferRemain(sec: number): void
-  /** 右上角「待领武器」倒计时按钮（null 收起） */
-  setPending(info: { id: string; name: string; icon: string; remain: number; total: number } | null): void
+  /** 右上「待领」按钮（原版 0d4b045 Hud.SetPending）：按剩余时间排好的待领列表（第一条最快过期）；null 收起 */
+  setPending(list: PendingEntry[] | null): void
+  /** 待领列表弹窗（原版 CratePanel.ShowPendList / UpdatePendList / HidePendList / IsPendListOpen） */
+  showPendList?(list: PendingEntry[]): void
+  updatePendList?(list: PendingEntry[]): void
+  hidePendList?(): void
+  isPendListOpen?(): boolean
   /** 加倍卡片（null 收起） */
   showBoost(info: BoostInfo | null): void
   setBoostLeft(frac: number): void
@@ -587,6 +623,9 @@ let bubbles_: CrateBubble[] = []
 let bubbleSeq_ = 0
 let offer_: { tool: string; remain: number; total: number } | null = null
 let boost_: { kind: 'time' | 'coins'; type: string; bubble: CrateBubble | null; buff?: string; seconds: number; coins: number; remain: number } | null = null
+let pend_: PendBoost[] = []
+let pendSeq_ = 0
+let pendTipShown_ = false
 let hintShown_ = false
 let hintT_ = -1.0
 let checkIdx_ = 0
@@ -619,6 +658,7 @@ function removeBubble(b: CrateBubble) {
   const i = bubbles_.indexOf(b)
   if (i >= 0) bubbles_.splice(i, 1)
   if (boost_ && boost_.bubble === b) boost_.bubble = null
+  for (const e of pend_) if (e.bubble === b) e.bubble = null
 }
 
 function clearBubbles() {
@@ -631,9 +671,21 @@ function hideBoost() {
   Crates.ui.showBoost(null)
 }
 
-function setPending(info: Parameters<CratesUi['setPending']>[0]) {
-  Crates.ui.setPending(info)
-  pendingSent_ = info !== null
+/** 右上「待领」按钮：list = 按剩余时间排好的待领（金色箱武器 + 没看的开箱加倍）；空 / null 收起 */
+function setPending(list: PendingEntry[] | null) {
+  if (list && list.length === 0) list = null
+  Crates.ui.setPending(list)
+  pendingSent_ = list !== null
+}
+
+function pendListOpen(): boolean {
+  return Crates.ui.isPendListOpen ? Crates.ui.isPendListOpen() : false
+}
+
+function clearPend() {
+  pend_ = []
+  pendTipShown_ = false
+  if (pendListOpen() && Crates.ui.hidePendList) Crates.ui.hidePendList()
 }
 
 function clearOffer() {
@@ -657,9 +709,8 @@ function giveFallback(why: string) {
   let coins = 0
   if (plan && plan.cash) coins = Math.floor(plan.pay * FALLBACK_PAY + 0.5)
   if (coins > 0) giveCoins(coins, null, '替代奖励')
-  // 233 版：环境本来就不支持激励视频时不提「广告」（迁移验收 P3：不支持时引导文案隐藏）；支持但这次没填充照原版
-  const head = AdService.adsSupported() ? '广告暂时不可用：改发' : '金色军火箱：'
-  hooks.toast(`${head}「力量增幅 ${fb.seconds} 秒」${coins > 0 ? '+ 价款 3% 金币 ' + formatNum(coins) : ''}`, 'gold', 3.2)
+  // 文案照原版 bbb1d77（≤10 字，本来就不提广告，支持 / 不支持激励视频都用这句）
+  hooks.toast(`改发力量增幅${fb.seconds}秒`, 'gold', 3.2)
   AdService.logEvent('crate_reward', { type: 'gold', reward: 'fallback:' + why })
 }
 
@@ -677,14 +728,20 @@ function startOffer(tool: string) {
 /** 铁皮工具箱（道具时长 ×3）/ 保险柜（金币 ×2）开出后的「看视频加倍」 */
 function offerBoost(t: string, reward: CrateReward, bubble: CrateBubble | null) {
   if (!AdService.canShow('crate_boost')) return
+  if (boost_) {
+    // 又开出新的：旧卡片收起，留进待领（原版 0d4b045）
+    const old = boost_
+    hideBoost()
+    parkBoost(old)
+  }
   let text: string, button: string
   if (t === 'toolbox' && reward.buff) {
     const d = Buffs.def(reward.buff) || { name: reward.buff }
-    text = `铁皮工具箱开出「${d.name}」${reward.seconds} 秒`
+    text = `开出${d.name}${reward.seconds}秒`   // 文案照原版 bbb1d77（≤10 字）
     button = `时长×3 · ${reward.seconds * 3}秒`
     boost_ = { kind: 'time', type: t, bubble, buff: reward.buff, seconds: reward.seconds, coins: 0, remain: BOOST_SEC }
   } else if (t === 'safe' && reward.coins > 0) {
-    text = `保险柜开出 ${formatNum(reward.coins)} 金币`
+    text = `开出${formatNum(reward.coins)}金币`
     button = `金币 ×2（再拿 ${formatNum(reward.coins)}）`
     boost_ = { kind: 'coins', type: t, bubble: null, buff: undefined, seconds: 0, coins: reward.coins, remain: BOOST_SEC }
   } else {
@@ -696,6 +753,106 @@ function offerBoost(t: string, reward: CrateReward, bubble: CrateBubble | null) 
     title: text, button, free,
     remain: AdService.remainingThisContract('crate_boost'), total: PLACEMENTS.crate_boost.perContract,
   })
+}
+
+// ============================================================================ 开箱加倍：发奖、没看的留进待领（原版 0d4b045）
+/** 加倍这一条叫什么（待领列表 / 卡片） */
+function boostTitle(e: { kind: 'time' | 'coins'; buff?: string; coins: number }): string {
+  if (e.kind === 'time') {
+    const d = Buffs.def(e.buff || '') || { name: '道具' }
+    return `「${d.name}」时长 ×3`
+  }
+  return `保险柜金币 ×2（再拿 ${formatNum(e.coins || 0)}）`
+}
+
+/** 本单开箱加倍还能看几次（待领条数不超过它） */
+function boostLeft(): number {
+  if (AdService.freeMode) return 99
+  return AdService.remainingThisContract('crate_boost') ?? 0
+}
+
+/**
+ * 看完视频（或免广告卡）：发加倍奖励。气泡还在地上 → 气泡时长 ×3；已经捡了 / 过期了 → 同款道具再加原时长 ×2（正好是 ×3 多出来的）；
+ * 保险柜 → 再给一份同样的金币。late = 从待领里补领。之后待领条数不超过本单剩余次数（多出来的最快过期的先丢）
+ */
+function grantBoost(e: { kind: 'time' | 'coins'; type: string; bubble: CrateBubble | null; buff?: string; seconds: number; coins: number },
+  late: boolean, via: Record<string, unknown>) {
+  if (e.kind === 'time') {
+    const b = e.bubble
+    const d = Buffs.def(e.buff || '') || { name: '道具' }
+    if (b && bubbles_.includes(b)) {
+      b.seconds = b.seconds * 3
+      b.ad = true
+      hooks.toast(`${d.name}时长×3！`, 'good', 2.4)
+    } else if (e.buff) {
+      Buffs.add(e.buff, e.seconds * 2, true)
+      hooks.toast(late ? `补领${d.name}` : `${d.name}时长×3！`, 'good', 2.4)
+    }
+    AdService.logEvent('crate_reward', { type: e.type, reward: (late ? 'late_' : '') + 'boost_time:' + String(e.buff), ...via })
+  } else {
+    giveCoins(e.coins, null, late ? '补领金币 ×2' : '金币 ×2')
+    AdService.logEvent('crate_reward', { type: e.type, reward: (late ? 'late_' : '') + 'boost_coins:' + e.coins, ...via })
+  }
+  hooks.sfx('coin_ding')
+  const left = boostLeft()
+  if (pend_.length > left) {
+    pend_.sort((a, b) => b.remain - a.remain)
+    while (pend_.length > left) pend_.pop()
+    hooks.toast(left <= 0 ? '加倍次数用完了' : `加倍只剩${left}次`, 'white', 2.4)
+  }
+}
+
+/** 加倍卡片没看：留进待领（新手训练场不留；本单次数不够 / 不能看（没通道也没免广告卡）不留）；返回留了没有 */
+function parkBoost(bst: typeof boost_): boolean {
+  if (!bst || AdService.freeMode) return false
+  if (!AdService.canShow('crate_boost') || pend_.length >= boostLeft()) return false
+  pendSeq_ += 1
+  pend_.push({
+    seq: pendSeq_, kind: bst.kind, type: bst.type, bubble: bst.bubble, buff: bst.buff, seconds: bst.seconds, coins: bst.coins,
+    remain: PEND_SEC, total: PEND_SEC,
+  })
+  if (!pendTipShown_) {
+    pendTipShown_ = true
+    hooks.toast('已存入右上待领', 'white', 2.6)
+  }
+  return true
+}
+
+function findPend(seq: number): [PendBoost | undefined, number] {
+  const i = pend_.findIndex(e => e.seq === seq)
+  return [i >= 0 ? pend_[i] : undefined, i]
+}
+
+/** 右上「待领」现在有哪些（按剩余时间排，最快过期的在前）≈ pendingEntries */
+function pendingEntries(): PendingEntry[] {
+  const list: PendingEntry[] = []
+  const o = offer_
+  if (o && !Crates.ui.isOfferOpen()) {
+    list.push({
+      key: 'gold', id: o.tool, name: toolName(o.tool), title: '金色军火箱：' + toolName(o.tool), desc: '本单试用，免耗材，结算时收回',
+      icon: 'tool_' + o.tool, remain: o.remain, total: o.total, free: freeReason('crate_weapon') !== undefined,
+    })
+  }
+  const free = freeReason('crate_boost') !== undefined
+  for (const e of pend_) {
+    const d = e.kind === 'time' ? Buffs.def(e.buff || '') : null
+    list.push({
+      key: 'b' + e.seq, id: 'boost' + e.seq, name: '开箱加倍', title: boostTitle(e),
+      desc: e.kind === 'time' ? (e.bubble && bubbles_.includes(e.bubble) ? '地上的道具气泡时长 ×3' : '补领：同款道具再加原时长 ×2') : '保险柜开出的金币再给一份',
+      icon: e.kind === 'coins' ? 'icon_coin' : ((d && d.icon) || '×3'), remain: e.remain, total: e.total, free,
+    })
+  }
+  list.sort((a, b) => a.remain - b.remain)
+  return list
+}
+
+function refreshPending() {
+  const list = pendingEntries()
+  if (list.length > 0) setPending(list)
+  else if (pendingSent_) setPending(null)
+  if (pendListOpen()) {
+    if (list.length === 0) { if (Crates.ui.hidePendList) Crates.ui.hidePendList() } else if (Crates.ui.updatePendList) Crates.ui.updatePendList(list)
+  }
 }
 
 function spawnCrate(t: string, sp: { x: number; y: number; z: number; yaw: number }, key: string, b: CrateBuilding | null): CrateInst | null {
@@ -745,7 +902,7 @@ function placeBuilding(b: CrateBuilding, grid: SpotGrid, hasStairs: boolean, _is
 export const Crates = {
   TYPES: CRATE_TYPES,
   ORDER: CRATE_ORDER,
-  POOL_WOOD, POOL_BIG, WOOD_SEC, OFFER_SEC, BOOST_SEC, GOLD_FROM, GOLD_BASE, GOLD_STEP, GOD_WEIGHT,
+  POOL_WOOD, POOL_BIG, WOOD_SEC, OFFER_SEC, BOOST_SEC, PEND_SEC, GOLD_FROM, GOLD_BASE, GOLD_STEP, GOD_WEIGHT,
   FALLBACK_BUFF, FALLBACK_PAY, PICK_R, AIM_R,
   rng, strHash, seedFor, pickWeighted, themeFor, countsFor, rollReward, rollGold, maxOwnedGrade, goldCandidates, pickGold, findSpots,
 
@@ -775,6 +932,8 @@ export const Crates = {
     clearBubbles()
     clearOffer()
     hideBoost()
+    clearPend()
+    if (pendingSent_) setPending(null)
     plan_ = null
     placed_ = {}
     opened_ = {}
@@ -892,6 +1051,16 @@ export const Crates = {
       if (saved.offer && typeof saved.offer === 'object' && typeof saved.offer.tool === 'string' && State.toolDef(saved.offer.tool)) {
         offer_ = { tool: saved.offer.tool, remain: Math.min(OFFER_SEC, Number(saved.offer.remain) || 0), total: OFFER_SEC }
         if (offer_.remain <= 0) offer_ = null
+      }
+      // 待领的开箱加倍（原版 0d4b045：杀进程时显示着的卡片也存成一条）
+      for (const e of Array.isArray(saved.boosts) ? saved.boosts : []) {
+        if (e && typeof e === 'object' && (e.kind === 'time' || e.kind === 'coins') && (Number(e.remain) || 0) > 0) {
+          pendSeq_ += 1
+          pend_.push({
+            seq: pendSeq_, kind: e.kind, type: String(e.type ?? ''), bubble: null, buff: typeof e.buff === 'string' ? e.buff : undefined,
+            seconds: Number(e.seconds) || 0, coins: Math.floor(Number(e.coins) || 0), remain: Math.min(PEND_SEC, Number(e.remain) || 0), total: PEND_SEC,
+          })
+        }
       }
       if (saved.trial && typeof saved.trial === 'object' && typeof saved.trial.tool === 'string') {
         trialTool_ = saved.trial.tool
@@ -1015,7 +1184,7 @@ export const Crates = {
       return
     }
     clearOffer()
-    hooks.toast(`放弃了「${toolName(o.tool)}」`, 'white', 1.8)
+    hooks.toast('已放弃', 'white', 1.8)
     AdService.logEvent('crate_reward', { type: 'gold', reward: 'declined:' + o.tool })
   },
 
@@ -1034,7 +1203,7 @@ export const Crates = {
       trialCells_ = 0
       Records.noteTrial(o.tool)
       hooks.sfx('coin_ding')
-      hooks.toast(`拿到「${toolName(o.tool)}」本单试用！免耗材，结算时收回`, 'gold', 3.0)
+      hooks.toast(`拿到${toolName(o.tool)}`, 'gold', 3.0)
       const ev: Record<string, unknown> = { type: 'gold', reward: 'trial:' + o.tool }
       if (r.via === 'ad_free') ev.via = 'ad_free'
       AdService.logEvent('crate_reward', ev)
@@ -1045,7 +1214,7 @@ export const Crates = {
       giveFallback(r.reason)
     } else {
       const why = AdService.failText('crate_weapon', r.reason)
-      if (why) hooks.toast(why + '——5 分钟内还能再领', 'white', 2.4)
+      if (why) hooks.toast(why, 'white', 2.4)
     }
     return false
   },
@@ -1063,29 +1232,70 @@ export const Crates = {
       return false
     }
     hideBoost()
-    const via = r.via === 'ad_free' ? { via: 'ad_free' } : {}
-    if (bst.kind === 'time') {
-      const b = bst.bubble
-      if (b && bubbles_.includes(b)) {
-        b.seconds = b.seconds * 3
-        b.ad = true
-      } else if (bst.buff) {
-        Buffs.add(bst.buff, bst.seconds * 2, true)
-      }
-      const d = Buffs.def(bst.buff || '') || { name: '道具' }
-      hooks.toast(`「${d.name}」时长 ×3：${bst.seconds * 3} 秒！`, 'good', 2.4)
-      AdService.logEvent('crate_reward', { type: bst.type, reward: 'boost_time:' + String(bst.buff), ...via })
-    } else {
-      giveCoins(bst.coins, null, '金币 ×2')
-      AdService.logEvent('crate_reward', { type: bst.type, reward: 'boost_coins:' + bst.coins, ...via })
-    }
-    hooks.sfx('coin_ding')
+    grantBoost(bst, false, r.via === 'ad_free' ? { via: 'ad_free' } : {})
+    refreshPending()
     return true
   },
 
+  /** 加倍卡片「不用」：不作废，留进待领（5 分钟内还能补领）≈ 原版 0d4b045 Crates.DismissBoost */
   dismissBoost() {
+    const bst = boost_
     hideBoost()
+    parkBoost(bst)
+    refreshPending()
   },
+
+  // ------------------------------------------------------------------ 右上「待领」（原版 0d4b045）
+  /** 点右上「待领」：只有金色箱一条 → 直接开它的领取弹窗；别的情况 → 列表弹窗（每条单独计时、单独领） */
+  openPending() {
+    const list = pendingEntries()
+    if (list.length === 0) return
+    if (list.length === 1 && list[0].key === 'gold') {
+      Crates.openOffer()
+      return
+    }
+    if (Crates.ui.showPendList) Crates.ui.showPendList(list)
+  },
+
+  /** 待领列表里点「看视频领取」（key = gold / b<seq>）；有免广告卡直接领（233 版）。返回领到没有 */
+  async watchPending(key: string): Promise<boolean> {
+    if (key === 'gold') return Crates.watchWeapon()
+    const m = /^b(\d+)$/.exec(String(key))
+    const [e] = m ? findPend(Number(m[1])) : [undefined, -1]
+    if (!e) return false
+    const r = await AdService.show('crate_boost', { contract: contractId() })
+    const [cur, i] = findPend(e.seq)
+    if (!cur || i < 0) return false
+    if (!r.ok) {
+      const why = AdService.failText('crate_boost', r.reason)
+      if (why) hooks.toast(why, 'white', 2.0)
+      return false
+    }
+    pend_.splice(i, 1)
+    grantBoost(cur, true, r.via === 'ad_free' ? { via: 'ad_free' } : {})
+    refreshPending()
+    return true
+  },
+
+  /** 待领列表里点「放弃」 */
+  dropPending(key: string) {
+    if (key === 'gold') {
+      Crates.declineOffer()
+    } else {
+      const m = /^b(\d+)$/.exec(String(key))
+      const [, i] = m ? findPend(Number(m[1])) : [undefined, -1]
+      if (i >= 0) {
+        const e = pend_.splice(i, 1)[0]
+        AdService.logEvent('crate_reward', { type: e.type, reward: 'boost_declined' })
+      }
+    }
+    refreshPending()
+  },
+
+  /** 待领的开箱加倍（测试用） */
+  pending() { return pend_ },
+  /** 右上「待领」现在的条目（测试 / 界面用） */
+  pendingEntries(): PendingEntry[] { return pendingEntries() },
 
   // ------------------------------------------------------------------ 气泡
   /** 地上冒一个发光气泡（集成层 ui.spawnBubble 建节点） */
@@ -1134,10 +1344,9 @@ export const Crates = {
     hooks.sfx('pickup_pop', { gain: 0.9 })
     hooks.sfx('coin_ding', { gain: 0.5, minGap: 0.05 })
     if (d.instant) {
-      hooks.toast(`${d.name}：工期 +${Math.floor(b.seconds + 0.5)} 秒！`, 'good', 2.2)
+      hooks.toast(`工期+${Math.floor(b.seconds + 0.5)}秒！`, 'good', 2.2)
     } else {
-      const amount = got < b.seconds - 0.5 ? `已到上限 ${Math.floor(Buffs.remain(id) + 0.5)} 秒` : `+${Math.floor(b.seconds + 0.5)} 秒`
-      hooks.toast(`${d.name} ${amount}（${d.desc}）`, 'good', 2.2)
+      hooks.toast(got < b.seconds - 0.5 ? `${d.name}已满${Math.floor(Buffs.remain(id) + 0.5)}秒` : `${d.name}+${Math.floor(b.seconds + 0.5)}秒`, 'good', 2.2)
     }
     AdService.logEvent('buff_pick', { buff: id })
   },
@@ -1175,10 +1384,9 @@ export const Crates = {
       hintT_ -= realDt
       if (hintT_ <= 0 && plan_ && Contract.working()) {
         hintShown_ = true
-        const how = AdService.coveredByCard('crate_weapon') ? '砸开直接领（免广告卡）' : '砸开看视频'
-        // 233 版：不支持激励视频（也没免广告卡）时金色箱只发替代奖励，提示用普通箱子那句（不提看视频）
+        // 233 版：不支持激励视频（也没免广告卡）时金色箱只发替代奖励，提示用普通箱子那句；文案照原版 bbb1d77（≤10 字）
         const goldTip = plan_.gold && (AdService.adsSupported() || AdService.coveredByCard('crate_weapon'))
-        hooks.toast(goldTip ? `这单藏着金色军火箱！${how}，高级武器本单可用` : '楼里藏着箱子，砸开有金币和限时道具', 'gold', 3.4)
+        hooks.toast(goldTip ? '这单有金色军火箱！' : '楼里藏着宝箱！', 'gold', 3.4)
       }
     }
 
@@ -1246,22 +1454,36 @@ export const Crates = {
       if (!modal) o.remain -= realDt
       if (o.remain <= 0) {
         clearOffer()
-        hooks.toast(`金色军火箱的「${toolName(o.tool)}」过期了（开出后 5 分钟内要领）`, 'warn', 2.6)
+        hooks.toast('军火箱奖励过期了', 'warn', 2.6)
         AdService.logEvent('crate_reward', { type: 'gold', reward: 'expired:' + o.tool })
       } else if (Crates.ui.isOfferOpen()) {
         Crates.ui.setOfferRemain(o.remain)
-        if (pendingSent_) setPending(null)
-      } else {
-        setPending({ id: o.tool, name: toolName(o.tool), icon: 'tool_' + o.tool, remain: o.remain, total: o.total })
       }
     }
+    // 没看的开箱加倍：各自 5 分钟倒计时（弹窗 / 合同板打开时暂停）
+    if (pend_.length > 0 && !modal) {
+      for (let k = pend_.length - 1; k >= 0; k--) {
+        const e = pend_[k]
+        e.remain -= realDt
+        if (e.remain <= 0) {
+          pend_.splice(k, 1)
+          hooks.toast('开箱加倍过期了', 'warn', 2.4)
+          AdService.logEvent('crate_reward', { type: e.type, reward: 'boost_expired' })
+        }
+      }
+    }
+    if (offer_ || pend_.length > 0 || pendingSent_) refreshPending()
 
     // 加倍卡片
     const bst = boost_
     if (bst && !modal) {
       bst.remain -= realDt
-      if (bst.remain <= 0) hideBoost()
-      else Crates.ui.setBoostLeft(bst.remain / BOOST_SEC)
+      if (bst.remain <= 0) {
+        hideBoost()
+        parkBoost(bst) // 20 秒没点：留进待领
+      } else {
+        Crates.ui.setBoostLeft(bst.remain / BOOST_SEC)
+      }
     }
 
     // 试用计时
@@ -1278,14 +1500,14 @@ export const Crates = {
     }
   },
 
-  /** 按键 E：加倍卡片在就看视频加倍；否则有待领武器就打开领取弹窗；返回用掉了这次按键没有 */
+  /** 按键 E：加倍卡片在就看视频加倍；否则有待领就打开（只有金色箱 → 领取弹窗，否则列表）；返回用掉了这次按键没有 */
   onInteractKey(): boolean {
     if (boost_) {
       void Crates.watchBoost()
       return true
     }
-    if (offer_ && !Crates.ui.isOfferOpen()) {
-      Crates.openOffer()
+    if ((offer_ || pend_.length > 0) && !Crates.ui.isOfferOpen() && !pendListOpen()) {
+      Crates.openPending()
       return true
     }
     return false
@@ -1298,18 +1520,24 @@ export const Crates = {
     const T = CRATE_TYPES[crateType]
     if (!T) return [undefined, false]
     if ((tool.power || 0) >= T.power) {
-      if (crateType === 'gold') return ['金色军火箱 · 砸开领神装试用', false]
-      return [T.label + ' · 砸开', false]
+      if (crateType === 'gold') return ['砸开领神装试用', false]
+      return [T.label + '·砸开', false]
     }
-    if (T.pry && T.pry[tool.id]) return [T.label + ' · 撬棍慢慢撬（电锤以上一下就开）', false]
-    return [`${T.label} · 太硬，${T.need}`, true]
+    if (T.pry && T.pry[tool.id]) return ['撬棍慢慢撬', false]
+    return [Crates.needText(T), true]
   },
 
   hardText(crateType: string | undefined): string | undefined {
     if (!crateType) return undefined
     const T = CRATE_TYPES[crateType]
     if (!T) return undefined
-    return `${T.label}太结实：${T.need}`
+    return Crates.needText(T)
+  },
+
+  /** 砸不开时的短提示「要大锤才砸得开」（工具名从 need 里的「」取）≈ 原版 bbb1d77 Crates.NeedText */
+  needText(T: CrateType): string {
+    const m = /「(.*?)」/.exec(T.need || '')
+    return m ? `要${m[1]}才砸得开` : '太硬，换工具'
   },
 
   // ------------------------------------------------------------------ 中途存档
@@ -1329,6 +1557,14 @@ export const Crates = {
       opened, bubbles,
     }
     if (offer_) out.offer = { tool: offer_.tool, remain: offer_.remain }
+    // 待领的加倍 + 正在显示的卡片（杀进程时卡片也不丢，读档后留在待领里）≈ 原版 0d4b045 Crates.Snapshot boosts
+    const boosts: any[] = []
+    for (const e of pend_) boosts.push({ kind: e.kind, type: e.type, buff: e.buff, seconds: e.seconds, coins: e.coins, remain: e.remain })
+    const b = boost_
+    if (b && !AdService.freeMode && boosts.length < boostLeft()) {
+      boosts.push({ kind: b.kind, type: b.type, buff: b.buff, seconds: b.seconds, coins: b.coins, remain: PEND_SEC })
+    }
+    if (boosts.length > 0) out.boosts = boosts
     if (State.trialTool) out.trial = { tool: State.trialTool, t: trialT_, cells: trialCells_ }
     return out
   },
@@ -1366,6 +1602,9 @@ export const Crates = {
     bubbleSeq_ = 0
     offer_ = null
     boost_ = null
+    pend_ = []
+    pendSeq_ = 0
+    pendTipShown_ = false
     hintShown_ = false
     hintT_ = -1
     checkIdx_ = 0

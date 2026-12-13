@@ -1,6 +1,8 @@
 // 开箱的状态机（照原版 Crates.lua 的流程）：开箱发奖 → 气泡 → 捡起生效；铁皮工具箱 / 保险柜的「看视频加倍」卡片（20 秒）；
 // 金色箱：亲手砸开弹领取窗、摔开变武器气泡、5 分钟过期、放弃、无填充改发替代奖励、看完拿到本单试用；保底计数（开工才落账）；
 // 233 版免广告卡：金色箱和加倍直接领；中途存档（开过的箱子、气泡、待领武器、试用计时）往返。
+// 原版 0d4b045「待领」：加倍卡片 20 秒不点 / 点「不用」/ 被新的顶掉 → 留进右上待领 5 分钟（条数不超过本单剩余次数），
+// 只有金色箱一条点了直接开领取窗，否则列表；列表里各自看视频领 / 放弃 / 过期；存档带着走。
 import assert from 'node:assert/strict'
 import { load } from './_bundle.mjs'
 
@@ -11,13 +13,17 @@ const { Crates, AdService, State, Run, Contract, Buffs, Records, Flow, setHooks,
 const events = []
 const toasts = []
 setHooks({ logEvent: (e, p) => events.push([e, p]), toast: t => toasts.push(t) })
-const ui = { offer: null, boost: null, pending: null, bubbles: new Set(), label: null }
+const ui = { offer: null, boost: null, pending: null, pendList: null, bubbles: new Set(), label: null }
 Object.assign(Crates.ui, {
   spawn: () => true,
   showOffer: info => { ui.offer = info },
   hideOffer: () => { ui.offer = null },
   isOfferOpen: () => ui.offer !== null,
   setPending: p => { ui.pending = p },
+  showPendList: l => { ui.pendList = l },
+  updatePendList: l => { ui.pendList = l },
+  hidePendList: () => { ui.pendList = null },
+  isPendListOpen: () => ui.pendList !== null,
   showBoost: b => { ui.boost = b },
   spawnBubble: b => ui.bubbles.add(b),
   removeBubble: b => ui.bubbles.delete(b),
@@ -82,7 +88,7 @@ assert.equal(adCalls, 0)
 assert.equal(State.coins - coins0, got * 2)
 assert.equal(events.filter(e => e[0] === 'crate_reward').pop()[1].via, 'ad_free')
 card = false
-// 加倍卡片 20 秒没点就收起
+// 加倍卡片 20 秒没点就收起，留进右上「待领」（本单加倍还剩 1 次，最多留 1 条）
 const tb2 = Crates.spawnAt('toolbox', 0, 0)
 Crates.open(tb2, false, box())
 assert.ok(ui.boost)
@@ -90,6 +96,12 @@ Crates.update(5, true) // 弹窗时不倒计时
 assert.ok(ui.boost)
 Crates.update(20.1, false)
 assert.equal(ui.boost, null)
+assert.equal(Crates.pending().length, 1, '20 秒没点：留进待领')
+assert.ok(toasts.includes('已存入右上待领'))
+Crates.update(0.01, false) // 原版每帧先刷「待领」按钮、后走卡片倒计时：留进去的下一帧才上按钮
+assert.equal(ui.pending.length, 1)
+assert.equal(ui.pending[0].name, '开箱加倍')
+assert.equal(Math.round(ui.pending[0].remain), 300)
 
 // ---------------------------------------------------------------- 金色箱
 // 亲手砸开 → 领取窗 → 看完 → 本单试用
@@ -104,17 +116,22 @@ assert.equal(await Crates.watchWeapon(), false)
 assert.ok(Crates.offer(), '没看完：5 分钟内还能再领')
 Crates.laterOffer()
 Crates.update(1, false)
-assert.equal(ui.pending.id, 'ad_rocket', '右上角留倒计时')
+assert.equal(ui.pending.length, 2, '右上角留倒计时，还有一条没看的加倍')
+assert.ok(ui.pending[0].remain <= ui.pending[1].remain, '最快过期的排前面')
+const ge = ui.pending.find(e => e.key === 'gold')
+assert.equal(ge.id, 'ad_rocket')
+assert.equal(ge.title, '金色军火箱：' + State.toolDef('ad_rocket').name)
 adResult = { ok: true }
 assert.equal(await Crates.watchWeapon(), true)
 assert.equal(State.trialTool, 'ad_rocket')
 assert.equal(State.hasTool('ad_rocket'), true)
 assert.equal(Records.data.tools.ad_rocket, true)
-assert.equal(ui.pending, null)
+Crates.update(0.01, false)
+assert.deepEqual(ui.pending.map(e => e.key), ['b' + Crates.pending()[0].seq], '金色箱领了，只剩加倍')
 Crates.noteTrialCells(40)
 Crates.update(2, false)
 Crates.update(3, true) // 弹窗时不计时
-assert.equal(Crates.trialInfo().t, 2)
+assert.equal(Math.round(Crates.trialInfo().t * 100) / 100, 2.01) // 上面多走了一帧 0.01 秒
 Flow.reclaimTrial()
 assert.equal(State.trialTool, null)
 const tu = events.filter(e => e[0] === 'trial_use').pop()[1]
@@ -222,11 +239,116 @@ Contract.state = 'done'
 Crates.update(0.1, false)
 assert.equal(Crates.plan(), null)
 
-// 准星提示
+// ---------------------------------------------------------------- 待领（原版 0d4b045）
+{
+  startSite('lv34')
+  card = false
+  adResult = { ok: true }
+  toasts.length = 0
+  ui.pendList = null
+  // 「不用」：不作废，留进待领
+  const t1 = Crates.spawnAt('toolbox', 0, 0)
+  k = 0
+  Crates.open(t1, true, box())
+  assert.ok(ui.boost)
+  Crates.dismissBoost()
+  assert.equal(ui.boost, null)
+  assert.equal(Crates.pending().length, 1, '点了不用：留进待领')
+  // 又开出一个：旧卡片顶掉也留进待领；第三个
+  const s1 = Crates.spawnAt('safe', 1, 1)
+  k = 0
+  Crates.open(s1, true, box(1, 1))
+  const t2 = Crates.spawnAt('toolbox', 2, 2)
+  k = 0
+  Crates.open(t2, true, box(2, 2))
+  assert.equal(Crates.pending().length, 2, '新卡片顶掉的旧卡片也留进待领')
+  assert.equal(toasts.filter(t => t === '已存入右上待领').length, 1, '提示只说一次')
+  // 本单 3 次：第三张卡片再不点，最多留 3 条
+  Crates.update(20.1, false)
+  assert.equal(Crates.pending().length, 3)
+  // 点右上「待领」：不止金色箱 → 列表
+  Crates.openPending()
+  assert.ok(ui.pendList && ui.pendList.length === 3, '列表弹窗')
+  // 各自计时：过 100 秒（弹窗时不走，先关掉）
+  ui.pendList = null
+  Crates.update(100, false)
+  assert.ok(Crates.pending().every(e => Math.round(e.remain) <= 200))
+  // 列表里看视频领第一条（保险柜金币 ×2 补领）
+  const coinE = Crates.pending().find(e => e.kind === 'coins')
+  const c0 = State.coins
+  assert.equal(await Crates.watchPending('b' + coinE.seq), true)
+  assert.equal(State.coins - c0, coinE.coins, '补领金币 ×2')
+  assert.ok(events.some(e => e[0] === 'crate_reward' && e[1].reward === 'late_boost_coins:' + coinE.coins))
+  assert.equal(Crates.pending().length, 2)
+  // 放弃一条
+  const drop = Crates.pending()[0]
+  Crates.dropPending('b' + drop.seq)
+  assert.equal(Crates.pending().length, 1)
+  assert.ok(events.some(e => e[0] === 'crate_reward' && e[1].reward === 'boost_declined'))
+  // 没看完：不扣次数、待领还在
+  adResult = { ok: false, reason: 'closed' }
+  const last = Crates.pending()[0]
+  assert.equal(await Crates.watchPending('b' + last.seq), false)
+  assert.equal(Crates.pending().length, 1)
+  adResult = { ok: true }
+  // 存档带着走（读档后 bubble 没了，补领改成同款道具再加原时长 ×2）
+  const snap2 = JSON.parse(JSON.stringify(Crates.snapshot()))
+  assert.equal(snap2.boosts.length, 1)
+  Crates._resetForTest()
+  ui.pending = null   // 「杀进程」：界面也是新的
+  Crates.beginContract(CONTRACTS.lv34, { resuming: true, saved: snap2, slots: [], cash: true })
+  assert.equal(Crates.pending().length, 1)
+  assert.equal(Crates.pending()[0].bubble, null)
+  Crates.update(0.01, false)
+  assert.equal(ui.pending.length, 1, '读档后待领按钮回来')
+  // 5 分钟到点作废
+  Crates.update(400, false)
+  assert.equal(Crates.pending().length, 0)
+  assert.ok(toasts.includes('开箱加倍过期了'))
+  assert.ok(events.some(e => e[0] === 'crate_reward' && e[1].reward === 'boost_expired'))
+  assert.equal(ui.pending, null, '都没了：按钮收起')
+  // 次数用完：看完一条后多出来的作废
+  startSite('lv35')
+  toasts.length = 0
+  for (let i = 0; i < 3; i++) {
+    const t = Crates.spawnAt('toolbox', i, 0)
+    k = 0
+    Crates.open(t, true, box(i, 0))
+    Crates.dismissBoost()
+  }
+  assert.equal(Crates.pending().length, 3)
+  AdService.resetContract()
+  for (let i = 0; i < 2; i++) await AdService.show('crate_boost', { contract: 'lv35' })   // 别处已经用掉 2 次
+  const first = Crates.pending()[0]
+  assert.equal(await Crates.watchPending('b' + first.seq), true)
+  assert.equal(Crates.pending().length, 0, '本单次数用完：其余待领作废')
+  assert.ok(toasts.includes('加倍次数用完了'))
+  // 只有金色箱一条：点「待领」直接开领取弹窗；免广告卡：条目标直接领
+  startSite('lv36')
+  card = true
+  const g6 = Crates.spawnAt('gold', 0, 0)
+  g6.tool = 'ball'
+  Crates.open(g6, true, box())
+  Crates.laterOffer()
+  Crates.update(0.1, false)
+  assert.equal(ui.pending.length, 1)
+  assert.equal(ui.pending[0].free, true, '有卡：直接领')
+  ui.pendList = null
+  Crates.openPending()
+  assert.equal(ui.pendList, null)
+  assert.ok(ui.offer, '只有金色箱：直接开领取弹窗')
+  Crates.update(0.01, true)
+  assert.equal(ui.pending, null, '领取窗开着时按钮收起')
+  card = false
+  ui.offer = null
+}
+
+// 准星提示（原版 bbb1d77：≤10 字）
 const tool = id => State.toolDef(id)
-assert.deepEqual(Crates.aimText('safe', tool('crowbar')), ['保险柜 · 撬棍慢慢撬（电锤以上一下就开）', false])
-assert.deepEqual(Crates.aimText('safe', tool('hammer')), ['保险柜 · 太硬，要「电锤」以上（硬度 4），撬棍能慢慢撬', true])
-assert.deepEqual(Crates.aimText('gold', tool('hammer')), ['金色军火箱 · 砸开领神装试用', false])
-assert.equal(Crates.hardText('toolbox'), '铁皮工具箱太结实：要「大锤」以上（硬度 3）')
+assert.deepEqual(Crates.aimText('safe', tool('crowbar')), ['撬棍慢慢撬', false])
+assert.deepEqual(Crates.aimText('safe', tool('hammer')), ['要电锤才砸得开', true])
+assert.deepEqual(Crates.aimText('gold', tool('hammer')), ['砸开领神装试用', false])
+assert.deepEqual(Crates.aimText('wood', tool('hammer')), ['木箱·砸开', false])
+assert.equal(Crates.hardText('toolbox'), '要大锤才砸得开')
 setHooks({ logEvent: () => {}, toast: () => {} })
-console.log('crates-flow ok：开箱发奖 / 气泡 / 加倍 / 金色箱领取·过期·放弃·替代奖励 / 保底计数 / 免广告卡直接领 / 中途存档往返')
+console.log('crates-flow ok：开箱发奖 / 气泡 / 加倍 / 待领（不用·顶掉·20 秒没点留进待领、列表各自领 / 放弃 / 过期、次数用完作废、存档）/ 金色箱领取·过期·放弃·替代奖励 / 保底计数 / 免广告卡直接领 / 中途存档往返')
