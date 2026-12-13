@@ -949,7 +949,9 @@ export class MainGame {
     // 分段起爆单：点火时按贴的位置和编组判顺序（错了少一星，不判违约）
     if (Contract.working() && Contract.special() === 'sequence' && this.seqTargets.length > 0) {
       const [ok, why] = sequenceCheck(this.seqTargets, this.blast.charges())
-      if (!ok) {
+      if (ok) {
+        Contract.seqDone = true // 原版 2bf27d7（爬塔判层用）
+      } else {
         Contract.seqWrong = true
         this.log('[Sequence] 顺序不对：' + why)
       }

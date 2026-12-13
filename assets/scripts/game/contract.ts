@@ -85,6 +85,8 @@ export const Contract = {
   toppled: undefined as 'zone' | 'miss' | 'down' | undefined,
   /** 分段起爆：顺序起错了（少一星，不判违约） */
   seqWrong: false,
+  /** 分段起爆：全部按顺序达成（原版 2bf27d7 新加；合同模式不读，爬塔判层用） */
+  seqDone: false,
   /** 本单是否已用过「超时救援 +2 分钟」 */
   overtimeUsed: false,
   result: null as ContractResult | null,
@@ -104,6 +106,7 @@ export const Contract = {
     Contract.protectedDamage = 0
     Contract.toppled = undefined
     Contract.seqWrong = false
+    Contract.seqDone = false
     Contract.overtimeUsed = false
     Contract.result = null
   },

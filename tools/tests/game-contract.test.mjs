@@ -243,4 +243,5 @@ assert.equal(Contract.state, 'brief', '再点一次就换单')
 assert.equal(Contract.def.id, 'shack')
 assert.equal(State.owned[dear.id], undefined, '每单一局：换单清掉本单工具')
 
+assert.deepEqual(g.hud.longTips, [], '局内提示都不超过 10 个字（原版 bbb1d77）')
 console.log('game-contract：第 1 单走完、验收、成绩称号、换单、买工具 / 补差价 / 升级 全部通过')

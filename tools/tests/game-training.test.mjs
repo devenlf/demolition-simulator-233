@@ -208,4 +208,5 @@ assert.equal(State.tutorialDone, true)
 
 console.log(`  训练场一站站做完：完成 ${done.length + 1}/15（${done.join(' ')} settle）${skipped.length ? '，跳过 ' + skipped.join(' ') : ''}`)
 assert.ok(done.length >= 12, `至少 13 站是真做完的（现在 ${done.length + 1}）`)
+assert.deepEqual(g.hud.longTips, [], '训练场局内提示都不超过 10 个字（原版 bbb1d77）')
 console.log('game-training：全跳过、一站站做完 全部通过')
