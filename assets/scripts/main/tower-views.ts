@@ -67,15 +67,17 @@ export function towerToolbarView(curTool: string, allowBlast: boolean): ToolSlot
 // ============================================================================ 局内顶栏
 /**
  * ≈ main.lua 第 6033–6047 行 cinfo + Hud.lua 第 2992–3045 行（拼法在 tower-hud.ts）；
- * 右上「超武」方块 ≈ Hud.lua 第 1979 行：爬塔时一直显示（和「整备」一样，不看顶栏有没有）
+ * 右上「超武」方块 ≈ Hud.lua 第 1979 行：爬塔时一直显示（和「整备」一样，不看顶栏有没有）；
+ * 「直达下一栋」≈ Hud.SetTowerNextVisible（next = TowerGlue.nextVisible，Tower 的 onTransitChanged 设）
  */
-export function towerHudView(): TowerHudView {
+export function towerHudView(next = false): TowerHudView {
   const info = towerHudInfo(Contract)
-  if (!info) return { bar: null, superTile: true }
+  if (!info) return { bar: null, superTile: true, next }
   const l = towerHudLine(info)
   return {
     bar: { line: l.line, value: l.bar, ok: l.barOk, marker: l.marker, urgent: l.urgent, pulse: l.pulse, special: info.special, specialOk: info.specialOk },
     superTile: true,
+    next,
   }
 }
 

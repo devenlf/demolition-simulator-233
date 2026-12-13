@@ -48,6 +48,7 @@ import { projectToScreen } from './proj'
 import { flattenModel } from './model-geo'
 import { SceneBuildStats } from './scene-build'
 import { loadWeaponMesh } from './weapon-mesh'
+import { DrawDistanceCuller } from './render-dist'
 
 /** 城市包二进制（synty/{bld,decor,proxy}/<名>.bin），Synty.load / loadDecor 同步查这张表 */
 const bins = new Map<string, Uint8Array>()
@@ -94,6 +95,8 @@ export class World implements GameWorld {
   ownLoader = true
   /** 上一帧墙网格重建花的毫秒 */
   rebuildMs = 0
+  /** （爬塔 M3）句柄的绘制距离 / 投影（render-dist.ts） */
+  readonly culler = new DrawDistanceCuller()
   private pose: CameraPose = { x: 0, y: 1.6, z: 0, pitch: 0, yaw: 0, roll: 0, fov: 72 }
 
   constructor(parent: Node) {
@@ -452,6 +455,25 @@ export class World implements GameWorld {
     return loadWeaponMesh(id)
   }
 
+  /**
+   * （爬塔 M3 加，原版 StaticModel.castShadows / drawDistance）placeSynty / placeMesh / freezeWall 的句柄：投不投影、离镜头多远不画（0 = 不限）。
+   * 开关的是句柄节点下的渲染器（不碰 node.active，setVisible 照旧），见 render-dist.ts
+   */
+  setRenderDistance(h: Handle, castShadows: boolean, drawDistance: number) {
+    const nh = h as NodeHandle
+    if (!nh || !nh.node || !nh.node.isValid) return
+    this.culler.set(nh.node, castShadows, drawDistance)
+  }
+
+  /**
+   * （爬塔 M3 加，原版 Wall:SetRenderDistances）格子楼投不投影（之后新建的分块也按这个）。绘制距离不管：
+   * 活着的格子楼都在按栋激活的 25 米半径附近（原版 165 / 195 米远在雾外），冻结后的外观由 setRenderDistance 管
+   */
+  setWallRender(w: Wall, castShadows: boolean, _drawDistance: number) {
+    const v = this.walls.get(w)
+    if (v) v.setCastShadows(castShadows)
+  }
+
   // ---------------------------------------------------------------- 特效
 
   drawFx(layer: string, list: readonly FxInst[]) {
@@ -469,6 +491,7 @@ export class World implements GameWorld {
     this.debris?.sync(this.pose)
     this.fx.sync(this.pose)
     for (const v of this.lightWalls) v.face(this.pose.x, this.pose.z)
+    this.culler.sync(this.camNode.worldPosition)
   }
 
   /** 性能统计（预览面板 / 汇报用） */

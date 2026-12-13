@@ -76,6 +76,11 @@ export class PropsGlue {
   /** 道具 → 箱子外观 */
   private looks_ = new Map<PropInst, CrateLook>()
   private crateCount_ = 0
+  /**
+   * 爬塔（≈ 原版 2bf27d7 Props.SetTowerMode）：街边道具不投影、68 米外不画（Props.lua 第 155–162 行），碎片也不投影（第 264 行）。
+   * 箱子是程序拼的模型（原版也是 StaticModel 子节点，一样关投影 / 68 米），233 的箱子数量少，不改
+   */
+  towerMode = false
 
   constructor(private world: GameWorld, private host: PropsGlueHost) {}
 
@@ -95,7 +100,9 @@ export class PropsGlue {
           this.looks_.set(p, { t: crate, root, fx, handle, phase: cratePhase0(this.crateCount_++) })
           return handle
         }
-        return w.placeSynty({ kind: 'decor', model: p.name, x: p.x, y: p.y, z: p.z, yaw: p.yaw, scale: p.scale, castShadows: true, group: 'props' })
+        const h = w.placeSynty({ kind: 'decor', model: p.name, x: p.x, y: p.y, z: p.z, yaw: p.yaw, scale: p.scale, castShadows: !this.towerMode, group: 'props' })
+        if (this.towerMode && h && w.setRenderDistance) w.setRenderDistance(h, false, 68.0)
+        return h
       },
       removeNode: (h: any) => {
         for (const [p, l] of this.looks_) if (l.handle === h) this.looks_.delete(p)
@@ -109,7 +116,7 @@ export class PropsGlue {
         w.placeModel(p.node, [p.x, p.y, p.z], q, null)
       },
       spawnFragment: (p: PropInst, piece: number, x: number, y: number, z: number) =>
-        w.placeSynty({ kind: 'decor', model: p.name, piece, x, y, z, yaw: p.yaw, scale: p.scale, castShadows: true, group: 'props' }),
+        w.placeSynty({ kind: 'decor', model: p.name, piece, x, y, z, yaw: p.yaw, scale: p.scale, castShadows: !this.towerMode, group: 'props' }),
       moveFragment: (h: any, f: PropFragment) => {
         // ≈ f.node.rotation = Quaternion(f.angle, Vector3(f.ax, f.ay, f.az))（原版这里不再乘朝向）
         const q = angleAxis(f.angle, new Vec3(f.ax, f.ay, f.az)).toArray()

@@ -65,3 +65,36 @@ export function luaNumStr(v: any): string {
   if (s.includes('.')) s = s.replace(/0+$/, '').replace(/\.$/, '')
   return s
 }
+
+/**
+ * Lua 5.4 / 5.5 table.sort 的同款排序（ltablib.c auxsort：三点取中 + 分区，不稳定），原地排 a。
+ * 原版用 table.sort 排「同值先后不定」的表时（爬塔 District.WakePlot 主楼按格数），用它才能和原版排出同样的先后。
+ * 原版只在分区严重失衡（区间 > 128 且一边不到 1/128）时才随机选轴，这里不做（这种表用不到）。
+ * @param lt 严格小于（原版 sort 的比较函数）
+ */
+export function luaSort<T>(a: T[], lt: (x: T, y: T) => boolean): void {
+  const g = (i: number) => a[i - 1]
+  const s = (i: number, v: T) => { a[i - 1] = v }
+  const swap = (i: number, j: number) => { const t = a[i - 1]; a[i - 1] = a[j - 1]; a[j - 1] = t }
+  const aux = (lo: number, up: number): void => {
+    while (lo < up) {
+      if (lt(g(up), g(lo))) swap(lo, up)
+      if (up - lo === 1) break
+      let p = Math.floor((lo + up) / 2)
+      if (lt(g(p), g(lo))) swap(p, lo)
+      else if (lt(g(up), g(p))) swap(p, up)
+      if (up - lo === 2) break
+      const P = g(p)
+      s(p, g(up - 1)); s(up - 1, P)
+      let i = lo, j = up - 1
+      for (;;) {
+        while (lt(g(++i), P)) { if (i === up - 1) throw new Error('invalid order function for sorting') }
+        while (lt(P, g(--j))) { if (j < i) throw new Error('invalid order function for sorting') }
+        if (j < i) { s(up - 1, g(i)); s(i, P); p = i; break }
+        swap(i, j)
+      }
+      if (p - lo < up - p) { aux(lo, p - 1); lo = p + 1 } else { aux(p + 1, up); up = p - 1 }
+    }
+  }
+  if (a.length > 1) aux(1, a.length)
+}

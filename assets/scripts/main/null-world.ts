@@ -19,6 +19,8 @@ export interface NullHandle {
   removed: boolean
   info?: unknown
   pos?: [number, number, number]
+  /** （爬塔 M3）setRenderDistance 设的投影 / 绘制距离 */
+  render?: { castShadows: boolean; drawDistance: number }
 }
 
 export class NullWorld implements GameWorld {
@@ -51,6 +53,21 @@ export class NullWorld implements GameWorld {
   async loadWeaponMesh(id: string): Promise<WeaponMeshData | null> {
     this.note('loadWeaponMesh')
     return this.opts.weaponMesh ? this.opts.weaponMesh(id) : null
+  }
+
+  /**
+   * （爬塔 M3）句柄的投影 / 绘制距离：记一笔，存在句柄的 render 上（测试看代理 / 道具 / 冻结外观设对没有）
+   */
+  setRenderDistance(h: Handle, castShadows: boolean, drawDistance: number): void {
+    this.note('setRenderDistance')
+    const nh = h as NullHandle
+    if (nh) nh.render = { castShadows, drawDistance }
+  }
+  /** （爬塔 M3）格子楼的投影 / 绘制距离：记一笔，按墙存（测试看本层 / 别的地块；WeakMap：不拖住已经扔掉的墙） */
+  readonly wallRender = new WeakMap<Wall, { castShadows: boolean; drawDistance: number }>()
+  setWallRender(w: Wall, castShadows: boolean, drawDistance: number): void {
+    this.note('setWallRender')
+    this.wallRender.set(w, { castShadows, drawDistance })
   }
 
   private note(name: string) { this.calls[name] = (this.calls[name] || 0) + 1 }

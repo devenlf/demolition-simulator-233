@@ -137,4 +137,15 @@ export interface GameWorld {
    * 没实现时主循环先借大锤的模型（M1 的做法）。NullWorld 记一笔，默认给 null（测试可以塞解析好的 glb）。
    */
   loadWeaponMesh?(id: string): Promise<WeaponMeshData | null>
+  /**
+   * （爬塔 M3 加，原版 StaticModel.castShadows / drawDistance：District 爬塔模式的代理 170 米不投影、Props.SetTowerMode 的街边道具 68 米不投影、
+   * 冻结外观跟着墙走）placeSynty / placeMesh / freezeWall 返回的句柄：投不投影、离镜头多远（米，按包围盒中心）就不画；0 = 不限。
+   * 不改 setVisible 的显示 / 隐藏（两个条件同时满足才画）。没实现就当没这回事（NullWorld 只记一笔）
+   */
+  setRenderDistance?(h: Handle, castShadows: boolean, drawDistance: number): void
+  /**
+   * （爬塔 M3 加，原版 Wall:SetRenderDistances(castShadows, shadowDist, drawDist)）格子楼分块网格投不投影、绘制距离（米，0 = 不限）：
+   * 整图里本层地块的楼投影、195 米，别的地块不投影、165 米。之后新建的分块照样按这个设。没实现就忽略
+   */
+  setWallRender?(w: Wall, castShadows: boolean, drawDistance: number): void
 }
