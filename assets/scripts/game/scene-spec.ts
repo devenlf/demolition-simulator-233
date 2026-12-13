@@ -59,6 +59,11 @@ export interface DecorSpec {
   scale: number
   castShadows: boolean
   group?: string
+  /**
+   * 绘制距离（米；原版 StaticModel.drawDistance，爬塔整图的树 125 / 远景 240，原版 2bf27d7 LevelSite.lua）。
+   * 不给 = 不限；渲染层可以不管（233 的静态清单按 64 米格子合成大网格，见 PLAN §6）
+   */
+  drawDistance?: number
 }
 
 /** 按栋激活的整栋静态代理（缩放 6.5；rot 0/90/180/270、mirror 镜像、pal 换色 0–6） */

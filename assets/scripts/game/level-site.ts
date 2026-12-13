@@ -9,6 +9,11 @@
 // lightWalls（拆除区光墙，原版 bf6a7dc：HazardTape.Build 顺手立的 LightWall，归属 "level"）}，
 // 渲染层照 scene 建地面 / 道路 / 合批 / 装饰 / 代理 / 碰撞盒；levelSitePlaceProps 返回要摆的可砸街边道具清单。
 // 关卡坐标：x 沿马路，y 朝北（= 世界 z）；世界坐标 = 关卡坐标 + (OX, OZ)。
+//
+// 爬塔 41–80 整图（原版 2bf27d7 LevelSite.LoadTowerWorld / SwitchTowerPlot / PlotInfo / MarkTowerPlotCleared / SetTowerBeacon，爬塔 M3 移植）：
+//   levelSiteLoadTowerWorld 一次装好整张厂区 / 小镇（所有没拆平地块的楼都进 District，不画远处邻地代理），
+//   本层的倒塌黄区 + 警示条 + 光墙单独一份清单（overlay），同区段换层只换这一份（levelSiteSwitchTowerPlot），不重载大地形；
+//   每块地的底坪单独分组（plot<号>），通关后换成拆平的碎石色（levelSitePlotClearedSlab）。普通合同的 levelSiteLoad 不变。
 import { LEVELS } from './data/levels'
 import { SYNTY_INDEX } from './data/synty-index'
 import { arr, hashInt } from './lua-compat'
@@ -17,7 +22,7 @@ import { genSetOnPodium } from './gen'
 import { decorInfo, footprint } from './decor'
 import { hazardTape, tapeBatch } from './hazard-tape'
 import { lightWallForTape, LightWallGeom } from './light-wall'
-import { BatchSpec, Box6, emptyScene, matColor, MatSpec, SceneSpec } from './scene-spec'
+import { BatchSpec, Box6, DecorSpec, emptyScene, matColor, MatSpec, PartSpec, SceneSpec } from './scene-spec'
 
 /** 关卡场景的世界偏移（米） */
 export const LEVEL_OX = 2000.0, LEVEL_OZ = 0.0
@@ -45,6 +50,11 @@ const TW = 96, TH = 76
 let cur_: any = null
 let loaded_ = false
 let neighborStats_: NeighborStats = { map: null, activeNo: 0, clearedPlots: 0, standingPlots: 0, neighborModels: 0 }
+/** 爬塔整图（原版 2bf27d7 wholeWorld_ / worldMap_） */
+let wholeWorld_ = false
+let worldMap_: string | null = null
+/** 整图里每块地底坪拆平后的样子（原版 plotSlabs_：节点 + clearedMat；233 记清单零件，换色时另出一份） */
+let plotSlabs_: Record<number, { part: PartSpec, clearedMat: MatSpec }> = {}
 
 export interface NeighborStats { map: string | null, activeNo: number, clearedPlots: number, standingPlots: number, neighborModels: number }
 
@@ -52,10 +62,15 @@ export function levelSiteLoaded(): boolean { return loaded_ }
 /** 当前关卡数据 */
 export function levelSiteCurrent(): any { return cur_ }
 export function levelSiteNeighborStats(): NeighborStats { return neighborStats_ }
+/** 装的是不是爬塔整图（41–80） */
+export function levelSiteWholeWorld(): boolean { return wholeWorld_ }
 
 export function levelSiteUnload(): void {
   loaded_ = false
   cur_ = null
+  wholeWorld_ = false
+  worldMap_ = null
+  plotSlabs_ = {}
   neighborStats_ = { map: null, activeNo: 0, clearedPlots: 0, standingPlots: 0, neighborModels: 0 }
 }
 
@@ -93,6 +108,8 @@ export interface LevelSlotDef {
   keep?: boolean
   main?: boolean
   contract?: boolean
+  /** 属于第几单（关卡号；原版 2bf27d7 加的，爬塔整图按层分楼用） */
+  floorNo?: number
 }
 
 /** 关卡数据 → District 的楼列表（世界坐标；≈ LevelSite.Slots） */
@@ -105,13 +122,13 @@ export function levelSiteSlots(lv: any): LevelSlotDef[] {
     const i = idx + 1
     if (p.syn) {
       const b: LevelSlotDef = { model: p.syn, x: OX + p.x, z: OZ + p.y, rot: p.rot ?? 0, label: p.label, keep: p.keep,
-        main: p.main, contract: !p.keep }
+        main: p.main, contract: !p.keep, floorNo: lv.no }
       if (p.main) b.fixRot = true
       syn.push(b)
       list.push(b)
     } else {
       if (p.on && pods[p.on]) genSetOnPodium(p, pods[p.on])
-      list.push({ gen: p, seed: lv.no * 100 + i, ox: OX, oz: OZ, label: p.label, keep: p.keep, main: p.main, contract: !p.keep })
+      list.push({ gen: p, seed: lv.no * 100 + i, ox: OX, oz: OZ, label: p.label, keep: p.keep, main: p.main, contract: !p.keep, floorNo: lv.no })
     }
   })
   assignVariants(syn as any, lv.no)
@@ -166,8 +183,18 @@ export function isPlotCleared(no: number, clearedSet?: Record<string, any> | nul
 /** 关卡坐标 (lx, lz) 是否避开本单地块、倒塌黄区、出生点、粉碎机和清河河道 */
 function isClearForDecor(lv: any, lx: number, lz: number, pad?: number): boolean {
   pad = pad ?? 2.0
-  const r = lv.region
-  if (lx >= r[0] - pad && lx <= r[0] + r[2] + pad && lz >= r[1] - pad && lz <= r[1] + r[3] + pad) return false
+  if (wholeWorld_ && worldMap_) {
+    // 原版 2bf27d7：整图里所有地块都要避开（不只是本单）
+    for (const other of LEVEL_LIST) {
+      if (other.map === worldMap_) {
+        const cr = other.region
+        if (lx >= cr[0] - pad && lx <= cr[0] + cr[2] + pad && lz >= cr[1] - pad && lz <= cr[1] + cr[3] + pad) return false
+      }
+    }
+  } else {
+    const r = lv.region
+    if (lx >= r[0] - pad && lx <= r[0] + r[2] + pad && lz >= r[1] - pad && lz <= r[1] + r[3] + pad) return false
+  }
   for (const zn of arr<any[]>(lv.zones)) {
     if (zn[0] === 'rect') {
       if (lx >= zn[1] - pad - 2 && lx <= zn[1] + zn[3] + pad + 2 && lz >= zn[2] - pad - 2 && lz <= zn[2] + zn[4] + pad + 2) return false
@@ -201,14 +228,18 @@ class SceneBuilder {
   s: SceneSpec = emptyScene()
   /** 拆除区光墙（警示条顺手立的，原版 LightWall.Build owner = "level"） */
   lightWalls: LightWallGeom[] = []
-  /** 薄板（地面、路、标线）：关卡坐标的矩形，顶面在 y，0.1 米厚；不投影 */
-  slab(x0: number, z0: number, x1: number, z1: number, y: number, mat: MatSpec, group = 'site') {
-    if (x1 <= x0 || z1 <= z0) return
-    this.s.parts.push({ model: 'Box', pos: [LEVEL_OX + (x0 + x1) * 0.5, y - 0.05, LEVEL_OZ + (z0 + z1) * 0.5],
-      size: [x1 - x0, 0.1, z1 - z0], mat, castShadows: false, group })
+  /** @param group 没指定分组时用的组（整图的本层叠加层是 'plotfx'） */
+  constructor(readonly group = 'site') {}
+  /** 薄板（地面、路、标线）：关卡坐标的矩形，顶面在 y，0.1 米厚；不投影。返回零件（没建出来 null） */
+  slab(x0: number, z0: number, x1: number, z1: number, y: number, mat: MatSpec, group?: string): PartSpec | null {
+    if (x1 <= x0 || z1 <= z0) return null
+    const p: PartSpec = { model: 'Box', pos: [LEVEL_OX + (x0 + x1) * 0.5, y - 0.05, LEVEL_OZ + (z0 + z1) * 0.5],
+      size: [x1 - x0, 0.1, z1 - z0], mat, castShadows: false, group: group ?? this.group }
+    this.s.parts.push(p)
+    return p
   }
-  part(model: 'Box' | 'Cylinder', pos: number[], size: number[], mat: MatSpec, castShadows: boolean, group = 'site') {
-    this.s.parts.push({ model, pos, size, mat, castShadows, group })
+  part(model: 'Box' | 'Cylinder', pos: number[], size: number[], mat: MatSpec, castShadows: boolean, group?: string) {
+    this.s.parts.push({ model, pos, size, mat, castShadows, group: group ?? this.group })
   }
   batch(b: BatchSpec) { this.s.batches.push(b) }
   /**
@@ -234,8 +265,11 @@ class SceneBuilder {
     this.roadGroups = []
     this.roadByKey = new Map()
   }
-  decor(model: string, x: number, z: number, yaw: number, scale: number, castShadows: boolean, group = 'site') {
-    this.s.decor.push({ model, x, y: 0, z, yaw, scale, castShadows, group })
+  /** drawDistance（爬塔整图，原版 2bf27d7 树 125 / 远景 240 米）：0 / 不给 = 不限 */
+  decor(model: string, x: number, z: number, yaw: number, scale: number, castShadows: boolean, group?: string, drawDistance?: number) {
+    const d: DecorSpec = { model, x, y: 0, z, yaw, scale, castShadows, group: group ?? this.group }
+    if (drawDistance && drawDistance > 0) d.drawDistance = drawDistance
+    this.s.decor.push(d)
   }
 }
 
@@ -351,7 +385,7 @@ function zonesAndTape(sb: SceneBuilder, lv: any, yellow: MatSpec, tapeFirst: boo
       skipFn: skip,
     }
     const t = hazardTape(OX + rx0 - 0.45, OZ + rz0 - 0.45, OX + rx1 + 0.45, OZ + rz1 + 0.45, tapeOpts)
-    sb.batch(tapeBatch(t, 'site'))
+    sb.batch(tapeBatch(t, sb.group))
     // 原版 bf6a7dc：HazardTape.Build 末尾沿同一圈立「拆除区」光墙（owner = "level"）
     const lw = lightWallForTape(t.x0, t.z0, t.x1, t.z1, tapeOpts, 'level')
     if (lw) sb.lightWalls.push(lw)
@@ -359,8 +393,31 @@ function zonesAndTape(sb: SceneBuilder, lv: any, yellow: MatSpec, tapeFirst: boo
   if (tapeFirst) { tape(); zones() } else { zones(); tape() }
 }
 
+/**
+ * 爬塔整图的选项（原版 2bf27d7 buildParkWorld / buildTownWorld 的 opts）：wholeWorld = 整张图都进 District（不画远处邻地代理、树铺满全图、
+ * 树 125 / 远景 240 米绘制距离、每块底坪单独一组）；overlay = 本层黄区 + 警示条另装的那份清单（同区段换层只换它）
+ */
+interface WorldOpts { wholeWorld?: boolean; overlay?: SceneBuilder }
+
+/** 本层倒塌黄区 + 警示条（≈ 原版 2bf27d7 buildPlotOverlay；小镇的警示条跳过河面） */
+function plotOverlay(sb: SceneBuilder, lv: any) {
+  const OX = LEVEL_OX, OZ = LEVEL_OZ
+  const yellow = matColor(0.95, 0.78, 0.15, 0.65)
+  zonesAndTape(sb, lv, yellow, false, lv.map === 'town' ? (wx, wz) => inRiver(lv, wx - OX, wz - OZ, 0.5) : undefined)
+}
+
+/** 地块底坪：记下拆平后换成什么色（≈ plotSlabs_[c.no] = { node, clearedMat }）；整图里每块单独一组 plot<号>（换色时整组藏起来） */
+function plotSlab(sb: SceneBuilder, c: any, m: MatSpec, clearedMat: MatSpec, whole: boolean) {
+  const cr = c.region
+  const p = sb.slab(cr[0], cr[1], cr[0] + cr[2], cr[1] + cr[3], 0.008, m, whole ? 'plot' + c.no : undefined)
+  if (p) plotSlabs_[c.no] = { part: p, clearedMat }
+}
+
 //////////////////////////////////////////////////////////////// 第四章：整张 372×266m 向阳机械厂老厂区（总图 1:1 还原）
-function buildParkWorld(sb: SceneBuilder, lv: any, clearedSet: Record<string, any> | null | undefined) {
+function buildParkWorld(sb: SceneBuilder, lv: any, clearedSet: Record<string, any> | null | undefined, opts?: WorldOpts) {
+  const whole = !!(opts && opts.wholeWorld)
+  const treeDrawDist = whole ? 125.0 : 0.0
+  const skyDrawDist = whole ? 240.0 : 0.0
   const OX = LEVEL_OX, OZ = LEVEL_OZ
   const r = lv.region
   const rx0 = r[0], rz0 = r[1], rx1 = r[0] + r[2], rz1 = r[1] + r[3]
@@ -378,7 +435,6 @@ function buildParkWorld(sb: SceneBuilder, lv: any, clearedSet: Record<string, an
     '办公': matColor(0.55, 0.51, 0.56, 0.95),
     '地标': matColor(0.60, 0.51, 0.47, 0.95),
   }
-  const slab = sb.slab.bind(sb)
   const road = sb.road.bind(sb)   // 原版 2bf27d7 addParkSlab：路网薄板攒成一批 ParkRoads
   // 郊外草地 + 整座老厂区底坪 + 南侧厂外公路
   road(-90, -90, PARK_W + 90, PARK_H + 90, -0.04, grass)
@@ -405,10 +461,9 @@ function buildParkWorld(sb: SceneBuilder, lv: any, clearedSet: Record<string, an
   // 全部 20 个功能区地块底坪（已拆平地块显示深碎石空地色！）
   for (const c of LEVEL_LIST) {
     if (c.map === 'park') {
-      const cr = c.region
       const cleared = (c.no !== lv.no) && isPlotCleared(c.no, clearedSet)
       const m = cleared ? clearedMat : (groupMats[c.group] || yardBase)
-      slab(cr[0], cr[1], cr[0] + cr[2], cr[1] + cr[3], 0.008, m)
+      plotSlab(sb, c, m, clearedMat, whole)
     }
   }
   // 东侧 270m 铁路专用线（总图 x = PARK_W-7 ~ PARK_W-4）+ 全厂砖灰围墙与南厂门（一次合批！）
@@ -439,21 +494,25 @@ function buildParkWorld(sb: SceneBuilder, lv: any, clearedSet: Record<string, an
     { boxes: sleeperBoxes, mat: matColor(0.36, 0.27, 0.19, 0.95) },
     { boxes: railBoxes, mat: matColor(0.56, 0.60, 0.64, 0.4, 0.7) },
   ] })
-  // 本单倒塌落区（黄）+ 本单拆卸区域黄黑工地警示条
-  zonesAndTape(sb, lv, yellow, false)
-  // 邻近地块真实厂区楼群（已拆平地块永久保留平地空地）
-  buildPersistentNeighbors(sb, lv, clearedSet)
-  // 厂区路侧行道树（避开本单与倒塌区）
+  // 本单倒塌落区（黄）+ 本单拆卸区域黄黑工地警示条（原版 2bf27d7 buildPlotOverlay；整图里另装一份，换层只换它）
+  if (whole && opts && opts.overlay) plotOverlay(opts.overlay, lv)
+  else zonesAndTape(sb, lv, yellow, false)
+  // 邻近地块真实厂区楼群（已拆平地块永久保留平地空地）；整图里所有地块都是 District 的楼，不画
+  if (!whole) buildPersistentNeighbors(sb, lv, clearedSet)
+  // 厂区路侧行道树（避开本单与倒塌区；整图模式沿南路稀疏摆设）
   const seed = lv.no * 97 + 11
   let tIdx = 1
-  for (let x = Math.max(8, rx0 - 50); x <= Math.min(PARK_W - 14, rx1 + 50); x += 22) {
-    for (const tz of [rz0 - 1.2, rz1 + 1.2, -15.4]) {
+  const tx0 = whole ? 8 : Math.max(8, rx0 - 50)
+  const tx1 = whole ? (PARK_W - 14) : Math.min(PARK_W - 14, rx1 + 50)
+  const tzs = whole ? [-15.4, PARK_H + 5.8] : [rz0 - 1.2, rz1 + 1.2, -15.4]
+  for (let x = tx0; x <= tx1; x += 22) {
+    for (const tz of tzs) {
       if (isClearForDecor(lv, x, tz, 1.8)) {
         const name = TREES[hashInt(seed + tIdx * 37) % TREES.length]
         const d = decorInfo(name)
         if (d) {
           const h = 5.2 + (tIdx % 3) * 0.7
-          sb.decor(name, OX + x, OZ + tz, (tIdx * 67) % 360, h / d.size[1], false)
+          sb.decor(name, OX + x, OZ + tz, (tIdx * 67) % 360, h / d.size[1], false, undefined, treeDrawDist)
         }
         tIdx++
       }
@@ -466,12 +525,15 @@ function buildParkWorld(sb: SceneBuilder, lv: any, clearedSet: Record<string, an
     ['SM_Background_City_02', cx - 40, -90, 180], ['SM_Background_City_01', cx + 55, -88, 180],
     ['SM_Background_City_01', -88, cz, 90], ['SM_Background_City_02', PARK_W + 88, cz, 270],
   ] as [string, number, number, number][]) {
-    if (decorInfo(bg[0])) sb.decor(bg[0], OX + bg[1], OZ + bg[2], bg[3], 5.0, false)
+    if (decorInfo(bg[0])) sb.decor(bg[0], OX + bg[1], OZ + bg[2], bg[3], 5.0, false, undefined, skyDrawDist)
   }
 }
 
 //////////////////////////////////////////////////////////////// 第五章：整张 536×396m 清河镇（总图 1:1 还原）
-function buildTownWorld(sb: SceneBuilder, lv: any, clearedSet: Record<string, any> | null | undefined) {
+function buildTownWorld(sb: SceneBuilder, lv: any, clearedSet: Record<string, any> | null | undefined, opts?: WorldOpts) {
+  const whole = !!(opts && opts.wholeWorld)
+  const treeDrawDist = whole ? 125.0 : 0.0
+  const skyDrawDist = whole ? 240.0 : 0.0
   const OX = LEVEL_OX, OZ = LEVEL_OZ
   const r = lv.region
   const rx0 = r[0], rz0 = r[1], rx1 = r[0] + r[2], rz1 = r[1] + r[3]
@@ -486,7 +548,6 @@ function buildTownWorld(sb: SceneBuilder, lv: any, clearedSet: Record<string, an
   const white = matColor(0.92, 0.92, 0.90, 0.65)
   const waterMat = matColor(0.18, 0.50, 0.66, 0.25, 0.15)
   const bankMat = matColor(0.60, 0.58, 0.52, 0.9)
-  const slab = sb.slab.bind(sb)
   const roadSlab = sb.road.bind(sb)   // 原版 2bf27d7 addTownSlab：路网 / 巷道薄板攒成一批 TownRoads
   // 全镇郊野绿地 + 南侧进镇国道（z ∈ [-14, -4]）
   roadSlab(-90, -90, TOWN_W + 90, TOWN_H + 90, -0.04, grass)
@@ -518,9 +579,8 @@ function buildTownWorld(sb: SceneBuilder, lv: any, clearedSet: Record<string, an
   // 全部 20 个片区底坪（零件）+ 内部巷道（进合批）（已拆平片区永久呈碎石空地色！）
   for (const c of LEVEL_LIST) {
     if (c.map === 'town' && c.no !== 79) {
-      const cr = c.region
       const cleared = (c.no !== lv.no) && isPlotCleared(c.no, clearedSet)
-      slab(cr[0], cr[1], cr[0] + cr[2], cr[1] + cr[3], 0.008, cleared ? clearedMat : plotMat)
+      plotSlab(sb, c, cleared ? clearedMat : plotMat, clearedMat, whole)
       if (c.no === lv.no || !cleared) {
         for (const ln of arr<number[]>(c.lanes)) roadSlab(ln[0], ln[1], ln[0] + ln[2], ln[1] + ln[3], 0.015, laneMat)
       }
@@ -540,10 +600,11 @@ function buildTownWorld(sb: SceneBuilder, lv: any, clearedSet: Record<string, an
     }
   }
   sb.batch({ name: 'QingheRiver', group: 'site', groups: [{ boxes: waterBoxes, mat: waterMat }, { boxes: bankBoxes, mat: bankMat }] })
-  // 本单倒塌落区（黄）+ 本单拆卸区域黄黑工地警示条（跨河老石桥自动跳过水面）
-  zonesAndTape(sb, lv, yellow, false, (wx, wz) => inRiver(lv, wx - OX, wz - OZ, 0.5))
-  // 邻近片区真实清河镇楼群（已拆平片区永久保留平地空地）
-  buildPersistentNeighbors(sb, lv, clearedSet)
+  // 本单倒塌落区（黄）+ 本单拆卸区域黄黑工地警示条（跨河老石桥自动跳过水面；原版 2bf27d7 buildPlotOverlay，整图里另装一份）
+  if (whole && opts && opts.overlay) plotOverlay(opts.overlay, lv)
+  else zonesAndTape(sb, lv, yellow, false, (wx, wz) => inRiver(lv, wx - OX, wz - OZ, 0.5))
+  // 邻近片区真实清河镇楼群（已拆平片区永久保留平地空地）；整图里不画
+  if (!whole) buildPersistentNeighbors(sb, lv, clearedSet)
   // 沿清河两岸垂柳绿化带（对应 maps.py 第 335 行）+ 本单周边行道树
   const seed = lv.no * 101 + 19
   let tIdx = 1
@@ -553,13 +614,13 @@ function buildTownWorld(sb: SceneBuilder, lv: any, clearedSet: Record<string, an
     const d = decorInfo(name)
     if (d) {
       const h = 5.0 + (tIdx % 4) * 0.65
-      sb.decor(name, OX + lx, OZ + lz, (tIdx * 71) % 360, h / d.size[1], false)
+      sb.decor(name, OX + lx, OZ + lz, (tIdx * 71) % 360, h / d.size[1], false, undefined, treeDrawDist)
     }
     tIdx++
   }
-  // 清河两岸视野范围内的树列（避开老石桥 x ∈ [246, 290]）
-  const tx0 = Math.max(6, Math.floor(rx0 - 80))
-  const tx1 = Math.min(TOWN_W - 6, Math.floor(rx1 + 80))
+  // 清河两岸视野范围内的树列（避开老石桥 x ∈ [246, 290]；整图沿河铺满全镇）
+  const tx0 = whole ? 6 : Math.max(6, Math.floor(rx0 - 80))
+  const tx1 = whole ? (TOWN_W - 6) : Math.min(TOWN_W - 6, Math.floor(rx1 + 80))
   for (let x = tx0; x <= tx1; x += 20) {   // 原版 2bf27d7 树距 18 → 20 米
     if (x < 246 || x > 290) {
       const rc = riverCenterAt(x)
@@ -569,10 +630,12 @@ function buildTownWorld(sb: SceneBuilder, lv: any, clearedSet: Record<string, an
       }
     }
   }
-  // 本单街道两侧行道树
-  for (let x = Math.max(6, rx0 - 20); x <= Math.min(TOWN_W - 6, rx1 + 20); x += 20) {
-    addTree(x, rz0 - 2.2)
-    addTree(x + 6, rz1 + 2.2)
+  // 本单街道两侧行道树（整图不摆）
+  if (!whole) {
+    for (let x = Math.max(6, rx0 - 20); x <= Math.min(TOWN_W - 6, rx1 + 20); x += 20) {
+      addTree(x, rz0 - 2.2)
+      addTree(x + 6, rz1 + 2.2)
+    }
   }
   // 四向远景天际线
   const cx = (rx0 + rx1) * 0.5, cz = (rz0 + rz1) * 0.5
@@ -581,7 +644,7 @@ function buildTownWorld(sb: SceneBuilder, lv: any, clearedSet: Record<string, an
     ['SM_Background_City_02', cx - 50, -90, 180], ['SM_Background_City_01', cx + 60, -88, 180],
     ['SM_Background_City_01', -92, cz, 90], ['SM_Background_City_02', TOWN_W + 92, cz, 270],
   ] as [string, number, number, number][]) {
-    if (decorInfo(bg[0])) sb.decor(bg[0], OX + bg[1], OZ + bg[2], bg[3], 5.2, false)
+    if (decorInfo(bg[0])) sb.decor(bg[0], OX + bg[1], OZ + bg[2], bg[3], 5.2, false, undefined, skyDrawDist)
   }
 }
 
@@ -792,6 +855,12 @@ export interface LevelInfo {
   region: number[]
   /** 粉碎机位置（世界） */
   crushers: { x: number, y: number, z: number }[]
+  /** （爬塔整图）本层地块中心（世界）：指路光柱立在这 */
+  center?: { x: number, y: number, z: number }
+  /** （爬塔整图）'park' / 'town' */
+  map?: string
+  /** （爬塔整图）装的是整张图 */
+  wholeWorld?: boolean
 }
 
 /**
@@ -828,4 +897,102 @@ export function levelSiteLoad(no: number, clearedSet?: Record<string, any> | nul
     crushers,
   }
   return { info, scene: sb.s, lightWalls: sb.lightWalls }
+}
+
+//////////////////////////////////////////////////////////////// 爬塔 41–80 整图（原版 2bf27d7 LevelSite.lua 第 1032–1174 行）
+/** 整图的玩家可走范围（关卡坐标 [minx, minz, maxx, maxz]；厂区 / 小镇全图开放）≈ LevelSite.WorldBounds */
+export function levelSiteWorldBounds(mapKind: string): number[] {
+  if (mapKind === 'town') return [-22, -22, TOWN_W + 22, TOWN_H + 22]
+  return [-16, -20, PARK_W + 16, PARK_H + 20]
+}
+
+/** 某块地的出生点 / 中心 / 地块（世界坐标；不改当前关卡）≈ LevelSite.PlotInfo */
+export function levelSitePlotInfo(no: number): { level: any, start: { x: number, y: number, z: number }, center: { x: number, y: number, z: number }, region: number[] } | null {
+  const lv = LEVEL_BY_NO[no]
+  if (!lv) return null
+  const OX = LEVEL_OX, OZ = LEVEL_OZ
+  const r = lv.region
+  return {
+    level: lv,
+    start: { x: OX + lv.start[0], y: 0, z: OZ + lv.start[1] },
+    center: { x: OX + r[0] + r[2] * 0.5, y: 0, z: OZ + r[1] + r[3] * 0.5 },
+    region: [OX + r[0], OZ + r[1], OX + r[0] + r[2], OZ + r[1] + r[3]],
+  }
+}
+
+/**
+ * 某块地底坪换成拆平的碎石色（≈ LevelSite.MarkTowerPlotCleared：原版直接换那个节点的材质）。233 的底坪合在静态清单里：
+ * 返回一份只有这一块（拆平色）的清单，主循环把原来那组 plot<号> 藏起来、装这一份；不是整图 / 没有这块 = null
+ */
+export function levelSitePlotClearedSlab(no: number): SceneSpec | null {
+  const e = plotSlabs_[no]
+  if (!e || !wholeWorld_) return null
+  const s = emptyScene()
+  s.parts.push({ ...e.part, mat: e.clearedMat, group: 'plot' + no + 'c' })
+  return s
+}
+
+/** 整图 / 换层的 info（≈ LoadTowerWorld / SwitchTowerPlot 的返回） */
+function towerInfo(lv: any, mapKind: string, list: LevelSlotDef[]): LevelInfo {
+  const OX = LEVEL_OX, OZ = LEVEL_OZ
+  const wb = wholeWorld_ && worldMap_ ? levelSiteWorldBounds(worldMap_) : levelSiteBounds(lv)
+  const r = lv.region
+  return {
+    level: lv, map: mapKind, list,
+    start: { x: OX + lv.start[0], y: 0, z: OZ + lv.start[1] },
+    center: { x: OX + r[0] + r[2] * 0.5, y: 0, z: OZ + r[1] + r[3] * 0.5 },
+    bounds: [OX + wb[0], OZ + wb[1], OX + wb[2], OZ + wb[3]],
+    region: [OX + r[0], OZ + r[1], OX + r[0] + r[2], OZ + r[1] + r[3]],
+    crushers: [],
+    wholeWorld: wholeWorld_,
+  }
+}
+
+/**
+ * 爬塔 41–80 整图入口（≈ LevelSite.LoadTowerWorld）：一次装入厂区 / 小镇所有没拆平的地块（本层那块不管拆没拆都装）进 District，
+ * 同区段换层不重载。
+ * @param mapKind 'park' | 'town'
+ * @param clearedSet 只读爬塔存档的 TowerSave.cleared[区段键]（键 "lv<号>"），不碰合同存档
+ * @param firstNo 本层对应的关卡号（不在这张图上时取图上第一块）
+ * @returns info（list = 整图的楼）+ scene（大地形，底坪按块分组 plot<号>）+ overlay（本层黄区 + 警示条，组 plotfx）+ lightWalls（本层的光墙）
+ */
+export function levelSiteLoadTowerWorld(mapKind: string, clearedSet: Record<string, any> | null | undefined, firstNo?: number | null):
+  { info: LevelInfo, scene: SceneSpec, overlay: SceneSpec, lightWalls: LightWallGeom[] } | null {
+  levelSiteUnload()
+  let lv = firstNo != null ? LEVEL_BY_NO[firstNo] : null
+  if (!lv || lv.map !== mapKind) {
+    lv = null
+    for (const c of LEVEL_LIST) if (c.map === mapKind) { lv = c; break }
+  }
+  if (!lv) return null
+  cur_ = lv
+  loaded_ = true
+  wholeWorld_ = true
+  worldMap_ = mapKind
+  const cleared = clearedSet || {}
+  const sb = new SceneBuilder()
+  const overlay = new SceneBuilder('plotfx')
+  if (mapKind === 'park') buildParkWorld(sb, lv, cleared, { wholeWorld: true, overlay })
+  else if (mapKind === 'town') buildTownWorld(sb, lv, cleared, { wholeWorld: true, overlay })
+  else buildLotWorld(sb, lv)
+  const allSlots: LevelSlotDef[] = []
+  for (const c of LEVEL_LIST) {
+    if (c.map === mapKind && (c.no === lv.no || !isPlotCleared(c.no, cleared))) {
+      for (const b of levelSiteSlots(c)) allSlots.push(b)
+    }
+  }
+  return { info: towerInfo(lv, mapKind, allSlots), scene: sb.s, overlay: overlay.s, lightWalls: overlay.lightWalls.concat(sb.lightWalls) }
+}
+
+/**
+ * 同一张图无缝换到第 no 块（≈ LevelSite.SwitchTowerPlot）：不重载 District 和大地形，只换当前关卡和本层黄区 / 警示条 / 光墙
+ * @returns info（list 空：楼还是整图那一份）+ overlay + lightWalls；没有这块 = null
+ */
+export function levelSiteSwitchTowerPlot(no: number): { info: LevelInfo, overlay: SceneSpec, lightWalls: LightWallGeom[] } | null {
+  const lv = LEVEL_BY_NO[no]
+  if (!lv) return null
+  cur_ = lv
+  const overlay = new SceneBuilder('plotfx')
+  plotOverlay(overlay, lv)
+  return { info: towerInfo(lv, lv.map, []), overlay: overlay.s, lightWalls: overlay.lightWalls }
 }

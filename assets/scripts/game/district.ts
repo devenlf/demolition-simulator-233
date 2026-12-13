@@ -13,10 +13,18 @@
 //
 // 下标约定：格子下标 0 基（原版 1 基）；存档里的「已拆格子」列表也是 0 基（编码交给 resume，见 snapshotSlots）。
 // 槽号 id 和原版一样从 1 起（存档键、蓝图名 "d<id>" 都用它）。
+//
+// 爬塔（原版 2bf27d7，爬塔 M3 移植）：towerMode（21–80 层）/ towerWholeWorld（41–80 整图）两个开关，默认关、普通合同保持原逻辑：
+//   · towerMode：腾不出预算时 0.5 秒内不再为同样大（或更大）的楼重试（roomFail 退避）；代理不投影、170 米绘制距离；卸载时放掉楼型缓存
+//   · towerWholeWorld：冻结时整栋拆空的楼记 emptyDone（不再复建、不再唤醒）；腾预算 / 超预算时多几档兜底（空楼 → 远楼 → 配楼 → 比它远的）
+//   · 优先层（wakePlot）：本层主楼按格数从大到小插队；腾预算时不挤掉本层主楼
+//   · freezeOutside / resetSlotsWhere / plotSlots / measurePlot：整图换层、重开本层、按层量方
+// 原版 2bf27d7 建网格那一步改成「攒满 2 毫秒再让出」（只影响分帧节奏、不影响结果），233 照旧每块让出一次，合同模式的分帧步数不变。
 import { SYNTY_INDEX } from './data/synty-index'
 import { genBuild, genIsLoaded, genRelease } from './gen'
 import type { GenData, GenMats } from './gen'
 import { variantDims, variantKey, variantPoint } from './districts'
+import { luaSort } from './lua-compat'
 import type { Wall } from './wall'
 
 const C = 0.25
@@ -116,6 +124,11 @@ export interface DistrictHost {
   /** 城市包数据的解析缓存（按栋激活时放掉没人用的楼型省内存） */
   isSyntyLoaded?(key: string): boolean
   releaseSynty?(key: string): void
+  /**
+   * （爬塔 M3，原版 2bf27d7 District.Load / SetTowerMode 改代理的 StaticModel）代理 / 生成楼代理投不投影、绘制距离（米，0 = 不限）。
+   * 可选：没有就不管（node 测试、预览）
+   */
+  setProxyRender?(node: any, castShadows: boolean, drawDistance: number): void
   /** 当前时间（毫秒，分帧预算用；默认 performance.now） */
   now?(): number
   log?(msg: string): void
@@ -157,6 +170,8 @@ export interface DistrictSlot {
   frozenNode?: any
   /** 冻结时已拆的格子下标（0 基） */
   destroyed?: number[] | null
+  /** （爬塔整图，原版 2bf27d7 s.emptyDone）冻结时已经拆空：不再复建、不再唤醒 */
+  emptyDone?: boolean | null
   lastTouch: number
   activeSince: number
   dist: number
@@ -195,6 +210,10 @@ export class District {
   incomeMul = 1.0
   /** 多少秒没被动过才可能被冻结 */
   idleFreeze = 5.0
+  /** 爬塔模式下启用 0.5 秒 makeRoom 退避限流；普通合同保持原逻辑（原版 2bf27d7 District.towerMode） */
+  towerMode = false
+  /** 爬塔 41–80 整图模式下启用单趟闲置兜底回收；普通合同保持原逻辑（原版 2bf27d7 District.towerWholeWorld） */
+  towerWholeWorld = false
   /** 当前地块的布局名 */
   name: string | null = null
   /** 这几种楼型的解析缓存不放（当前场地的主楼等） */
@@ -218,6 +237,27 @@ export class District {
   private releaseT_ = 0.0
   private stats_: DistrictStats = newStats()
   private step_ = '?'
+  // 爬塔（原版 2bf27d7 roomFailUntil_ / roomFailCells_ / priorityFloor_）
+  private roomFailUntil_ = 0.0
+  private roomFailCells_: number | null = null
+  private priorityFloor_: number | null = null
+
+  private clearRoomFail() {
+    this.roomFailUntil_ = 0.0
+    this.roomFailCells_ = null
+  }
+
+  /** 本层（wakePlot 指定的层号）的主楼 */
+  private isPriorityMain(s: DistrictSlot): boolean {
+    return this.priorityFloor_ !== null && s.def != null && s.def.floorNo === this.priorityFloor_ && s.def.main === true
+  }
+
+  /** 代理的投影 / 绘制距离（原版：爬塔模式不投影、170 米；合同照旧投影、不限） */
+  private applyProxyRender(node: any) {
+    const h = this.host_
+    if (!node || !h || !h.setProxyRender) return
+    h.setProxyRender(node, !this.towerMode, this.towerMode ? 170.0 : 0.0)
+  }
 
   /** @param walls 与其他模块共用的可拆结构列表（原地增删） */
   init(host: DistrictHost, walls: DistrictWall[]): void {
@@ -248,6 +288,17 @@ export class District {
       if (s.proxy && h) h.removeNode(s.proxy)
     }
     if (this.job_ && this.job_.wall && h) h.destroyWall(this.job_.wall)
+    // 原版 2bf27d7：爬塔模式卸载时把这块地的楼型解析缓存一起放掉（整图几十种楼型，留着占内存）
+    if (this.towerMode) {
+      for (const s of this.slots_) {
+        if (s.gen) {
+          genRelease(s.key)
+        } else if (h && h.releaseSynty && !this.keep[s.key] && !this.keep[s.model]) {
+          h.releaseSynty(s.key)
+          h.releaseSynty(s.model)
+        }
+      }
+    }
     this.loaded_ = false
     this.slots_ = []
     this.queue_ = []
@@ -255,18 +306,36 @@ export class District {
     this.keySlot_ = {}
     this.job_ = null
     this.clock_ = 0.0
+    this.clearRoomFail()
+    this.priorityFloor_ = null
+    this.towerMode = false
+    this.towerWholeWorld = false
     this.stats_ = newStats()
+  }
+
+  /**
+   * （原版 2bf27d7 District.SetTowerMode）改爬塔开关，已摆的代理跟着改投影 / 绘制距离
+   */
+  setTowerMode(towerMode: boolean, wholeWorld: boolean): void {
+    this.towerMode = towerMode === true
+    this.towerWholeWorld = wholeWorld === true
+    for (const s of this.slots_) if (s.proxy) this.applyProxyRender(s.proxy)
   }
 
   /**
    * 装一块地：list = [{ model, x, z, rot?, mirror?, pal?, label?, materials?, contract? }, ...] 或生成的楼 { gen, seed, ox?, oz? … }
    * x / z 是（转过之后的）格子原点 = 占地的西南角；rot 0/90/180/270、mirror 镜像、pal 换色 1–6
    * @param name 布局名（Districts 里的，存档读档用）
+   * @param opts 爬塔（原版 2bf27d7 第三个参数）：towerMode 21–80 层、wholeWorld 41–80 整图；不给 = 普通合同
    * @returns [minx, minz, maxx, maxz] 整块地的范围
    */
-  load(list: any[], name?: string | null): [number, number, number, number] {
+  load(list: any[], name?: string | null, opts?: { towerMode?: boolean; wholeWorld?: boolean } | null): [number, number, number, number] {
     this.unload()
     this.name = name ?? null
+    if (opts) {
+      this.towerMode = opts.towerMode === true
+      this.towerWholeWorld = opts.wholeWorld === true
+    }
     this.loaded_ = true
     let minx = Infinity, minz = Infinity, maxx = -Infinity, maxz = -Infinity
     const seen: Record<string, boolean> = {}
@@ -286,6 +355,7 @@ export class District {
           state: 'proxy', lastTouch: -1e9, activeSince: -1e9, dist: 1e9,
         }
         s.proxy = this.host_ ? this.host_.placeGenProxy(d, o) : null
+        if (this.towerMode) this.applyProxyRender(s.proxy)
         this.keySlot_[s.key] = s
       } else {
         const key = variantKey(b.model, b)
@@ -307,6 +377,7 @@ export class District {
         // 代理放在模型占地中心：原样时在 格子原点 - (ox, oz)；转向 / 镜像后这个点跟着格子一起变
         const [cx, cz] = variantPoint(ix.nx, ix.nz, -ix.ox, -ix.oz, b, C)
         s.proxy = this.host_ ? this.host_.placeProxy(b.model, o.x + cx, o.z + cz, b) : null
+        if (this.towerMode) this.applyProxyRender(s.proxy)
       }
       this.slots_[idx] = s
       minx = Math.min(minx, s.x0); minz = Math.min(minz, s.z0)
@@ -377,28 +448,59 @@ export class District {
     const cb = w.cellb, hp = w.hp
     for (let i = 0; i < cb.length; i++) if (cb[i] >= 4 && hp[i] <= 0) list.push(i)
     s.destroyed = list
+    // 原版 2bf27d7：整图里拆空了的楼冻结后不再复建（`towerWholeWorld and (solid <= 0) or nil`：没拆空是 nil）
+    s.emptyDone = this.towerWholeWorld && w.solid <= 0 ? true : null
     this.removeWall(w)
     s.frozenNode = this.host.freezeWall(w)
     s.wall = null
     s.state = 'frozen'
+    this.clearRoomFail()
     this.stats_.freezes++
   }
 
-  /** 腾预算：先撤掉比它远、还在排队的；再冻结比它远（或在 25 米外）、5 秒没被动过的已激活楼，从最远的开始 */
+  /**
+   * 腾预算：先撤掉比它远、还在排队的；再冻结比它远（或在 25 米外）、5 秒没被动过的已激活楼，从最远的开始。
+   * 爬塔（原版 2bf27d7）：不挤掉本层主楼（除非要建的就是本层主楼）；整图另有几档兜底（空楼 → 1.25 倍半径外 → 配楼 → 比它远的）
+   */
   private makeRoom(need: number, keep: DistrictSlot): boolean {
+    const keepPri = keep ? this.isPriorityMain(keep) : false
     while (this.activeCells() + need > this.budget) {
       let qi = -1, qd = keep.dist
-      this.queue_.forEach((s, i) => { if (s !== keep && s.dist > qd) { qi = i; qd = s.dist } })
+      this.queue_.forEach((s, i) => { if (s !== keep && s.dist > qd && (keepPri || !this.isPriorityMain(s))) { qi = i; qd = s.dist } })
       if (qi >= 0) {
         const s = this.queue_.splice(qi, 1)[0]
         s.state = s.destroyed ? 'frozen' : 'proxy'
       } else {
         let victim: DistrictSlot | null = null, vd = -1
-        for (const s of this.slots_) {
-          if (s !== keep && s.state === 'active' && (s.dist > this.radius || s.dist > keep.dist + 5.0)
-            && this.clock_ - Math.max(s.lastTouch, s.activeSince) > this.idleFreeze && s.dist > vd) {
-            victim = s; vd = s.dist
+        if (!this.towerWholeWorld) {
+          for (const s of this.slots_) {
+            if (s !== keep && s.state === 'active'
+              && (s.dist > this.radius || s.dist > keep.dist + 5.0 || (this.towerMode && keepPri && !this.isPriorityMain(s)))
+              && this.clock_ - Math.max(s.lastTouch, s.activeSince) > this.idleFreeze && s.dist > vd) {
+              victim = s; vd = s.dist
+            }
           }
+        } else {
+          let vDead: DistrictSlot | null = null, deadCells = -1
+          let vFar: DistrictSlot | null = null, farDist = -1
+          let vAux: DistrictSlot | null = null, auxDist = -1
+          let vDist: DistrictSlot | null = null, anyDist = -1
+          for (const s of this.slots_) {
+            if (s !== keep && s.state === 'active') {
+              const idle = this.clock_ - Math.max(s.lastTouch, s.activeSince) > this.idleFreeze
+              const pri = this.isPriorityMain(s)
+              if (idle && (!pri || keepPri) && (s.dist > this.radius || s.dist > keep.dist + 5.0) && s.dist > vd) {
+                victim = s; vd = s.dist
+              }
+              // 空墙冻结后会标 emptyDone 不再复建，可立即释放预算（不引发抖动）
+              if (s.wall && s.wall.solid <= 0 && s.cells > deadCells) { vDead = s; deadCells = s.cells }
+              // 超过 1.25 倍唤醒半径的槽位不会被 update 自动唤起，可安全淘汰（同样遵守 idleFreeze 冷却）
+              if (idle && !pri && s.dist > this.radius * 1.25 && s.dist > farDist) { vFar = s; farDist = s.dist }
+              if (idle && !pri && !(s.def && s.def.main) && s.dist > auxDist) { vAux = s; auxDist = s.dist }
+              if (idle && (!pri || keepPri) && s.dist > keep.dist && s.dist > anyDist) { vDist = s; anyDist = s.dist }
+            }
+          }
+          victim = victim || vDead || vFar || vAux || vDist
         }
         if (!victim) return false
         this.freeze(victim)
@@ -407,7 +509,7 @@ export class District {
     return true
   }
 
-  /** 超预算时冻结（预算调小、或者别的原因超了）：先撤排队的，再冻结最远、没在用的 */
+  /** 超预算时冻结（预算调小、或者别的原因超了）：先撤排队的，再冻结最远、没在用的；爬塔整图再兜底空楼 / 1.35 倍半径外的 */
   private enforce(): void {
     while (this.activeCells() > this.budget) {
       if (this.queue_.length > 0) {
@@ -415,12 +517,22 @@ export class District {
         s.state = s.destroyed ? 'frozen' : 'proxy'
       } else {
         let victim: DistrictSlot | null = null, vd = -1
+        let vDead: DistrictSlot | null = null, deadCells = -1
+        let vFar: DistrictSlot | null = null, farDist = -1
+        const useFallback = this.towerWholeWorld === true
         for (const s of this.slots_) {
-          if (s.state === 'active' && s.dist > this.radius
-            && this.clock_ - Math.max(s.lastTouch, s.activeSince) > this.idleFreeze && s.dist > vd) {
-            victim = s; vd = s.dist
+          if (s.state === 'active') {
+            const idle = this.clock_ - Math.max(s.lastTouch, s.activeSince) > this.idleFreeze
+            if (idle && s.dist > this.radius && s.dist > vd) {
+              victim = s; vd = s.dist
+            } else if (useFallback && s.wall && s.wall.solid <= 0 && s.cells > deadCells) {
+              vDead = s; deadCells = s.cells
+            } else if (useFallback && idle && s.dist > this.radius * 1.35 && s.dist > farDist) {
+              vFar = s; farDist = s.dist
+            }
           }
         }
+        victim = victim || vDead || vFar
         if (!victim) return
         this.freeze(victim)
       }
@@ -430,13 +542,20 @@ export class District {
   /** 改预算（格子数），调小的话马上冻结多出来的 */
   setBudget(n: number): void {
     this.budget = n
+    this.clearRoomFail()
     this.enforce()
   }
 
   /** 申请激活（排队）；front = 插到最前（被炸 / 被砸到时） */
   request(s: DistrictSlot, front?: boolean): boolean {
     if (s.state !== 'proxy' && s.state !== 'frozen') return true
+    // 原版 2bf27d7：爬塔里刚腾不出预算，0.5 秒内同样大（或更大）的楼不再重试（省掉每帧整表扫描）
+    if (this.towerMode && this.roomFailCells_ !== null && this.clock_ < this.roomFailUntil_ && s.cells >= this.roomFailCells_) return false
     if (!this.makeRoom(s.cells, s)) {
+      if (this.towerMode) {
+        this.roomFailUntil_ = this.clock_ + 0.5
+        this.roomFailCells_ = (this.roomFailCells_ === null || s.cells < this.roomFailCells_) ? s.cells : this.roomFailCells_
+      }
       this.stats_.overBudget++
       return false
     }
@@ -445,13 +564,32 @@ export class District {
     return true
   }
 
-  /** 被爆炸、坍塌波及：范围里还没激活的楼马上排到最前 */
+  /** 被爆炸、坍塌波及：范围里还没激活的楼马上排到最前（整图里拆空的不再唤醒） */
   wake(x: number, z: number, r: number): void {
     for (const s of this.slots_) {
-      if ((s.state === 'proxy' || s.state === 'frozen') && distTo(s, x, z) <= r) {
+      if (!s.emptyDone && (s.state === 'proxy' || s.state === 'frozen') && distTo(s, x, z) <= r) {
         s.dist = distTo(s, x, z)
         this.request(s, true)
       }
+    }
+  }
+
+  /**
+   * （原版 2bf27d7 District.WakePlot）优先唤醒指定楼层地块的全部槽位：主楼按格数从大到小插到最前（避免小配楼先占满预算挤掉大主楼），
+   * 配楼排在后面；之后每帧 update 也优先补本层主楼。floorNo = null 取消优先层。同格数的几栋按 Lua table.sort 的排法（luaSort）
+   */
+  wakePlot(floorNo: number | null | undefined): void {
+    this.priorityFloor_ = floorNo ?? null
+    if (floorNo == null) return
+    const mains: DistrictSlot[] = []
+    for (const s of this.slots_) {
+      if (!s.emptyDone && s.def && s.def.floorNo === floorNo && s.def.main === true && (s.state === 'proxy' || s.state === 'frozen')) mains.push(s)
+    }
+    // 原版 table.sort 不稳定：同格数的几栋按 Lua 的排法排（luaSort），先后和原版一样
+    luaSort(mains, (a, b) => (a.cells || 0) > (b.cells || 0))
+    for (const s of mains) this.request(s, true)
+    for (const s of this.slots_) {
+      if (!s.emptyDone && s.def && s.def.floorNo === floorNo && s.def.main !== true && (s.state === 'proxy' || s.state === 'frozen')) this.request(s, false)
     }
   }
 
@@ -594,6 +732,7 @@ export class District {
     s.vol = w.vol ?? s.vol
     s.state = 'active'
     s.activeSince = this.clock_
+    this.clearRoomFail()
     this.walls_.push(w)
     if (wasFrozen) this.stats_.restores++; else this.stats_.activations++
     if (this.onActivate) {
@@ -631,7 +770,7 @@ export class District {
     const near: Record<string, boolean> = {}, used: Record<string, boolean> = {}
     for (const s of this.slots_) {
       s.dist = distTo(s, px, pz)
-      if (s.dist <= this.radius && (s.state === 'proxy' || s.state === 'frozen')) want.push(s)
+      if (!s.emptyDone && s.dist <= this.radius && (s.state === 'proxy' || s.state === 'frozen')) want.push(s)
       // 变体的楼只记变体键：原模型的解析缓存建完变体就能放（变体只借它的顶点表，不靠缓存）
       if (s.dist <= this.radius + 30) near[s.key] = true
       if (s.state !== 'proxy' && s.state !== 'frozen') used[s.key] = true
@@ -659,6 +798,15 @@ export class District {
     // 原版 table.sort 不稳定，同距离的先后可能不同（只影响同一帧排队顺序）
     want.sort((a, b) => a.dist - b.dist)
     this.enforce()
+    // 原版 2bf27d7：有优先层（爬塔本层）时每帧先补本层主楼（大的先）
+    if (this.priorityFloor_ !== null) {
+      const priWant: DistrictSlot[] = []
+      for (const s of this.slots_) {
+        if (!s.emptyDone && this.isPriorityMain(s) && (s.state === 'proxy' || s.state === 'frozen')) priWant.push(s)
+      }
+      luaSort(priWant, (a, b) => (a.cells || 0) > (b.cells || 0))
+      for (const s of priWant) this.request(s, true)
+    }
     for (const s of want) this.request(s, false)
     // 分帧建：这一帧最多 frameMs 毫秒
     const t0 = now()
@@ -739,6 +887,113 @@ export class District {
       else if (s.destroyed) gone += s.destroyed.length
     }
     return tot > 0 ? gone / tot : 0
+  }
+
+  // ------------------------------------------------------------------ 爬塔（原版 2bf27d7 District.lua 第 799–919 行）
+  /**
+   * 冻结离 (px, pz) 超过 minDist 的已激活楼（整图传送 / 换栋时立刻放预算）；给了 keepFloorNo 时别的层的楼不论远近都冻结、排队的也撤掉
+   * @returns 冻结了几栋
+   */
+  freezeOutside(px: number, pz: number, minDist?: number | null, keepFloorNo?: number | null): number {
+    const r = minDist ?? (this.radius + 8.0)
+    let n = 0
+    this.clearRoomFail()
+    if (keepFloorNo != null) {
+      for (let i = this.queue_.length - 1; i >= 0; i--) {
+        const s = this.queue_[i]
+        if (s.def && s.def.floorNo && s.def.floorNo !== keepFloorNo) {
+          this.queue_.splice(i, 1)
+          s.state = s.destroyed ? 'frozen' : 'proxy'
+        }
+      }
+    }
+    for (const s of this.slots_) {
+      if (s.state === 'active' && (distTo(s, px, pz) > r || (keepFloorNo != null && s.def && s.def.floorNo !== keepFloorNo))) {
+        this.freeze(s)
+        n++
+      }
+    }
+    return n
+  }
+
+  /**
+   * 把符合条件的楼重置回没激活的代理（整图重开同一层：只复原这一层拆过的楼，不重载别的地块）
+   * @returns 重置了几栋
+   */
+  resetSlotsWhere(pred: (s: DistrictSlot) => boolean): number {
+    if (!pred) return 0
+    this.clearRoomFail()
+    const h = this.host_
+    let n = 0
+    const job = this.job_
+    if (job && job.slot && job.slot.state !== 'parse' && pred(job.slot)) {
+      // 正在建的那栋扔掉（已经换上去的在下面按 s.wall 删）
+      if (job.wall && job.wall !== job.slot.wall && h) h.destroyWall(job.wall)
+      this.job_ = null
+    }
+    for (let i = this.queue_.length - 1; i >= 0; i--) {
+      const s = this.queue_[i]
+      if (pred(s)) {
+        this.queue_.splice(i, 1)
+        s.state = 'proxy'
+      }
+    }
+    for (const s of this.slots_) {
+      if (pred(s)) {
+        if (s.wall) {
+          this.removeWall(s.wall)
+          if (h) h.destroyWall(s.wall)
+          s.wall = null
+        }
+        if (s.frozenNode) {
+          if (h) h.removeNode(s.frozenNode)
+          s.frozenNode = null
+        }
+        s.destroyed = null
+        s.emptyDone = null
+        s.state = 'proxy'
+        s.lastTouch = -1e9
+        s.activeSince = -1e9
+        if (s.proxy && h) h.setNodeEnabled(s.proxy, true)
+        n++
+      }
+    }
+    return n
+  }
+
+  /** 这块地上有没有第 floorNo 层（关卡号）的楼 */
+  hasPlotSlots(floorNo: number): boolean {
+    for (const s of this.slots_) if (s.def && s.def.floorNo === floorNo) return true
+    return false
+  }
+
+  /** 第 floorNo 层（关卡号）的楼 */
+  plotSlots(floorNo: number): DistrictSlot[] {
+    const out: DistrictSlot[] = []
+    for (const s of this.slots_) if (s.def && s.def.floorNo === floorNo) out.push(s)
+    return out
+  }
+
+  /** 只按第 floorNo 层的楼量方（41–80 整图单层验收，不受同图别的地块干扰）；mainOnly 且有主楼时只算主楼 */
+  measurePlot(floorNo: number, mainOnly?: boolean): { total: number, gone: number, mainTotal: number, mainGone: number } {
+    const m = { total: 0, gone: 0, mainTotal: 0, mainGone: 0 }
+    let allTot = 0, allGone = 0
+    for (const s of this.slots_) {
+      const d = s.def
+      if (d && d.floorNo === floorNo && !d.keep && d.contract !== false) {
+        const v = s.vol || 1
+        const tot = s.cells * v
+        let g = 0
+        if (s.wall) g = (s.wall.total - s.wall.solid) * v
+        else if (s.destroyed) g = s.destroyed.length * v
+        allTot += tot
+        allGone += g
+        if (d.main) { m.mainTotal += tot; m.mainGone += g }
+      }
+    }
+    if (mainOnly && m.mainTotal > 0) { m.total = m.mainTotal; m.gone = m.mainGone }
+    else { m.total = allTot; m.gone = allGone }
+    return m
   }
 }
 
