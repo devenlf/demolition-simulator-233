@@ -62,6 +62,17 @@ export class HudLayer {
   private readonly groupLabel: HTMLSpanElement
   readonly upgradeTile: HTMLDivElement
   private readonly upgradeDot: HTMLSpanElement
+  /** 爬塔右上「整备」（原版 2bf27d7 hud_tower_prep：和脱困一样的深色方块，ui_upgrade 图标） */
+  readonly towerPrepTile: HTMLDivElement
+  private readonly trRow: HTMLDivElement
+  private readonly bagBox: HTMLDivElement
+  // 爬塔顶栏
+  private readonly twRow: HTMLDivElement
+  private readonly twLine: HTMLSpanElement
+  private readonly twBar: ReturnType<typeof bar>
+  private readonly twMarker: HTMLDivElement
+  private readonly twSpecial: HTMLDivElement
+  private towerMode = false
   readonly unstuckTile: HTMLDivElement
   readonly pauseTile: HTMLDivElement
   /** 自由拆（收工后「继续自由拆」）时多一个「首页」（原版 bbb1d77，id hud_home）：一键回首页 */
@@ -153,6 +164,7 @@ export class HudLayer {
     const bag = div('hud-bag col gy3', coins)
     this.bagText = span('hud-bag-t', bag, '渣土袋 0/40')
     this.bagBar = bar(170, 8, 'warning', bag)
+    this.bagBox = bag
 
     // ---- 左侧限时道具
     this.buffCol = div('hud-buffs col gy8', this.safe)
@@ -172,6 +184,7 @@ export class HudLayer {
     // ---- 右上：编组、升级、脱困、暂停；下面一排待领武器
     const tr = div('hud-tr col gy8', this.safe)
     const trRow = div('row gx6', tr)
+    this.trRow = tr
     this.groupTile = div('tile tile-group bv bvs', trRow)
     img(iconUrl('icon_bomb'), 22, this.groupTile)
     this.groupLabel = span('tile-t', this.groupTile, '编组 1')
@@ -183,6 +196,13 @@ export class HudLayer {
     span('', this.upgradeTile, '升级')
     this.upgradeDot = redDot(this.upgradeTile)
     onTap(this.upgradeTile, () => this.cb.onUpgrade())
+
+    this.towerPrepTile = div('tile bv bvs', trRow)
+    this.towerPrepTile.id = 'hud_tower_prep'
+    tintIcon('ui_upgrade', 22, C.text, this.towerPrepTile)
+    span('tile-t', this.towerPrepTile, '整备')
+    onTap(this.towerPrepTile, () => { if (this.cb.onTowerPrep) this.cb.onTowerPrep() })
+    show(this.towerPrepTile, false)
 
     this.unstuckTile = div('tile bv bvs', trRow)
     tintIcon('ui_unstuck', 24, C.text, this.unstuckTile)
@@ -273,6 +293,20 @@ export class HudLayer {
     this.ctWrap = div('ct-wrap', this.root)
     this.ct = div('ct', this.ctWrap)
     hazard(4, 8, this.ct)
+    // 爬塔顶栏一行（原版 2bf27d7 hud_tower_bar）：在合同条最上面，合同模式藏起来
+    this.twRow = div('row ct-tw', this.ct)
+    this.twRow.id = 'hud_tower_bar'
+    this.twLine = span('ct-tw-t', this.twRow, '第1层 · 01:15 · 0%/100%')
+    this.twLine.id = 'hud_tower_line'
+    const twBox = div('', this.twRow)
+    twBox.style.cssText = 'position:relative;width:120px;height:8px;'
+    this.twBar = bar(120, 8, 'error', twBox)
+    this.twBar.root.style.borderRadius = '2px'
+    this.twMarker = div('', twBox)
+    this.twMarker.style.cssText = 'position:absolute;top:-2px;left:119px;width:2px;height:12px;background:rgba(255,255,255,0.92);'
+    show(this.twRow, false)
+    this.twSpecial = div('ct-tw-sp', this.ct)
+    show(this.twSpecial, false)
     this.ctTitleRow = div('row gx10', this.ct)
     this.ctTitle = span('ct-title', this.ctTitleRow, '')
     this.ctTime = span('ct-time', this.ctTitleRow, '06:00')
@@ -401,6 +435,14 @@ export class HudLayer {
       css(this.costText, 'color', COST_COLORS[ck] || COST_COLORS.none)
     }
 
+    // 爬塔（原版 2bf27d7）：渣土袋藏起来；右上「升级」换「整备」、多「首页」，方块收窄到 50
+    const tw = !!v.tower
+    if (tw !== this.towerMode) {
+      this.towerMode = tw
+      cls(this.trRow, 'tw', tw)
+    }
+    show(this.bagBox, !tw)
+    show(this.towerPrepTile, tw)
     const full = v.bag >= v.bagCap
     setText(this.bagText, full ? `渣土袋 ${v.bag}/${v.bagCap} · 满了！` : `渣土袋 ${v.bag}/${v.bagCap}`)
     css(this.bagText, 'color', full ? C.warn : '#fff')
@@ -555,6 +597,38 @@ export class HudLayer {
   private lastUltKey = ''
 
   private updateContract(v: HudView) {
+    const tb = v.tower ? v.tower.bar : null
+    if (v.tower) {
+      // 爬塔顶栏（≈ Hud.UpdateContract 爬塔分支）：合同条只留这一行 + 词缀小字
+      show(this.ctWrap, !!tb)
+      if (!tb) return
+      cls(this.ct, 'tw', true)
+      cls(this.ct, 'mini', false)
+      show(this.twRow, true)
+      show(this.ctTitleRow, false)
+      show(this.ctDemRow, false)
+      show(this.ctClrRow, false)
+      show(this.ctFold, false)
+      show(this.ctMini, false)
+      show(this.ctFund, false)
+      show(this.ctSpecial, false)
+      show(this.banner, false)
+      this.settleBtn.setVisible(false)
+      setText(this.twLine, tb.line)
+      this.twBar.set(tb.value)
+      this.twBar.variant(tb.ok ? 'success' : 'error')
+      css(this.twMarker, 'left', `${(120 * Math.max(0, Math.min(1, tb.marker)) - 1).toFixed(1)}px`)
+      css(this.twLine, 'color', tb.urgent ? C.warn : C.gold)
+      css(this.twLine, 'transform', `scale(${(tb.urgent ? tb.pulse : 1).toFixed(3)})`)
+      const sp = tb.special || ''
+      setText(this.twSpecial, sp)
+      show(this.twSpecial, sp !== '')
+      css(this.twSpecial, 'color', tb.specialOk ? C.goodHud : C.warn)
+      return
+    }
+    cls(this.ct, 'tw', false)
+    show(this.twRow, false)
+    show(this.twSpecial, false)
     const c = v.contract
     show(this.ctWrap, !!c)
     if (!c) return

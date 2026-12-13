@@ -171,6 +171,8 @@ ${gaps()}
 .tile-group{--bg:rgba(140,52,16,0.92);--bd:${C.orange};}
 .tile-up{width:80px;height:54px;flex-direction:row;--bg:${C.yellow};--bd:${C.yellowHi};--bw:2px;color:${C.ink};font-size:${pt(15)};font-weight:700;}
 .tile-up>*+*{margin-left:3px;margin-top:0;}
+/* 原版 2bf27d7：爬塔右上整备 / 脱困 / 首页 / 暂停收窄到 50（TOWER_TILE_W） */
+.hud-tr.tw .tile{width:50px;}
 .offer-row{width:204px;justify-content:flex-start;}
 .offer-btn{height:50px;max-width:204px;padding:0 12px 0 6px;--bg:${C.yellow};--bd:${C.orange};--bw:2px;color:${C.ink};}
 .offer-btn>*+*{margin-left:6px;}
@@ -236,6 +238,29 @@ ${gaps()}
 .ct-mini>*+*{margin-left:5px;}
 .ct-banner{padding:4px 6px;border-radius:3px;background:rgba(20,24,22,0.89);border:1.2px solid ${C.ad};}
 .ct-banner>*+*{margin-left:6px;}
+/* 爬塔顶栏（原版 2bf27d7 hud_tower_bar：「第N层 · mm:ss · d%/100%」16 号金字 + 120×8 进度条；下一行词缀 13 号粗体、宽 360） */
+.ct.tw{padding:4px 14px 5px;}
+.ct-tw{padding:2px 0;}
+.ct-tw>*+*{margin-left:10px;}
+.ct-tw-t{font-size:${pt(16)};color:${C.gold};font-weight:700;text-shadow:${TS};white-space:nowrap;display:inline-block;}
+.ct-tw-sp{font-size:${pt(13)};font-weight:700;text-shadow:${TS};width:360px;text-align:center;white-space:nowrap;}
+
+/* ---------------- 爬塔整备 / 四张卡（原版 2bf27d7 TowerPanel / TowerCards） */
+.tw-scroll{flex:1 1 0;min-height:0;overflow-y:auto;margin-top:6px;padding-right:6px;-webkit-overflow-scrolling:touch;}
+.tw-scroll>*+*{margin-top:6px;}
+.tw-wrow{padding:7px 10px;flex-shrink:0;--bg:${C.card};}
+.tw-srow{--bg:${C.panelDark};}
+.tw-rowbtns{flex-shrink:0;margin-left:8px;}
+.tw-rowbtns>*+*{margin-left:5px;}
+.tw-b36{height:36px;padding:0 8px;}
+.tw-foot{height:56px;flex-shrink:0;padding:0 14px;background:${C.panelDark};border-top:1.5px solid ${C.edge};}
+.tw-cardbody{padding:10px;align-items:center;}
+.tw-cardbody>*+*{margin-top:5px;}
+.tw-c{text-align:center;}
+.tw-w100{width:100%;box-sizing:border-box;}
+.tw-btnrow>*+*{margin-left:8px;}
+.tw-buffcard{min-height:112px;padding:8px;align-items:center;background:${C.panelDark};border:1.5px solid ${C.yellowDk};border-radius:4px;}
+.tw-buffcard>*+*{margin-top:4px;}
 
 /* 开箱加倍卡片 */
 .boost{position:absolute;top:128px;right:10px;width:264px;padding-bottom:10px;background:rgba(36,40,46,0.94);border:1.5px solid ${C.orange};border-radius:3px;overflow:hidden;pointer-events:auto;}
@@ -249,6 +274,13 @@ ${gaps()}
 .home-sub{font-size:${pt(20)};color:${C.text};font-weight:700;text-shadow:${TS};}
 .home-co{font-size:${pt(12)};color:${C.textDim};}
 .home-main{width:420px;height:76px;padding:0 18px 0 22px;--cx:16px;--cy:10px;--bw:2px;--bg:${C.yellow};--bd:${C.yellowHi};flex-shrink:1;min-width:300px;}
+/* 原版 2bf27d7：合同主按钮变窄到 304、右边橙色「无限爬塔」236（窄屏两个都能再缩一点，不出安全区） */
+.home-main.narrow{width:304px;min-width:246px;padding:0 14px 0 18px;}
+.home-main.narrow>*+*{margin-left:12px;}
+.home-tower{width:236px;height:76px;padding:0 14px;--cx:14px;--cy:10px;--bw:2px;--bg:${C.orange};--bd:rgb(255,168,96);flex-shrink:1;min-width:200px;}
+.home-tower>*+*{margin-left:8px;}
+.home-tower-t{font-size:${pt(20)};color:${C.ink};font-weight:700;line-height:1.2;white-space:nowrap;}
+.home-tower-s{font-size:${pt(11)};color:#362210;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px;}
 .home-main>*+*{margin-left:14px;}
 .home-main-t{font-size:${pt(24)};color:${C.ink};font-weight:700;line-height:1.2;white-space:nowrap;}
 .home-main-s{font-size:${pt(12)};color:#403214;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}

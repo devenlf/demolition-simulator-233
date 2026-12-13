@@ -27,6 +27,7 @@ import { RecordsPanel } from './records'
 import { styleCss } from './style'
 import { TouchPad } from './touchpad'
 import { TrainingLayer } from './training'
+import { TowerLayer } from './tower'
 import type { UiCallbacks, UiPopup, UiView } from './view'
 
 const document = uiDocument
@@ -70,6 +71,8 @@ export class DomUi {
   readonly records: RecordsPanel
   /** 永久免广告卡购买（233 版） */
   readonly iap: IapPanel
+  /** 爬塔整备 / 四张卡 / 搬运中（原版 2bf27d7 TowerPanel / TowerCards / Hud.SetLoading） */
+  readonly tower: TowerLayer
   private readonly popupEls: Record<UiPopup, HTMLElement>
 
   private readonly topLayer: HTMLDivElement
@@ -143,6 +146,7 @@ export class DomUi {
       short: this.short.p.layer, achieve: this.achieve.p.layer, records: this.records.p.layer, iap: this.iap.p.layer,
     }
     for (const k of Object.keys(this.popupEls) as UiPopup[]) show(this.popupEls[k], false)
+    this.tower = new TowerLayer(this.stage, cb)
     // 触控面板编辑条放在弹窗上面
     this.stage.appendChild(this.pad.editLayer)
 
@@ -238,7 +242,9 @@ export class DomUi {
     dt = Math.max(0, Math.min(0.1, dt || 0))
 
     const popups = view.popups || []
-    const modal = popups.length > 0
+    // 爬塔的整备 / 卡片 / 搬运中也算弹层（藏触控面板、开箱加倍卡片、训练卡）
+    const towerOpen = !!view.towerPrep || !!view.towerCards || !!view.towerLoading
+    const modal = popups.length > 0 || towerOpen
     const play = view.page === 'play'
 
     // 加载页
@@ -301,6 +307,9 @@ export class DomUi {
       }
     }
 
+    // 爬塔整备 / 四张卡 / 搬运中
+    this.tower.update(view.towerPrep, view.towerCards, view.towerLoading)
+
     // 「视频加载中…」的广告按钮：请求结束了就恢复（≈ Theme.TickAdButtons）
     tickAdButtons()
 
@@ -317,6 +326,10 @@ export class DomUi {
         css(this.toastText, 'color', colorOf(t.color))
         css(this.toastText, 'opacity', '1')
         show(this.toastWrap, true)
+      } else {
+        // 文字空 = 马上收起（≈ Hud.ClearToast）
+        this.toastT = 0
+        show(this.toastWrap, false)
       }
     }
     if (this.toastT > 0) {
