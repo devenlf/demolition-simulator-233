@@ -103,6 +103,11 @@ export interface RecordsData {
   equipped: string | null
   /** 来干活的日期（本地 YYYY-MM-DD） */
   days: string[]
+  /**
+   * 爬塔最高层（233 版：原版 cl_tower 云排行榜 Ranking.OnTowerFloor 换成本机成绩，用户 2026-12-13 定）；没打过不写。
+   * best = 通关过的最高层，at = 刷新时间（毫秒）。爬塔称号名单还在等用户过目，这一版只记成绩
+   */
+  tower?: { best: number; at: number }
 }
 
 /** 判定称号用的上下文：records 自己的数据 + State 的跨合同数据 */
@@ -321,6 +326,9 @@ export function normalizeRecords(raw: any): RecordsData {
   }
   p.equipped = typeof raw.equipped === 'string' && p.titles[raw.equipped] ? raw.equipped : null
   if (Array.isArray(raw.days)) p.days = raw.days.filter((d: any) => typeof d === 'string').slice(-MAX_DAYS)
+  if (raw.tower && typeof raw.tower === 'object' && num(raw.tower.best) >= 1) {
+    p.tower = { best: Math.floor(num(raw.tower.best)), at: num(raw.tower.at) }
+  }
   return p
 }
 
@@ -481,6 +489,25 @@ export const Records = {
   },
 
   /** 砸开一个箱子（crates.ts 调） */
+  /**
+   * 爬塔刷新最高层（≈ 原版 Ranking.OnTowerFloor：Tower.onReached 里 best 变大时调；233 记本机成绩）。
+   * 只升不降；返回是不是新纪录
+   */
+  onTowerFloor(best: number): boolean {
+    const b = Math.floor(Number(best) || 0)
+    if (b < 1) return false
+    const cur = Records.data.tower ? Records.data.tower.best : 0
+    if (b <= cur) return false
+    Records.data.tower = { best: b, at: Records.now() }
+    Records.touch()
+    return true
+  },
+
+  /** 爬塔最高层（没打过 0） */
+  towerBest(): number {
+    return Records.data.tower ? Records.data.tower.best : 0
+  },
+
   noteCrate(type: string) {
     const m = Records.data.counters.crates
     m[type] = (m[type] || 0) + 1

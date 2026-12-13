@@ -10,6 +10,8 @@
 //   5. free_upkeep   付不起电费 / 油费 / 炸药时：免耗材 3 分钟（含炸药）              每天 4
 //   6. start_supply  合同书「开工补给」：开工多带 supplyRatio × 物价基数              每单 1
 //   7. tool_short    工具栏点没买的工具、差价 ≤ 价格 × 20%：看广告补齐差价直接买下     每单 2
+//   另有爬塔 7 个（原版 2bf27d7 TOWER_PLACEMENTS：tower_starter / weapon / revive / free_up / double / overdrive / reroll，
+//   发奖在 game/tower/tower.ts）：豁免新手保护；免广告卡不管（用户 2026-12-13 定）；每层次数随 Tower.startFloor 清零。
 // 规则：全部玩家主动点击；第 1 单新手期不出任何广告按钮（NEWBIE_CONTRACTS）；45 秒超时兜底；只有成功才发奖；
 // 失败 / 取消 / 超时 / 无填充都不扣次数（failText 给提示）；没有广告通道时只有 Config.DevTools 为真才模拟发奖。
 // 原版 7dfc5a9：发起请求时 onRequest（主循环提示「视频加载中…」）；视频盖住游戏（切后台）时超时暂停；每次真的拉起视频的请求
@@ -25,6 +27,7 @@ import { Buffs } from './buffs'
 import { formatNum, hooks } from './hooks'
 import { Run } from './run'
 import { State } from './state'
+import { TOWER_WEAPONS } from './data/tower-weapons'
 
 export interface PlacementDef {
   id: string
@@ -34,6 +37,8 @@ export interface PlacementDef {
   addSeconds?: number
   duration?: number
   gapRatio?: number
+  /** 爬塔专属点位（原版 2bf27d7 AdService.TOWER_PLACEMENTS）：豁免合同新手保护，免广告卡不管（用户 2026-12-13 定） */
+  tower?: boolean
 }
 
 // 原版 AdService.lua 第 32–40 行
@@ -48,6 +53,10 @@ export const PLACEMENTS: Record<string, PlacementDef> = {
   start_supply: { id: 'start_supply', name: '开工补给', dailyCap: 999, perContract: 1 },
   tool_short: { id: 'tool_short', name: '补差价买工具', dailyCap: 999, perContract: 2, gapRatio: 0.2 },
 }
+// 爬塔 7 个点位（原版 2bf27d7 AdService.lua 第 61–70 行 TOWER_PLACEMENTS，导出在 data/tower-weapons.ts）：并进同一张点位表，
+// 每日 / 每层次数、埋点、233 激励视频走同一条链路；每层（= 每单）次数在 Tower.startFloor 里 resetContract
+export const TOWER_PLACEMENT_IDS: readonly string[] = Object.keys(TOWER_WEAPONS.TOWER_PLACEMENTS)
+for (const k of TOWER_PLACEMENT_IDS) PLACEMENTS[k] = { ...TOWER_WEAPONS.TOWER_PLACEMENTS[k], tower: true }
 /** 免广告卡管的点位（233 版） */
 export const AD_FREE_PLACEMENTS: readonly string[] = ['crate_weapon', 'crate_boost']
 /** 免广告卡的商品编码 */
@@ -266,7 +275,7 @@ export const AdService = {
     const def = PLACEMENTS[placementId]
     if (!def) return false
     if (AdService.freeMode) return true // 新手训练场：广告免费领
-    if (AdService.newbieProtected()) return false
+    if (!def.tower && AdService.newbieProtected()) return false // 原版 2bf27d7：爬塔点位豁免合同新手保护（零合同直接进塔也能看）
     if (!AdService.hasProvider() && !AdService.coveredByCard(placementId)) return false
     if (def.perContract && AdService.usedThisContract(placementId) >= def.perContract) return false
     return AdService.remaining(placementId) > 0

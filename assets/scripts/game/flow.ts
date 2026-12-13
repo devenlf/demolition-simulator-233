@@ -17,6 +17,10 @@ import { Run } from './run'
 import { State } from './state'
 import { Training } from './training'
 import { Upkeep } from './upkeep'
+import { Tower } from './tower/tower'
+
+/** 在不在爬塔里（原版 main.lua 到处的 V2.Tower.Active()）：爬塔的统计 / 进账走 Tower（独立存档、独立钱包），绝不碰 State.stats / 成就 / 成绩 */
+const towerOn = () => Tower.active()
 
 // 称号判定读 State（records.ts 不直接 import state，避免循环）
 setStateView(() => ({ stats: State.stats, contracts: State.contracts, tutorialDone: State.tutorialDone }))
@@ -419,6 +423,7 @@ export const Flow = {
    * pos = 命中点（飘「电费 -3」用）。返回 false = 这一下白挥（集成层不结算伤害）
    */
   payUpkeep(tool: ToolDef, pos: Vec3 | null): boolean {
+    if (towerOn()) return true // 原版 2bf27d7：爬塔免耗材
     const u = tool.upkeep
     if (!u || u.kind === 'explosive') return true
     if (State.isTrialTool(tool.id)) return true // 试用武器免耗材
@@ -449,6 +454,7 @@ export const Flow = {
    * 返回提示里附带的一段「 · 炸药 N 包 -X」
    */
   payCharges(n: number): string | null {
+    if (towerOn()) return '' // 原版 2bf27d7：爬塔免炸药费
     const price = Upkeep.packPrice()
     if (price <= 0 || n <= 0) return ''
     if (Buffs.freeUpkeep()) return ` · 免耗材道具：${n} 包炸药不收钱`
@@ -465,7 +471,7 @@ export const Flow = {
   /** 贴第 packs 包前查钱（贴时就按引爆时要付的总数查）≈ main.placeCharge 里的检查；false = 不让贴 */
   canPlaceCharge(packs: number): boolean {
     const price = Upkeep.packPrice()
-    if (price > 0 && !Buffs.freeUpkeep() && Upkeep.available() < price * packs) {
+    if (!towerOn() && price > 0 && !Buffs.freeUpkeep() && Upkeep.available() < price * packs) {
       hooks.toast('炸药钱不够，先卖渣', 'warn', 2.8)
       AdOffers.offerUpkeep()
       return false
@@ -506,44 +512,75 @@ export const Flow = {
 
   /** 街边 / 室内道具砸坏 ≈ main.onPropBreak（箱子先交给 Crates.open）：cash = 这次摆的道具给不给现金；返回给了多少 */
   onPropBreak(coins: number, cash: boolean): number {
-    State.stats.props = (State.stats.props || 0) + 1
+    if (towerOn()) Tower.addStat('props', 1)
+    else State.stats.props = (State.stats.props || 0) + 1
     if (!cash) return 0
-    State.addCoins(coins)
-    Contract.onEarned(coins)
+    if (towerOn()) {
+      Tower.addCoins(coins) // 原版 2bf27d7：爬塔进塔钱包
+    } else {
+      State.addCoins(coins)
+      Contract.onEarned(coins)
+    }
     hooks.pulseCoins()
     return coins
   },
 
   /** 楼体里的保险箱格子被打掉 ≈ main.lootSafes：fresh = 新撬开的保险箱个数（统计用），n = 这次打掉的保险箱格数；返回给的现金 */
   onSafeCells(n: number, fresh: number, cash: boolean): number {
-    if (fresh > 0) State.stats.safes = (State.stats.safes || 0) + fresh
+    if (fresh > 0) {
+      if (towerOn()) Tower.addStat('safes', fresh)
+      else State.stats.safes = (State.stats.safes || 0) + fresh
+    }
     const per = CFG.Materials.safe.loot || 0
     if (n <= 0 || per <= 0 || !cash) return 0
     const amount = n * per
-    State.addCoins(amount)
-    Contract.onEarned(amount)
+    if (towerOn()) {
+      Tower.addCoins(amount)
+    } else {
+      State.addCoins(amount)
+      Contract.onEarned(amount)
+    }
     hooks.pulseCoins()
     return amount
   },
 
   // ------------------------------------------------------------------ 累计统计（State.stats；称号跟着重判）
+  // 爬塔里（原版 2bf27d7 addCellsStat / Tower.AddStat / MaxStat）一律记进塔存档的 stats，合同统计一个字都不动
   /** 拆掉了几格（体积折算后） */
-  noteCells(n: number) { State.stats.cells += n; Records.version++ },
+  noteCells(n: number) {
+    if (towerOn()) { Tower.addStat('totalCells', n); return }
+    State.stats.cells += n; Records.version++
+  },
   /** 一下打碎几格 */
-  noteHit(n: number) { if (n > (State.stats.bestHit || 0)) { State.stats.bestHit = n; Records.version++ } },
+  noteHit(n: number) {
+    if (towerOn()) { Tower.maxStat('bestHit', n); return }
+    if (n > (State.stats.bestHit || 0)) { State.stats.bestHit = n; Records.version++ }
+  },
   /** 连击数 */
-  noteCombo(c: number) { if (c > (State.stats.bestCombo || 0)) { State.stats.bestCombo = c; Records.version++ } },
+  noteCombo(c: number) {
+    if (towerOn()) { Tower.maxStat('bestCombo', c); return }
+    if (c > (State.stats.bestCombo || 0)) { State.stats.bestCombo = c; Records.version++ }
+  },
   /** 一次塌下几格 */
-  noteCollapse(n: number) { if (n > (State.stats.bigCollapse || 0)) { State.stats.bigCollapse = n; Records.version++ } },
+  noteCollapse(n: number) {
+    if (towerOn()) { Tower.maxStat('bigCollapse', n); return }
+    if (n > (State.stats.bigCollapse || 0)) { State.stats.bigCollapse = n; Records.version++ }
+  },
   /** 被砸晕 / 震晕 */
-  noteStun() { State.stats.stuns = (State.stats.stuns || 0) + 1; Records.version++ },
+  noteStun() {
+    if (towerOn()) { Tower.addStat('stuns', 1); return }
+    State.stats.stuns = (State.stats.stuns || 0) + 1; Records.version++
+  },
   /** 一轮起爆了几包 */
   noteBlast(n: number) {
-    if (n > (State.stats.blasts || 0)) { State.stats.blasts = n; Records.version++ }
+    if (!towerOn() && n > (State.stats.blasts || 0)) { State.stats.blasts = n; Records.version++ }
     Training.noteBlast()
   },
-  /** 第一章水塔倒进黄区 */
-  noteToppleZone() { State.stats.toppleZone = (State.stats.toppleZone || 0) + 1; Records.version++ },
+  /** 第一章水塔倒进黄区（爬塔第 9 层同一座水塔不算：倒对了只影响通关奖励 ×1.4） */
+  noteToppleZone() {
+    if (towerOn()) return
+    State.stats.toppleZone = (State.stats.toppleZone || 0) + 1; Records.version++
+  },
 
   // ------------------------------------------------------------------ 每帧
   /**
@@ -583,6 +620,7 @@ export const Flow = {
     upkeepFloat_.t = Math.max(0, upkeepFloat_.t - realDt)
     pendingT_ = Math.max(0, pendingT_ - realDt)
     firstHintT_ = Math.max(0, firstHintT_ - realDt)
+    if (towerOn()) return { achievements: [], titles: [] } // 原版：爬塔不触发合同成就
     achieveT_ += realDt
     if (achieveT_ < 1.0) return { achievements: [], titles: [] }
     achieveT_ = 0

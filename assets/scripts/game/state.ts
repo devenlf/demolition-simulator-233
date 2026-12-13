@@ -58,6 +58,22 @@ export function newStats(): Stats {
   }
 }
 
+/**
+ * 爬塔（≈ 原版 State.towerProvider = V2.Tower，main.lua 第 4316 行）：进塔后工具加成 / 伤害 / 移速 / 出手冷却 / 大招加成改读 Tower，
+ * 合同工具表里找不到的工具再找破城巨锤和超级武器注册表（≈ State.ToolDef 的爬塔那一半）。集成层（main/tower-glue.ts）注入，
+ * 避免 state ↔ tower 循环引用；没注入 / 不在塔里时一切照旧。
+ */
+export interface TowerProvider {
+  active(): boolean
+  toolBoost(tool: ToolDef): [number, number, number]
+  damageMul(): number
+  speedMul(): number
+  toolCdMul?(id: string): number
+  ultBoost?(tool: ToolDef): [number, number]
+  /** towerOn = false 时只「偷看」已加载的武器模块（≈ TowerWeapons.Def(id, not towerOn)） */
+  toolDef?(id: string, towerOn: boolean): ToolDef | undefined
+}
+
 type SaveSink = (key: string, data: SaveData) => boolean | void
 let saveSink_: SaveSink | null = null
 
@@ -107,6 +123,8 @@ export const State = {
   crates: { miss: 0 },
   dirty: false,
   saveTimer: 0.0,
+  /** 爬塔（见 TowerProvider）；null = 没接 */
+  towerProvider: null as TowerProvider | null,
   /** 掷骰：返回 [lo, hi] 里的整数（≈ math.random(lo, hi)；测试换成固定序列） */
   randInt: (lo: number, hi: number): number => lo + Math.floor(Math.random() * (hi - lo + 1)),
 
@@ -120,6 +138,8 @@ export const State = {
 
   /** 工具等级带来的加成：[伤害倍率, 半径倍率, 射程加长（米）]。试用武器按 1 级算 */
   toolBoost(tool: ToolDef): [number, number, number] {
+    const tp = State.towerProvider
+    if (tp && tp.active()) return tp.toolBoost(tool)
     const lv = State.toolLevelEff(tool.id)
     return [1 + Run.levelDmgPer() * (lv - 1), 1, 0]
   },
@@ -131,11 +151,30 @@ export const State = {
     return [1 + L.pullPer * (lv - 1), 1 + L.rangePer * (lv - 1)]
   },
 
+  /** 大招独立加成（爬塔读 Tower.UltBoost，不叠普攻；合同模式同 toolBoost）≈ State.UltBoost */
+  ultBoost(tool: ToolDef): [number, number] {
+    const tp = State.towerProvider
+    if (tp && tp.active() && tp.ultBoost) return tp.ultBoost(tool)
+    const b = State.toolBoost(tool)
+    return [b[0], b[1]]
+  },
+
+  /** 单武器出手冷却倍率（爬塔 Tower.ToolCdMul；合同模式 1）≈ State.ToolCdMul */
+  toolCdMul(id: string): number {
+    const tp = State.towerProvider
+    if (tp && tp.active() && tp.toolCdMul) return tp.toolCdMul(id)
+    return 1.0
+  },
+
   damageMul(): number {
+    const tp = State.towerProvider
+    if (tp && tp.active()) return tp.damageMul()
     return 1.0 + 0.15 * (State.up.strength || 0)
   },
 
   speedMul(): number {
+    const tp = State.towerProvider
+    if (tp && tp.active()) return tp.speedMul()
     return 1.0 + 0.08 * (State.up.boots || 0)
   },
 
@@ -434,7 +473,10 @@ export const State = {
   },
 
   toolDef(id: string | null | undefined): ToolDef | undefined {
-    return toolDef(id)
+    const t = toolDef(id)
+    if (t || typeof id !== 'string' || id === '') return t
+    const tp = State.towerProvider
+    return tp && tp.toolDef ? tp.toolDef(id, tp.active()) : undefined
   },
 
   upgradeDef(id: string): UpgradeDef | undefined {

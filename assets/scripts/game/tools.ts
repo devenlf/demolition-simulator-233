@@ -70,6 +70,11 @@ export class Tools {
   readonly pose: ViewPose = { x: 0, y: 0, z: 0, pitch: 0, yaw: 0, roll: 0, scale: 0.3, spin: 0, rotor: 0, midRotor: 0, jaw: 14, arm: 0, boom: 0, pendulum: 0 }
   /** 抖动用的随机数（测试可换成固定序列） */
   rand: () => number = Math.random
+  /**
+   * 工具定义从哪查（默认合同工具表 Config.Tools）。爬塔要能拿破城巨锤 / 超级武器（≈ 原版 Tools.lua toolDef = State.ToolDef），
+   * 主循环设成 State.toolDef。爬塔武器没有自己的姿态 / 视野缩放时借大锤的（破城巨锤的模型和手感是 M2）
+   */
+  defResolver: ((id: string) => any) | null = null
 
   constructor(private onImpact: (tool: any, charge: number) => void, private onSwing: (tool: any) => void) {}
 
@@ -79,7 +84,7 @@ export class Tools {
   }
 
   equip(id: string) {
-    const def = CONFIG.Tools.find((t: any) => t.id === id)
+    const def = this.defResolver ? this.defResolver(id) : CONFIG.Tools.find((t: any) => t.id === id)
     if (!def) return
     if (this.cur && this.cur.id === id) return
     this.cur = def
@@ -134,7 +139,7 @@ export class Tools {
     const cur = this.cur
     if (!cur) return
     this.updateAntiClip(dt)
-    const poses = POSES[cur.id]
+    const poses = POSES[cur.id] || POSES.sledge
     this.cooldown = Math.max(0, this.cooldown - dt)
     this.idleT += dt
     const swayX = Math.sin(bobPhase) * 0.012 * bob
