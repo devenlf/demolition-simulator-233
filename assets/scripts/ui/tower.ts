@@ -258,8 +258,8 @@ export class TowerLayer {
       title.style.fontSize = '15px'
       const tg = div('b tw-c', c)
       tg.style.fontSize = pt(11)
-      const desc = div('tw-c grow', c)
-      desc.style.fontSize = pt(11)
+      const desc = div('tw-c', c)
+      desc.style.cssText = `font-size:${pt(11)};flex:1 1 auto;`
       const btn = button('选择', 'primary', 'sm', card('buffCard', i), c, 'tw-w100')
       btn.root.id = 'tower_buff_card_' + (i + 1)
       return { card: c, title, tag: tg, desc, btn }
@@ -287,7 +287,7 @@ export class TowerLayer {
     show(this.buff.layer, false)
 
     // ================================================================ 搬运中（Hud.SetLoading：12,16,22,210 底 + 金边面板，拦点击）
-    this.loading = div('layer', this.root)
+    this.loading = div('layer overlay', this.root)
     this.loading.id = 'hud_loading_layer'
     this.loading.style.cssText += 'background:rgba(12,16,22,0.82);pointer-events:auto;display:flex;align-items:center;justify-content:center;'
     const lp = div('bv', this.loading)

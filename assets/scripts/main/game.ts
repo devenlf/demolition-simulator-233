@@ -2177,7 +2177,12 @@ export class MainGame {
         this.tower.assetBusy = false
         this.tower.loadingText = null
         // 读的时候玩家可能已经退塔 / 换了别的层：只装还是当前这一层的
-        if (Tower.active() && Contract.def !== def && CONTRACTS[def.id] === def) this.loadTowerFloorNow(def, hpMul, meta, opts)
+        if (Tower.active() && Contract.def !== def && CONTRACTS[def.id] === def) {
+          this.loadTowerFloorNow(def, hpMul, meta, opts)
+          // 同步装的时候 Tower 随后会换上本层该拿的武器（试用超级武器 / 第 1 层巨锤试用）；异步装完要自己补上这一步
+          const want = Tower.trialWeapon() || (Tower.isF1HammerTrial() ? 'tower_hammer' : null)
+          if (want && Tower.canEquip(want)) this.equip(want)
+        }
       })
       return
     }
@@ -2563,11 +2568,12 @@ export class MainGame {
   private viewModel(id: string): ViewModelInst | null {
     let vm = this.viewModels.get(id)
     if (vm) return vm
-    const b = VIEWMODEL_BUILDERS[id]
+    // 爬塔破城巨锤的模型（原版 Tools.lua buildTowerHammer / weapons glb）是 M2：M1 先借大锤的模型，姿态 / 手感也照大锤
+    const b = VIEWMODEL_BUILDERS[id] || (id === 'tower_hammer' ? VIEWMODEL_BUILDERS.sledge : undefined)
     if (!b) return null
     const holder = node('ViewModel')
     const model = b(holder, palette())
-    if (id === 'sledge') model.scale = [0.72, 0.72, 0.72]
+    if (id === 'sledge' || id === 'tower_hammer') model.scale = [0.72, 0.72, 0.72]
     const handle = this.world.addModel(holder, 'camera')
     vm = { holder, model, handle, muzzle: pathTo(holder, 'muzzle') }
     this.viewModels.set(id, vm)

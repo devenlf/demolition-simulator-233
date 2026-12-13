@@ -79,7 +79,8 @@ export class TowerGlue {
           return true
         },
       },
-      isModalOpen: () => g.isModal(),
+      // 弹窗 / 整备 / 卡片之外，「搬运中…」（浏览器里读楼型数据）也算：Tower 的倒计时、冷却都停
+      isModalOpen: () => g.isModal() || this.loading(),
       setLoading: (on, text) => { this.loadingText = on ? (text || '搬运中…') : (this.assetBusy ? this.loadingText : null) },
       clearToast: () => g.hud.clearToast(),
       onTowerFloor: best => { if (Records.onTowerFloor(best)) Records.save() },

@@ -14,6 +14,11 @@ export const VIEW_FIT: Record<string, { base: number; maxZ: number }> = {
   excavator: { base: 0.088, maxZ: 3.60 }, longarm: { base: 0.062, maxZ: 5.60 }, ball: { base: 0.082, maxZ: 4.40 },
 }
 
+/** 爬塔破城巨锤 M1 借大锤的模型，视野缩放也借大锤的（原版 VIEW_FIT.tower_hammer = 0.24 / 2.10 配它自己的大模型，M2 换上） */
+function fitOf(id: string): { base: number; maxZ: number } | undefined {
+  return VIEW_FIT[id] ?? (id === 'tower_hammer' ? VIEW_FIT.sledge : undefined)
+}
+
 type Pose6 = [number, number, number, number, number, number]
 /** 姿态：{ 位置 x,y,z, 旋转 pitch,yaw,roll }（相机局部坐标，未乘微缩前）— 原版 Tools.lua POSES 照抄 */
 export const POSES: Record<string, { idle: Pose6; windup: Pose6; strike: Pose6 }> = {
@@ -93,7 +98,7 @@ export class Tools {
     this.switchT = 0
     this.charge = 0
     this.t = 0
-    this.viewScale = VIEW_FIT[id]?.base ?? 0.30
+    this.viewScale = fitOf(id)?.base ?? 0.30
     this.pose.scale = this.viewScale
   }
   setHidden(h: boolean) { this.hidden = !!h }
@@ -107,7 +112,7 @@ export class Tools {
 
   /** 统一防穿模：贴墙时再平滑缩小，保证模型最远端在墙前 */
   private updateAntiClip(dt: number) {
-    const fit = VIEW_FIT[this.cur.id] ?? { base: 0.30, maxZ: 1.0 }
+    const fit = fitOf(this.cur.id) ?? { base: 0.30, maxZ: 1.0 }
     let want = fit.base
     const safeMax = Math.max(0.055, this.wallClearance * 0.80)
     if (fit.maxZ * want > safeMax) want = Math.max(0.042, safeMax / fit.maxZ)

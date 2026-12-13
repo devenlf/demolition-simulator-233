@@ -259,6 +259,13 @@ export class RecordsPanel {
       stat('最好星级', starsText(c.stars), C.star)
       recent = v.recent.filter(x => x.id === c!.id)
     }
+    if (this.sel === '_tower') {
+      // 爬塔没有逐单战绩：不画「最近战绩」表
+      div('grow', r)
+      const tn = div('', r, '成绩和称号只保存在本机，清除游戏数据或更换设备后不会保留。')
+      tn.style.cssText += `flex-shrink:0;text-align:center;color:${C.textMute};font-size:${pt(11)};padding-top:6px;`
+      return
+    }
     const rh = div('row nosh', r)
     rh.style.cssText += `margin:12px 0 6px;font-size:${pt(12)};color:${C.textDim};`
     span('nosh', rh, '最近战绩').style.cssText += `width:96px;color:${C.yellow};font-weight:700;font-size:${pt(13)};`
