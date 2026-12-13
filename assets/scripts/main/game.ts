@@ -2676,6 +2676,7 @@ export class MainGame {
     this.towerScenes.add('level-plotfx')
     for (const lw of r.lightWalls) this.lightWalls.build(lw)
     this.district.load(r.info.list, 'tower_' + mapKind, { towerMode: true, wholeWorld: true })
+    this.district.leanFreeze = true // 233 版省内存：整图冻结时没拆过的退回代理、拆空的不留外观（PLAN §6）
     this.towerWorldLoads++
     return r.info
   }

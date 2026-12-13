@@ -214,6 +214,12 @@ export class District {
   towerMode = false
   /** 爬塔 41–80 整图模式下启用单趟闲置兜底回收；普通合同保持原逻辑（原版 2bf27d7 District.towerWholeWorld） */
   towerWholeWorld = false
+  /**
+   * 【233 版省内存，原版没有】整图冻结时：一格没拆的楼不留冻结外观、退回代理（样子一样，再走近照样重建）；整栋拆空的（emptyDone）不留外观
+   * （本来就什么都不剩）。只有拆了一部分的楼留冻结外观（同原版）。233 的冻结外观是带余量的动态网格、JS 里还留着一份，整图走一个区段
+   * 冻结上百栋会吃掉几百 MB。只在整图模式生效，卸载时复位；默认关（对拍测试照原版）
+   */
+  leanFreeze = false
   /** 当前地块的布局名 */
   name: string | null = null
   /** 这几种楼型的解析缓存不放（当前场地的主楼等） */
@@ -310,6 +316,7 @@ export class District {
     this.priorityFloor_ = null
     this.towerMode = false
     this.towerWholeWorld = false
+    this.leanFreeze = false
     this.stats_ = newStats()
   }
 
@@ -451,6 +458,22 @@ export class District {
     // 原版 2bf27d7：整图里拆空了的楼冻结后不再复建（`towerWholeWorld and (solid <= 0) or nil`：没拆空是 nil）
     s.emptyDone = this.towerWholeWorld && w.solid <= 0 ? true : null
     this.removeWall(w)
+    if (this.leanFreeze && this.towerWholeWorld && (list.length === 0 || s.emptyDone)) {
+      // 233 版省内存（见 leanFreeze）：没拆过的退回代理，拆空的什么都不留
+      this.host.destroyWall(w)
+      s.wall = null
+      s.frozenNode = null
+      if (list.length === 0) {
+        s.destroyed = null
+        s.state = 'proxy'
+        if (s.proxy) this.host.setNodeEnabled(s.proxy, true)
+      } else {
+        s.state = 'frozen'
+      }
+      this.clearRoomFail()
+      this.stats_.freezes++
+      return
+    }
     s.frozenNode = this.host.freezeWall(w)
     s.wall = null
     s.state = 'frozen'

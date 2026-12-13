@@ -1,7 +1,7 @@
 // 爬塔 M3 整图层性能（TOWER-PLAN §8 M3 验收 ③：手机预览帧率 ≥30、同时可拆 ≤10 万格；这一轮先用 Mac 数据，真机之后主会话测）：
 //   第 21 层（大地块）、第 41 层（厂区整图开局）、第 42 层（同图换层后、站在本块出生点）、第 61 层（小镇整图开局）、第 77 层（小镇夜班）各量一次：
 //   District 栋数 / 激活 / 可拆格、绘制距离外关掉的代理 / 道具 / 冻结外观个数、按住出手 6 秒的帧率 / 每帧逻辑 / 引擎 JS、绘制次数 / 三角形、
-//   「每帧 + gl.finish」、贴图显存 / 渲染缓冲 / JS 堆（量法同 perf.mjs）。
+//   「每帧 + gl.finish」、贴图显存 / 渲染缓冲 / JS 堆（量法同 perf.mjs；JS 堆另报强制 GC 后的数）；最后退回街边第 1 层再量一次 JS 堆（查泄漏）。
 //   node tools/browser/run.mjs tools/browser/scenarios/perf-tower.mjs --gpu --size 844x390@3 --port 18583 --quality <high|mid|low>
 // 结果另存 perf-tower.json。Mac + ANGLE Metal 无头 Chrome，不代表低端安卓。
 import { writeFile } from 'node:fs/promises'
@@ -10,6 +10,9 @@ import { until } from './_flow.mjs'
 import { HOOK, MB, fps, mem } from './perf.mjs'
 
 export default async function (t) {
+  // 强制 GC（CDP HeapProfiler.collectGarbage）：JS 堆按真正还拿着的算，不算还没回收的垃圾
+  const cdp = await t.page.target().createCDPSession()
+  const gc = async () => { await cdp.send('HeapProfiler.collectGarbage'); await t.wait(300); await cdp.send('HeapProfiler.collectGarbage') }
   await t.init(HOOK)
   const wantQ = t.opt('quality', '')
   if (wantQ) await t.init(q => { try { localStorage.setItem('chailou233.v1.prefs', JSON.stringify({ quality: q })) } catch {} }, wantQ)
@@ -64,13 +67,24 @@ export default async function (t) {
     await t.wait(400)
     const ts1 = await towerStats()
     await t.shot(`perf-tower-f${n}`)
+    const m0 = await mem(t)
+    await gc()
     const m = await mem(t)
+    m.jsBeforeGc = m0.js
     out.steps.push({ name, floor: n, loadMs, tower: ts1, mem: { ...m, tex: MB(m.tex), texMax: MB(m.texMax), rb: MB(m.rb), js: MB(m.js), jsTotal: MB(m.jsTotal) }, fps: f })
     console.log(`[${name}]（开打 ${loadMs} ms）District ${ts1.slots} 栋 · 激活 ${ts1.active} · 冻结 ${ts1.frozen} · 可拆 ${(ts1.cells / 10000).toFixed(1)} 万格（峰值 ${(ts1.maxCells / 10000).toFixed(1)} 万 / 预算 ${ts1.budget / 10000} 万）` +
       ` · 绘制距离登记 ${ts1.distEntries}、距离外关掉 ${ts1.distCulled}（出手前 ${ts0.distCulled}）· 整图装 ${ts1.worldLoads} 次${ts1.night ? ' · 夜班' : ''}` +
       `\n    帧率 ${f.fps}（rAF ${f.rafFps}，最慢一帧 ${f.worstFrameMs} ms）· 每帧逻辑中位 ${f.logicMedianMs} ms、最慢 ${f.logicMaxMs} ms · 引擎每帧 JS 中位 ${f.tickMedianMs} ms、95% ${f.tickP95Ms} ms` +
       `\n    绘制 ${f.draws} 次 · 三角形 ${f.tris} · 每帧 + gl.finish 中位 ${f.gpuMedianMs} ms、95% ${f.gpuP95Ms} ms` +
-      `\n    贴图 ${MB(m.tex)}MB · 渲染缓冲 ${MB(m.rb)}MB · JS 堆 ${MB(m.js)}MB（总 ${MB(m.jsTotal)}MB）· 画布 ${m.canvas.join('x')}`)
+      `\n    贴图 ${MB(m.tex)}MB · 渲染缓冲 ${MB(m.rb)}MB · JS 堆 ${MB(m.js)}MB（强制 GC 前 ${MB(m.jsBeforeGc)}MB，总 ${MB(m.jsTotal)}MB）· 画布 ${m.canvas.join('x')}`)
   }
+  // 退回街边第 1 层再量一次（整图卸掉之后 JS 堆回不回得来：查泄漏）
+  await t.ev(() => globalThis.__chailou.towerStart(1))
+  await waitFloor(1)
+  await t.wait(2000)
+  await gc()
+  const mEnd = await mem(t)
+  out.afterBackToStreet = { js: MB(mEnd.js), tex: MB(mEnd.tex) }
+  console.log(`[回到第 1 层（街边）] 强制 GC 后 JS 堆 ${MB(mEnd.js)}MB · 贴图 ${MB(mEnd.tex)}MB`)
   await writeFile(join(t.outDir, 'perf-tower.json'), JSON.stringify(out, null, 2))
 }

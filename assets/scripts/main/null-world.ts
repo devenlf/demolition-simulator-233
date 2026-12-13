@@ -63,8 +63,8 @@ export class NullWorld implements GameWorld {
     const nh = h as NullHandle
     if (nh) nh.render = { castShadows, drawDistance }
   }
-  /** （爬塔 M3）格子楼的投影 / 绘制距离：记一笔，按墙存（测试看本层 / 别的地块） */
-  readonly wallRender = new Map<Wall, { castShadows: boolean; drawDistance: number }>()
+  /** （爬塔 M3）格子楼的投影 / 绘制距离：记一笔，按墙存（测试看本层 / 别的地块；WeakMap：不拖住已经扔掉的墙） */
+  readonly wallRender = new WeakMap<Wall, { castShadows: boolean; drawDistance: number }>()
   setWallRender(w: Wall, castShadows: boolean, drawDistance: number): void {
     this.note('setWallRender')
     this.wallRender.set(w, { castShadows, drawDistance })

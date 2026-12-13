@@ -307,6 +307,12 @@ let parkSlots = null
   assert.equal(g.tower.nextVisible, false)
   assert.equal(g.beaconPos, null, '光柱收起')
   assert.ok(g.inTowerRegion(g.towerPlotRegion(42), 10), '传到第 42 块')
+  // 233 版省内存（District.leanFreeze）：直达时冻结的别的地块的楼，没拆过的退回代理、拆空的不留外观，只有拆了一部分的留冻结外观
+  assert.equal(district.leanFreeze, true)
+  const fr = district.slots().filter(s => s.state === 'frozen')
+  assert.ok(fr.every(s => (s.destroyed && s.destroyed.length > 0)), '冻结的都是拆过的')
+  assert.ok(fr.filter(s => s.emptyDone).every(s => s.frozenNode == null), '拆空的不留冻结外观')
+  assert.ok(fr.some(s => s.emptyDone), '第 41 块拆空的楼冻结了（emptyDone）')
   const tl2 = Contract.timeLeft
   run(1)
   assert.ok(Contract.timeLeft < tl2, '到了开始计时')
