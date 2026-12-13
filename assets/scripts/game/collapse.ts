@@ -233,6 +233,27 @@ export class CollapseSystem {
     return out
   }
 
+  /**
+   * 切层 / 退塔清场前，把还在排队 / 下落 / 倾倒的块按材质价值结算（爬塔碎渣即时折现，清掉会丢钱）≈ 原版 2bf27d7 Collapse.FlushPendingCoins；
+   * 返回合计价值（payFn 拿到的是原始小数，由 Tower.settleDeferredCoins 取整入账）
+   */
+  flushPendingCoins(payFn?: ((amount: number) => void) | null): number {
+    if (this.pending.length === 0 && this.chunks.length === 0 && this.topples.length === 0) return 0
+    let total = 0
+    const sum = (cells: WallCellRef[], mul: number) => {
+      if (!cells || mul <= 0) return
+      for (const c of cells) {
+        const def = CONFIG.Materials[c.mat]
+        if (def && def.value) total += def.value * mul
+      }
+    }
+    for (const p of this.pending) sum(p.cells, (p.valueMul ?? 1) * (p.wall ? p.wall.vol : 1) * (p.wall ? (p.wall.incomeMul || 1) : 1))
+    for (const ch of this.chunks) sum(ch.cells, ch.valueMul || 0)
+    for (const tb of this.topples) sum(tb.cells, tb.valueMul || 0)
+    if (total > 0 && payFn) payFn(total)
+    return total
+  }
+
   /** 正在掉的 + 排队的整块数 ≈ Collapse.Count */
   count(): number {
     return this.chunks.length + this.pending.length
@@ -329,7 +350,7 @@ export class CollapseSystem {
         for (const c of list) loose.push(c)
       }
     }
-    this.flushPending(0.004)
+    if (!this.debris.onTowerSpawn) this.flushPending(0.004) // 原版 2bf27d7：爬塔里排队的整块交给每帧预算建
     if (loose.length > 0) this.debris.collapse(wall, loose, valueMul)
     if (shake) {
       this.sfx('rubble_fall', { gain: 0.45, minGap: 0.2 })
@@ -354,7 +375,8 @@ export class CollapseSystem {
     const wall = ch.wall
     const cells = ch.cells
     const n = cells.length
-    const group = n >= 6 ? 3 : 1
+    let group = n >= 6 ? 3 : 1
+    if (D.onTowerSpawn && Math.ceil(n / group) > 16) group = Math.ceil(n / 16) // 原版 2bf27d7：爬塔直转金币，碎屑最多 16 块
     const C = wall.cell, vol = wall.vol, sz = Math.min(wall.cs, 2)
     let i = 0
     while (i < n) {

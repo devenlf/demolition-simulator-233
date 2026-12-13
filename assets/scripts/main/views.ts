@@ -27,6 +27,8 @@ import { State } from '../game/state'
 import { Training, type TrainCard } from '../game/training'
 import { Upkeep } from '../game/upkeep'
 import { Prefs } from './prefs'
+import { Tower } from '../game/tower/tower'
+import { homeTowerSub, towerToolbarIds, towerToolbarView } from './tower-views'
 
 // ============================================================================ 常量（原版界面里写死的）
 /** 版本号（≈ Settings.lua 第 20 行 Settings.VERSION；233 版从 1.0.0 起，和 package.json 的 version 保持一致） */
@@ -134,6 +136,7 @@ function stateView(): StateView {
  * allowBlast 不给 = Flow.blastAllowed()（≈ main.lua 第 541 行 blastAllowed，第 2794 行传进 Hud.Update）。
  */
 export function toolbarIds(allowBlast: boolean = Flow.blastAllowed()): string[] {
+  if (Tower.active()) return towerToolbarIds(allowBlast) // 原版 2bf27d7 Hud.ToolbarIds 爬塔分支
   const out: string[] = []
   const seen: Record<string, boolean> = {}
   for (const id of Run.toolIds()) {
@@ -159,6 +162,7 @@ export function toolbarIds(allowBlast: boolean = Flow.blastAllowed()): string[] 
  * coins / allowBlast 不给就读 State.coins / Flow.blastAllowed()。
  */
 export function toolbarView(curTool: string, coins: number = State.coins, allowBlast: boolean = Flow.blastAllowed()): ToolSlotView[] {
+  if (Tower.active()) return towerToolbarView(curTool, allowBlast)
   const out: ToolSlotView[] = []
   for (const id of toolbarIds(allowBlast)) {
     const def = State.toolDef(id)
@@ -317,10 +321,11 @@ export interface HintScene {
 
 /** 底部提示条（HudView.hint）≈ main.lua 底部提示；没有返回 undefined。文案照原版 bbb1d77（≤10 字） */
 export function hudHint(s: HintScene = {}): string | undefined {
-  if (State.bagFull()) return '袋满了，去粉碎机'
+  const towerOn = Tower.active() // 原版 2bf27d7：爬塔没有渣土袋、不出新手提示
+  if (!towerOn && State.bagFull()) return '袋满了，去粉碎机'
   if (s.inRange && State.bag.count > 0) return '倒料中…'
   if (s.stunned) return '眼冒金星……'
-  if (Flow.firstHintActive()) return Flow.FIRST_HINT
+  if (!towerOn && Flow.firstHintActive()) return Flow.FIRST_HINT
   if (s.blastArmed) return '快离炸点远点！'
   if (Contract.state === 'free' && !s.modal) return '自由拆，随便砸'
   return undefined
@@ -386,6 +391,7 @@ export function homeView(daily: { title: string; sub: string } | null): HomeView
     mainMode, mainSub, contractId, rank, totalStars: State.totalStars(), completed: State.completedCount(),
     trainingFresh: !State.tutorialDone, daily: daily || null, dots: { records: Records.unseenCount() > 0 },
     askTutorial: shouldAskTutorial(mainMode),
+    tower: { sub: homeTowerSub() }, // 原版 2bf27d7 第二按钮「无限爬塔」
   }
 }
 
@@ -869,6 +875,7 @@ export function recordsView(openSeq: number, rev: number, tab: 'records' | 'titl
     totals: {
       clears: Records.totalClears(), net: State.wealth(), cells: Math.floor(State.stats.cells || 0), days: Records.data.days.length,
     },
+    tower: { best: Records.towerBest(), at: Records.data.tower ? Records.data.tower.at : null },
     chapters,
     recent,
     titles,

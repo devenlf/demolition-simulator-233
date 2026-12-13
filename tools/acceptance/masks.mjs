@@ -2,6 +2,7 @@
 //   逐个打开弹窗截图，再把整个界面层临时藏掉截一张「只有 3D 画面」的基准图（同一时刻、同一机位），比较屏幕四角、四边中点
 //   8 个点的亮度：蒙层盖到的地方明显变暗（比值 < 0.9）。基准不用「首页 / 局内无弹窗」截图：首页自带左侧压暗渐变，开弹窗时首页层会藏起来，
 //   拿它当基准会把正常的蒙层算成「变亮」。
+//   爬塔（原版 2bf27d7）：首页「无限爬塔」、爬塔 HUD、整备（武器 / 技能）、通关 / 失败 / 巨锤引导 / 三选一卡、搬运中遮罩也一起查。
 //   同时把最上层弹窗里所有可点的控件（.ia）量一遍：整个在屏幕里、不进 233 安全区（横屏左右 47、底 21）；
 //   出了屏幕但在可滚动的列表里的算「能滚到」，不算裁切。首页 / 局内 HUD 的按钮也查安全区。
 //   node tools/browser/run.mjs tools/acceptance/masks.mjs --gpu --size 844x390@2 --out .cache/acceptance/masks-844x390
@@ -246,6 +247,43 @@ export default async function (t) {
   await t.wait(800)
   await shot('free')
   await checkScreen('自由拆 HUD')
+
+  // ---------------------------------------------------------------- 爬塔（原版 2bf27d7）：局内 HUD、整备（武器 / 技能）、通关 / 失败 / 巨锤引导 / 三选一卡、搬运中
+  const waitFloor = n => until(t, n => {
+    const c = globalThis.__chailou
+    return c.tower.active() && c.contract.def && c.contract.def.id === 'tower_f' + n && c.contract.working() && !c.game.tower.loadingText
+  }, 90000, n)
+  await t.cb('onFreeHome')
+  await until(t, () => globalThis.__chailou.game.popups.list().includes('home'), 30000).catch(() => {})
+  await t.wait(800)
+  await shot('home-tower')
+  await checkScreen('首页（无限爬塔）')
+  await t.cb('onHomeTower')
+  await waitFloor(1)
+  await t.wait(1500)
+  await shot('tower-play')
+  await checkScreen('爬塔 HUD')
+  const closeTower = () => t.ev(() => { const c = globalThis.__chailou; c.towerCards.closeAll(); c.game.tower.prepOpen = false })
+  await check('towerWin', () => t.ev(() => globalThis.__chailou.towerWin()), closeTower)
+  await check('towerPrep', () => t.ev(() => globalThis.__chailou.tower.openPrep()), null)
+  await check('towerSkills', () => t.cb('onTowerPrepTab', 'skills'), () => t.cb('onTowerPrepAction', 'close'))
+  await check('towerFail', async () => {
+    await t.ev(() => globalThis.__chailou.towerStart(2))
+    await waitFloor(2)
+    await t.ev(() => { globalThis.__chailou.towerSetConsecFails(1); globalThis.__chailou.towerFail() })
+  }, closeTower)
+  await check('towerStarter', async () => {
+    await t.ev(() => { const c = globalThis.__chailou; c.towerSave.data.starter = 0; c.tower.requestStartFloor(4) })
+  }, () => t.cb('onTowerCard', 'starterGo'))
+  await check('towerBuff', async () => {
+    await t.ev(() => globalThis.__chailou.towerStart(5))
+    await waitFloor(5)
+    await t.ev(() => globalThis.__chailou.towerWin())
+    await t.wait(300)
+    await t.cb('onTowerCard', 'winBuff')
+  }, closeTower)
+  await check('towerLoading', () => t.ev(() => { globalThis.__chailou.game.tower.loadingText = '搬运中…' }),
+    () => t.ev(() => { globalThis.__chailou.game.tower.loadingText = null }))
 
   await writeFile(join(t.outDir, `${tag}-report.json`), JSON.stringify(report, null, 2))
   console.log(`== ${tag}：${report.popups.length} 个弹窗，${bad ? bad + ' 处有问题' : '全部铺满、按钮完整'}`)

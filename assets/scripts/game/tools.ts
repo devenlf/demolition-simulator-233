@@ -14,6 +14,11 @@ export const VIEW_FIT: Record<string, { base: number; maxZ: number }> = {
   excavator: { base: 0.088, maxZ: 3.60 }, longarm: { base: 0.062, maxZ: 5.60 }, ball: { base: 0.082, maxZ: 4.40 },
 }
 
+/** 爬塔破城巨锤 M1 借大锤的模型，视野缩放也借大锤的（原版 VIEW_FIT.tower_hammer = 0.24 / 2.10 配它自己的大模型，M2 换上） */
+function fitOf(id: string): { base: number; maxZ: number } | undefined {
+  return VIEW_FIT[id] ?? (id === 'tower_hammer' ? VIEW_FIT.sledge : undefined)
+}
+
 type Pose6 = [number, number, number, number, number, number]
 /** 姿态：{ 位置 x,y,z, 旋转 pitch,yaw,roll }（相机局部坐标，未乘微缩前）— 原版 Tools.lua POSES 照抄 */
 export const POSES: Record<string, { idle: Pose6; windup: Pose6; strike: Pose6 }> = {
@@ -70,6 +75,11 @@ export class Tools {
   readonly pose: ViewPose = { x: 0, y: 0, z: 0, pitch: 0, yaw: 0, roll: 0, scale: 0.3, spin: 0, rotor: 0, midRotor: 0, jaw: 14, arm: 0, boom: 0, pendulum: 0 }
   /** 抖动用的随机数（测试可换成固定序列） */
   rand: () => number = Math.random
+  /**
+   * 工具定义从哪查（默认合同工具表 Config.Tools）。爬塔要能拿破城巨锤 / 超级武器（≈ 原版 Tools.lua toolDef = State.ToolDef），
+   * 主循环设成 State.toolDef。爬塔武器没有自己的姿态 / 视野缩放时借大锤的（破城巨锤的模型和手感是 M2）
+   */
+  defResolver: ((id: string) => any) | null = null
 
   constructor(private onImpact: (tool: any, charge: number) => void, private onSwing: (tool: any) => void) {}
 
@@ -79,7 +89,7 @@ export class Tools {
   }
 
   equip(id: string) {
-    const def = CONFIG.Tools.find((t: any) => t.id === id)
+    const def = this.defResolver ? this.defResolver(id) : CONFIG.Tools.find((t: any) => t.id === id)
     if (!def) return
     if (this.cur && this.cur.id === id) return
     this.cur = def
@@ -88,7 +98,7 @@ export class Tools {
     this.switchT = 0
     this.charge = 0
     this.t = 0
-    this.viewScale = VIEW_FIT[id]?.base ?? 0.30
+    this.viewScale = fitOf(id)?.base ?? 0.30
     this.pose.scale = this.viewScale
   }
   setHidden(h: boolean) { this.hidden = !!h }
@@ -102,7 +112,7 @@ export class Tools {
 
   /** 统一防穿模：贴墙时再平滑缩小，保证模型最远端在墙前 */
   private updateAntiClip(dt: number) {
-    const fit = VIEW_FIT[this.cur.id] ?? { base: 0.30, maxZ: 1.0 }
+    const fit = fitOf(this.cur.id) ?? { base: 0.30, maxZ: 1.0 }
     let want = fit.base
     const safeMax = Math.max(0.055, this.wallClearance * 0.80)
     if (fit.maxZ * want > safeMax) want = Math.max(0.042, safeMax / fit.maxZ)
@@ -134,7 +144,7 @@ export class Tools {
     const cur = this.cur
     if (!cur) return
     this.updateAntiClip(dt)
-    const poses = POSES[cur.id]
+    const poses = POSES[cur.id] || POSES.sledge
     this.cooldown = Math.max(0, this.cooldown - dt)
     this.idleT += dt
     const swayX = Math.sin(bobPhase) * 0.012 * bob

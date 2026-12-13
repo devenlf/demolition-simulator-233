@@ -157,20 +157,47 @@ export function countsFor(vol: number, theme: string, no: number, r: () => numbe
 
 export interface CrateReward { coins: number; buff?: string; seconds: number }
 
-/** 开一个箱子掷出来的东西 */
-export function rollReward(t: string, r: () => number, ctx: { bpay: number; pay: number; cash: boolean }): CrateReward {
+/** 爬塔「宝箱运气」技能：主楼多摆木箱 ceil(lv/2)、工具箱 floor(lv/2)（原版 2bf27d7 Crates.ApplyLuck） */
+export function applyLuck(wood: number, tb: number, luckLv: number): [number, number] {
+  const lv = Math.max(0, Math.floor(luckLv || 0))
+  if (lv <= 0) return [wood, tb]
+  return [wood + Math.ceil(lv / 2), tb + Math.floor(lv / 2)]
+}
+
+/**
+ * 开一个箱子掷出来的东西。原版 2bf27d7 加了爬塔两项（合同模式不传 = 和原来一样）：
+ * luckLv 宝箱运气（木箱出金币概率每级 −5%、好道具权重每级 +5%、保险柜出道具 +5%）；tower 爬塔里不出 double / crit / magnet / free 四种道具
+ */
+export function rollReward(t: string, r: () => number, ctx: { bpay: number; pay: number; cash: boolean; luckLv?: number; tower?: boolean }): CrateReward {
   const out: CrateReward = { coins: 0, buff: undefined, seconds: 0 }
+  const luckLv = Math.max(0, Math.floor(ctx.luckLv || 0))
+  const pickPool = (pool: [string, number][]): string => {
+    if (luckLv <= 0 && !ctx.tower) return pickWeighted(pool, r)
+    let list: [string, number][] = []
+    const good: Record<string, boolean> = { power: true, speed: true, noload: true, hourglass: true }
+    for (const e of pool) {
+      const id = e[0]
+      let w = e[1]
+      if (!(ctx.tower && (id === 'double' || id === 'crit' || id === 'magnet' || id === 'free'))) {
+        if (luckLv > 0 && good[id]) w = w * (1.0 + 0.05 * luckLv)
+        list.push([id, w])
+      }
+    }
+    if (list.length === 0) list = pool
+    return pickWeighted(list, r)
+  }
   if (t === 'wood') {
     const u = r()
-    if (u < 0.7 && ctx.cash) {
+    const coinCut = Math.max(0.15, 0.70 - 0.05 * luckLv)
+    if (u < coinCut && ctx.cash) {
       out.coins = Math.max(1, Math.floor(ctx.bpay * (0.005 + 0.005 * r()) + 0.5))
     } else {
       // 30% 短道具；这单不给现金时，本来出金币的也换成短道具
-      out.buff = pickWeighted(POOL_WOOD, r)
+      out.buff = pickPool(POOL_WOOD)
       out.seconds = WOOD_SEC
     }
   } else if (t === 'toolbox') {
-    out.buff = pickWeighted(POOL_BIG, r)
+    out.buff = pickPool(POOL_BIG)
     out.seconds = (Buffs.def(out.buff) || { base: 30 }).base
     const u = r()
     if (ctx.cash) out.coins = Math.max(1, Math.floor(ctx.bpay * (0.002 + 0.002 * u) + 0.5))
@@ -178,8 +205,9 @@ export function rollReward(t: string, r: () => number, ctx: { bpay: number; pay:
     const u = r()
     if (ctx.cash) out.coins = Math.max(1, Math.floor(ctx.pay * (0.05 + 0.03 * u) + 0.5))
     const b = r()
-    if (b < 0.5 || !ctx.cash) {
-      out.buff = pickWeighted(POOL_BIG, r)
+    const itemProb = Math.min(1.0, 0.50 + 0.05 * luckLv)
+    if (b < itemProb || !ctx.cash) {
+      out.buff = pickPool(POOL_BIG)
       out.seconds = (Buffs.def(out.buff) || { base: 30 }).base
     }
   }
@@ -493,6 +521,11 @@ export interface CratePlan {
   order: string[]
   totalVol: number
   safeSpots?: [number, number][]
+  /** 爬塔层（原版 2bf27d7）：钱进塔钱包、统计进塔存档、不出金色箱、找不到位置时在楼前排一排 */
+  tower?: boolean
+  noGold?: boolean
+  /** 爬塔「宝箱运气」等级 */
+  luckLv?: number
 }
 
 /** 场上一个箱子（prop = 集成层的道具句柄） */
@@ -646,8 +679,12 @@ function toolName(id: string): string {
 
 function giveCoins(amount: number, pos: Vec3 | null, label: string) {
   if (amount <= 0) return
-  State.addCoins(amount)
-  Contract.onEarned(amount)
+  if (plan_ && plan_.tower && Crates.onTowerCoins) {
+    Crates.onTowerCoins(amount) // 原版 2bf27d7：爬塔层的开箱金币进塔钱包
+  } else {
+    State.addCoins(amount)
+    Contract.onEarned(amount)
+  }
   hooks.pulseCoins()
   hooks.float(pos, `${label} +${formatNum(amount)}`, 'gold', 24)
   hooks.sfx('coin_ding', { minGap: 0.05 })
@@ -892,7 +929,17 @@ function placeBuilding(b: CrateBuilding, grid: SpotGrid, hasStairs: boolean, _is
   const want = wantsFor(b, plan, hasStairs)
   // 原版 4b7df89：大地块的主楼也摆家具了，一样避开道具（原来只有街边单避开：avoidProps = slot == nil）
   const spots = findSpots(grid, r, want, { region: b.region, avoidProps: true })
-  spots.forEach((sp, i) => {
+  spots.forEach((sp0, i) => {
+    let sp = sp0
+    if (!sp && plan.tower) {
+      // 原版 2bf27d7：爬塔层楼里找不到位置（宝箱楼 +3 / 黄金屋 +5）就在楼前马路上排一排，奖励一个都不能少
+      const cols = Math.max(2, Math.floor((grid.nx * grid.cell - 1.2) / 1.2))
+      const col = i % cols, row = Math.floor(i / cols)
+      const lx = grid.ox + 0.8 + col * 1.15
+      const lz = grid.oz - 1.1 - row * 1.15
+      const ly = Crates.ui.ground ? Crates.ui.ground(lx, lz, grid.oy + 0.2) : grid.oy
+      sp = { x: lx, y: ly, z: lz, yaw: ((i + 1) * 47) % 360 } as CrateSpot
+    }
     if (!sp) return
     const key = b.key + ':' + (i + 1)
     if (!opened_[key]) spawnCrate(want[i].type, sp, key, b)
@@ -908,6 +955,10 @@ export const Crates = {
 
   /** 开箱掷骰（测试换成固定序列） */
   rand: Math.random as () => number,
+  /** 爬塔层（原版 2bf27d7 Crates.onTowerCoins / onTowerStat）：开箱金币进塔钱包、开箱统计进塔存档；集成层进塔时接、退塔清空 */
+  onTowerCoins: null as null | ((amount: number) => void),
+  onTowerStat: null as null | ((type: string) => void),
+  applyLuck,
   /** 测试：undefined 正常掷；false 不出；工具 id 必出这把 */
   debugGold: undefined as undefined | false | string,
   /** 捡了几个气泡（新手训练场看它） */
@@ -946,14 +997,18 @@ export const Crates = {
    */
   beginContract(def: ContractDef, ctx: {
     resuming?: boolean; saved?: any; walls?: CrateWall[]; slots?: CrateSlot[]; cash: boolean; safeSpots?: [number, number][]
+    /** 爬塔层（原版 2bf27d7）：tower / noGold 不出金色箱、cratePay 开箱金币按楼层收入算、luckLv 宝箱运气、extraSafes 黄金屋 +5、extraCrates 宝箱楼 +3 */
+    tower?: boolean; noGold?: boolean; luckLv?: number; cratePay?: number; extraSafes?: number; extraCrates?: number
   }) {
     Crates.endContract()
     const saved = ctx.resuming && ctx.saved && typeof ctx.saved === 'object' && ctx.saved.contract === def.id ? ctx.saved : null
     const no = def.no ?? 1 // Lua 的 or：训练场 no = 0 照样是 0
     const plan: CratePlan = {
-      id: def.id, no, pay: def.pay || 0, cash: ctx.cash, gold: undefined, goldProb: 0.0, goldB: undefined,
+      id: def.id, no, pay: (typeof ctx.cratePay === 'number' ? ctx.cratePay : def.pay) || 0, cash: ctx.cash, gold: undefined, goldProb: 0.0, goldB: undefined,
       rolled: false, buildings: {}, order: [], totalVol: 0, safeSpots: ctx.safeSpots,
     }
+    if (ctx.tower) { plan.tower = true; plan.luckLv = Math.max(0, Math.floor(ctx.luckLv || 0)) }
+    if (ctx.noGold) plan.noGold = true
     if (saved) plan.cash = saved.cash === true
     const list: CrateBuilding[] = []
     if (ctx.walls) {
@@ -1005,6 +1060,7 @@ export const Crates = {
     if (mains.length === 0) mains = list.slice()
     mains.sort((a, b) => (a.vol !== b.vol ? b.vol - a.vol : a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
     if (mains.length > 0) {
+      if ((plan.luckLv || 0) > 0) [mains[0].wood, mains[0].toolbox] = applyLuck(mains[0].wood, mains[0].toolbox, plan.luckLv!)
       let nSafe = 1 + (pr() < (def.level ? 0.6 : 0.35) ? 1 : 0)
       if (plan.safeSpots && plan.safeSpots.length > 0) {
         // 小卖部原来的两个保险箱（楼体材质）并成保险柜，摆在原位置
@@ -1017,13 +1073,22 @@ export const Crates = {
           b.safes += 1
         }
       }
+      // 原版 2bf27d7：黄金屋 +5 保险柜、宝箱楼词缀 +3 箱（每 3 个里 1 个工具箱）
+      const extraSafes = Math.max(0, Math.floor(ctx.extraSafes || 0))
+      for (let k = 1; k <= extraSafes; k++) mains[(k - 1) % mains.length].safes += 1
+      const extraCrates = Math.max(0, Math.floor(ctx.extraCrates || 0))
+      for (let k = 1; k <= extraCrates; k++) {
+        const b = mains[(k - 1) % mains.length]
+        if (k % 3 === 1) b.toolbox += 1
+        else b.wood += 1
+      }
     }
     // 金色箱
     if (saved) {
       plan.gold = typeof saved.gold === 'string' && State.toolDef(saved.gold) ? saved.gold : undefined
       plan.rolled = saved.rolled === true
       plan.goldProb = typeof saved.goldProb === 'number' ? saved.goldProb : 0
-    } else if (no >= GOLD_FROM) {
+    } else if (no >= GOLD_FROM && !plan.tower && !plan.noGold) {
       const cands = goldCandidates()
       if (cands.length > 0) {
         plan.rolled = true
@@ -1089,7 +1154,7 @@ export const Crates = {
   onBegin() {
     const plan = plan_
     if (!plan) return
-    if (plan.rolled && !plan.counted) {
+    if (plan.rolled && !plan.counted && !plan.tower && !plan.noGold) {
       plan.counted = true
       if (plan.gold) State.crates.miss = 0
       else State.crates.miss = (State.crates.miss || 0) + 1
@@ -1110,9 +1175,13 @@ export const Crates = {
     opened_[c.key] = true
     Crates.ui.dropFx(c)
     const T = CRATE_TYPES[c.type]
-    State.stats.crates = (State.stats.crates || 0) + 1
-    if (c.type === 'safe') State.stats.safes = (State.stats.safes || 0) + 1
-    Records.noteCrate(c.type)
+    if (plan_ && plan_.tower && Crates.onTowerStat) {
+      Crates.onTowerStat(c.type) // 原版 2bf27d7：爬塔层开箱只记进塔统计，不碰合同统计 / 成绩
+    } else {
+      State.stats.crates = (State.stats.crates || 0) + 1
+      if (c.type === 'safe') State.stats.safes = (State.stats.safes || 0) + 1
+      Records.noteCrate(c.type)
+    }
     AdService.logEvent('crate_open', { type: c.type, contract: contractId() })
     const cx = (box.minx + box.maxx) * 0.5, cz = (box.minz + box.maxz) * 0.5
     let floorY = box.miny
@@ -1129,7 +1198,9 @@ export const Crates = {
       hooks.trauma(0.2)
       return
     }
-    const reward = rollReward(c.type, () => Crates.rand(), { bpay: c.bpay, pay: plan ? plan.pay : 0, cash: plan !== null && plan.cash })
+    const reward = rollReward(c.type, () => Crates.rand(), {
+      bpay: c.bpay, pay: plan ? plan.pay : 0, cash: plan !== null && plan.cash, luckLv: plan ? plan.luckLv || 0 : 0, tower: !!(plan && plan.tower),
+    })
     if (reward.coins > 0) giveCoins(reward.coins, pos, T.label)
     let bubble: CrateBubble | null = null
     if (reward.buff) bubble = Crates.spawnBubble('buff', cx, floorY + 0.85, cz, { buff: reward.buff, seconds: reward.seconds })
@@ -1340,7 +1411,7 @@ export const Crates = {
     const got = Buffs.add(id, b.seconds, b.ad)
     const d = Buffs.def(id)
     if (!d) return
-    Records.noteBuff(id)
+    if (!(plan_ && plan_.tower)) Records.noteBuff(id) // 爬塔层捡的道具不进合同成绩（称号）
     hooks.sfx('pickup_pop', { gain: 0.9 })
     hooks.sfx('coin_ding', { gain: 0.5, minGap: 0.05 })
     if (d.instant) {

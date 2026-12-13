@@ -90,6 +90,11 @@ export class DebrisSystem {
   random: () => number = Math.random
   /** 正在飞向吸口 / 玩家的碎渣块数（≈ Debris.suckCount） */
   suckCount = 0
+  /**
+   * 爬塔「碎渣生成即折现」（原版 2bf27d7 Debris.onTowerSpawn = Tower.OnDebrisSpawn）：设了就不生成可收集碎块，
+   * 只出一块小碎屑 + 回调（价值照常算），没有渣土袋 / 粉碎机；退塔时清回 null
+   */
+  onTowerSpawn: ((x: number, y: number, z: number, value: number, matKey: string, cells: number) => void) | null = null
   walls: DebrisWall[] = []
   /** 可收集碎块 */
   pieces: Particle[] = []
@@ -145,6 +150,12 @@ export class DebrisSystem {
   /** 可收集碎块 ≈ Debris.SpawnPiece；超上限时价值并入一块已存在的碎渣 */
   spawnPiece(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, value: number, matKey: string, tone: number, cells = 1): void {
     const R = this.random
+    if (this.onTowerSpawn) {
+      // 原版 2bf27d7 Debris.SpawnPiece：爬塔只出一块小碎屑，价值直接折现
+      this.spawnChip(x, y, z, vx, vy, vz, Math.max(0.05, size * 0.45), matKey, tone, false)
+      this.onTowerSpawn(x, y, z, value, matKey, cells)
+      return
+    }
     if (this.pieces.length >= CONFIG.Debris.maxPieces) {
       // 超上限：价值并入一块已存在的碎渣
       const target = this.pieces[this.randInt(1, this.pieces.length) - 1]
@@ -338,9 +349,15 @@ export class DebrisSystem {
     const n = cells.length
     if (n === 0) return
     const vol = wall.vol || 1, sz = Math.min(wall.cs || 1, 2)
-    const budget = Math.max(CONFIG.Debris.maxPieces - this.pieces.length, 0)
     let group = n >= 6 ? 3 : 1
-    if (budget > 0 && Math.ceil(n / group) > budget) group = Math.ceil(n / budget)
+    if (this.onTowerSpawn) {
+      // 原版 2bf27d7：爬塔直转金币只要上限个飞溅碎屑，避免同帧建销几百个节点（全量格价值照样精确计入）
+      const chipCap = Math.min(40, CONFIG.Debris.maxChips)
+      if (Math.ceil(n / group) > chipCap) group = Math.ceil(n / chipCap)
+    } else {
+      const budget = Math.max(CONFIG.Debris.maxPieces - this.pieces.length, 0)
+      if (budget > 0 && Math.ceil(n / group) > budget) group = Math.ceil(n / budget)
+    }
     const inc = wall.incomeMul || 1
     let i = 0
     while (i < n) {

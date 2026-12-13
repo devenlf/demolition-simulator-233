@@ -36,6 +36,7 @@ export const PAD_DEFAULT: PadLayout = {
 const VERB: Record<string, string> = {
   fist: '出拳', hammer: '砸', crowbar: '撬', sledge: '抡锤', drill: '钻',
   jackhammer: '凿', cutter: '切', excavator: '挖', dynamite: '贴炸药',
+  tower_hammer: '巨锤', // 原版 2bf27d7 爬塔破城巨锤
 }
 
 type RGBA = [number, number, number, number]

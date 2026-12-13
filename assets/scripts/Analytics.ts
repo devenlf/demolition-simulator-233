@@ -259,7 +259,8 @@ export function trackIap(stage: IapStage, source?: string, priceFen?: number) {
 }
 
 // ============================================================================ 原版 LogEvent → 百度
-const PLACEMENTS = ['crate_weapon', 'crate_boost', 'overtime', 'free_upgrade', 'upgrade_max', 'tool_free', 'free_upkeep', 'start_supply', 'tool_short']
+const PLACEMENTS = ['crate_weapon', 'crate_boost', 'overtime', 'free_upgrade', 'upgrade_max', 'tool_free', 'free_upkeep', 'start_supply', 'tool_short',
+  'tower_starter', 'tower_weapon', 'tower_revive', 'tower_free_up', 'tower_double', 'tower_overdrive', 'tower_reroll']
 const placementOf = (p: unknown) => (typeof p === 'string' && PLACEMENTS.indexOf(p) >= 0 ? p : 'other')
 
 /** 广告失败原因归类（不报原文）：cancel 关闭 / 跳过；timeout；nofill 无填充；unavailable 没通道；busy；error SDK 异常；fail 其他 */
@@ -367,6 +368,12 @@ function beginContract(id: string) {
  * | load {stage, ms?}（233 主循环补发；ms 不给 = 从页面打开算）| lifecycle / load_<stage> / web-mobile / 毫秒；home 另记 game_ready |
  * | load_error {stage}（233 主循环补发）                     | lifecycle / load_error / <stage>                               |
  * | iap_entry_view / iap_open / iap_close {source}         | iap / entry_view|open|close / <来源>                           |
+ * | tower_floor_start {floor, kind, weapon, attempt_no, …}（原版 TowerGrowth）| tower / floor_start / <层>:<kind>:<武器> / 第几次尝试  |
+ * | tower_floor_end {floor, result, revived, time_s, …}     | tower / floor_end / <层>:<win|lose|quit>[:revived] / 用时秒     |
+ * | tower_weapon_unlock {weapon, via, price, stage}         | tower / weapon_unlock / <武器>:<coin|ad>[:s<段>] / 价格         |
+ * | tower_upgrade {kind, item_id, lv, free}                 | tower / upgrade / <weapon|skill>:<id>:<paid|free> / 等级        |
+ * | tower_revive / tower_overdrive / tower_reroll {floor, …} | tower / revive|overdrive|reroll / <层>[:<frenzy|trial|kind>]   |
+ * | tower_buff_pick {buff_id, lv, rerolled}                 | tower / buff_pick / <增益>:<lv>[:reroll]                        |
  * | 其他事件名（小写字母数字下划线）                          | game / <事件名>                                                |
  * run_id（训练轮次 ID）、progress（任务卡那行中文进度）、中文节点名不上报。
  */
@@ -519,6 +526,35 @@ export function logGameEvent(event: string, params: Record<string, unknown> = {}
         return
       case 'training_done':
         trackEvent('training', 'done', `skipped_${Math.max(0, int(p.skipped) ?? 0)}`, int(p.subsidy))
+        return
+      // ------------------------------------------------------------ 爬塔（原版 TowerGrowth；标签只放层号 / 结果 / 武器 / 增益 id）
+      case 'tower_floor_start':
+        trackEvent('tower', 'floor_start', `${Math.max(1, int(p.floor) ?? 1)}:${clean(p.kind, 12)}:${clean(p.weapon, 20)}`, int(p.attempt_no))
+        return
+      case 'tower_floor_end': {
+        const res = ['win', 'lose', 'quit'].indexOf(String(p.result)) >= 0 ? String(p.result) : 'other'
+        trackEvent('tower', 'floor_end', `${Math.max(1, int(p.floor) ?? 1)}:${res}${p.revived === true ? ':revived' : ''}`, int(p.time_s))
+        return
+      }
+      case 'tower_weapon_unlock': {
+        const st = int(p.stage) ?? 0
+        trackEvent('tower', 'weapon_unlock', `${clean(p.weapon, 20)}:${p.via === 'ad' ? 'ad' : 'coin'}${st > 0 ? ':s' + st : ''}`, int(p.price))
+        return
+      }
+      case 'tower_upgrade':
+        trackEvent('tower', 'upgrade', `${p.kind === 'skill' ? 'skill' : 'weapon'}:${clean(p.item_id, 20)}:${p.free === true ? 'free' : 'paid'}`, int(p.lv))
+        return
+      case 'tower_revive':
+        trackEvent('tower', 'revive', String(Math.max(1, int(p.floor) ?? 1)))
+        return
+      case 'tower_overdrive':
+        trackEvent('tower', 'overdrive', `${Math.max(1, int(p.floor) ?? 1)}:${p.choice === 'trial' ? 'trial' : 'frenzy'}`)
+        return
+      case 'tower_reroll':
+        trackEvent('tower', 'reroll', `${Math.max(1, int(p.floor) ?? 1)}:${clean(p.kind, 12)}`)
+        return
+      case 'tower_buff_pick':
+        trackEvent('tower', 'buff_pick', `${clean(p.buff_id, 20)}:${Math.max(1, int(p.lv) ?? 1)}${p.rerolled === true ? ':reroll' : ''}`)
         return
       // ------------------------------------------------------------ 界面 / 加载 / 内购入口
       case 'home_click':

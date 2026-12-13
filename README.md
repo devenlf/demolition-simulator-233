@@ -11,7 +11,8 @@ TapTap Maker 原版（`../TapTap/maker工程`，UrhoX + Lua，只读）在 Cocos
 | `assets/scripts/Boot.ts` | Cocos 组件入口：平台层 → 加载页 → 资源 → 3D 场景 → 主循环 → 首页；低内存（渲染 ≤1.5 倍设备像素）与出错兜底 |
 | `assets/scripts/game/` | 纯逻辑（不 import `cc`，node 里能测）：格子墙、城市包、生成楼、大地块、合同、每单经济、开箱、训练场、成绩称号、中途存档、激励视频规则（`ads.ts`） |
 | `assets/scripts/game/data/` | 从原版 Lua 导出的数据表（`npm run export-lua`），不手抄 |
-| `assets/scripts/main/` | 主循环（≈ 原版 `main.lua`）：`game.ts`、弹窗、界面拼装 `ui-glue.ts` / `views.ts`、偏好 |
+| `assets/scripts/main/` | 主循环（≈ 原版 `main.lua`）：`game.ts`、弹窗、界面拼装 `ui-glue.ts` / `views.ts`、偏好；爬塔接线 `tower-glue.ts` / `tower-views.ts` |
+| `assets/scripts/game/tower/` | 爬塔「拆遍全城」纯逻辑（M0，和原版 2bf27d7 对拍）；方案和进度见 `docs/port/TOWER-PLAN.md` |
 | `assets/scripts/render/` | 3D 渲染（`World.ts` 实现 `world-api.ts`）：墙体分块网格、碎渣、塌落、模型、灯光雾 |
 | `assets/scripts/ui/` | 界面（DOM）：`DomUi.ts` 总入口（含 233 安全区）、HUD、首页、合同书 / 验收单、各面板、触控面板、`FatalScreen.ts` 出错兜底 |
 | `assets/scripts/Ads.ts` `Iap.ts` `Analytics.ts` `PlatformGlue.ts` | 233 平台层：激励视频、永久免广告卡、百度统计、存储 / 前后台 / 震动 |
@@ -48,15 +49,16 @@ node tools/acceptance/preview233.mjs       # 预览页里跑 10 个参考机型�
 
 | 脚本 | 验收项 | 内容 |
 |---|---|---|
-| `scenarios/ads.mjs` | D1 | 看完发奖、连点只拉起一次、播放中静音、关闭 / 跳过 / 失败不发奖不扣次数、1.5 秒宽限、同时只放一个 |
-| `scenarios/ads.mjs --ad none` | D1 | 不支持激励视频：9 个点位和「看视频」字样全不出，金色箱直接给替代奖励 |
+| `scenarios/ads.mjs` | D1 | 看完发奖、连点只拉起一次、播放中静音、关闭 / 跳过 / 失败不发奖不扣次数、1.5 秒宽限、同时只放一个；爬塔 7 个点位零合同也能看、免广告卡不管、失败卡「看视频续 30 秒」 |
+| `scenarios/ads.mjs --ad none` | D1 | 不支持激励视频：16 个点位和「看视频」字样全不出，金色箱直接给替代奖励；爬塔通关 / 失败卡、整备没有看视频字样，巨锤引导卡不弹 |
 | `scenarios/persist.mjs` | A3 | 切后台马上存中途存档 → 后台被杀 → 重开「继续施工」进度一致 |
 | `scenarios/fatal.mjs` | E4 | 单帧出错只记日志；持续出错 / WebGL 丢失 / 启动内存不够弹「重新加载」、上报、能恢复 |
 | `scenarios/analytics.mjs` | D4 D5 A4 | 百度上报齐全且无隐私字段；0 外网请求；界面无 TapTap 专有内容 |
 | `scenarios/perf.mjs` | E1 E2 E3 | 启动耗时；首页、第 1 单、#80、#77 的贴图显存、JS 堆、帧率 |
-| `../acceptance/masks.mjs` | C1 C3 C4 | 17 个弹窗（含待领列表、「获取工具」）蒙层铺满整屏、按钮不出屏不被裁不进安全区；首页 / 局内 HUD / 带「待领」的 HUD / 自由拆 HUD 的按钮也查安全区（跑 844×390 / 568×320 / 1024×768，`--out .cache/acceptance/masks-<尺寸>`） |
+| `../acceptance/masks.mjs` | C1 C3 C4 | 17 个弹窗（含待领列表、「获取工具」）+ 爬塔 7 个弹层（通关 / 整备武器 / 技能 / 失败 / 巨锤引导 / 三选一 / 搬运中）蒙层铺满整屏、按钮不出屏不被裁不进安全区；首页 / 局内 HUD / 带「待领」的 HUD / 自由拆 HUD / 爬塔 HUD 的按钮也查安全区（跑 844×390 / 568×320 / 1024×768，`--out .cache/acceptance/masks-<尺寸>`） |
 
-其他：`tools/browser/play.mjs`（自动试玩一圈截图）、`tools/browser/sync127-shots.mjs`（同步原版 2bf27d7 合同模式部分的验收截图，run.mjs 外壳）、`tools/browser/smoke.mjs`（冒烟测速）、`tools/render-preview/`（渲染对照原版截图）、
+其他：`tools/browser/play.mjs`（自动试玩一圈截图）、`tools/browser/sync127-shots.mjs`（同步原版 2bf27d7 合同模式部分的验收截图，run.mjs 外壳）、
+`tools/browser/tower-shots.mjs`（爬塔 M1 验收截图 18 张：首页入口、第 1 层、通关 / 失败 / 引导 / 三选一卡、整备、第 9 / 20 层、搬运中、成绩页，对照 `资料/超武与首页入口-截图`、`资料/爬塔验收/M1截图`）、`tools/browser/smoke.mjs`（冒烟测速）、`tools/render-preview/`（渲染对照原版截图）、
 `tools/ui-preview/`（界面预览自检）、`tools/parity/`（原版 Lua 对拍）。
 
 端口段：拆楼 18500–18599（play 18501/18502，场景测试 18520，233 预览 18591，渲染预览 18601+）。
@@ -81,6 +83,10 @@ node tools/acceptance/preview233.mjs       # 预览页里跑 10 个参考机型�
 | 低内存：手机渲染 ≤1.5 倍设备像素（并每帧校正画布和渲染窗口一致）、城市包贴图集 512、出错兜底「重新加载」 | 迁移验收 P4（包塘曾因低端机进不去被拒） | `Boot.ts`、`ui/FatalScreen.ts`、`assets/resources/textures` |
 | 产物转译到 Chrome 80 / Safari 15，CSS 不用 flex gap / inset / aspect-ratio | 233 兼容基线 | `tools/build.mjs`、`ui/style.ts`、`tools/compat-check.mjs` |
 | 中途存档里大地块已拆格子编码整体 +1 | TS 下标 0 基（原版 1 基） | `main/game.ts` |
+| 爬塔 cl_tower 云排行榜 → 本机成绩「爬塔最高层」（称号名单待用户过目） | 233 没有排行榜接口（用户 2026-12-13 定） | `game/records.ts`、`ui/records.ts` |
+| 爬塔 7 个激励视频点位并进同一张点位表：豁免新手保护、免广告卡不管；不支持激励视频时爬塔看视频按钮和巨锤引导卡都不出 | 用户 2026-12-13 定 | `game/ads.ts`、`main/tower-views.ts`、`main/tower-glue.ts` |
+| 爬塔存档只存本机（键 `chailou233.v1.tower`）；切后台把还在塌的碎块折进钱包再落盘，关页面才 Tower.onStop；楼型数据按需读，读的时候「搬运中…」 | 233 没有云存档；H5 随时可能被切走 | `main/ui-glue.ts`（wireRules）、`main/game.ts` |
+| TowerGrowth 埋点上报百度（tower 分类，只报层号 / 结果 / 武器 / 增益 id） | 233 只有百度统计 | `game/tower/tower-growth.ts`、`Analytics.ts` |
 
 原版没有内购、文字输入（不需要敏感词）、社群 / QQ 群 / 评论引导、兑换码、外链；多语言只有中文。
 

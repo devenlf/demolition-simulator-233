@@ -66,9 +66,24 @@ assets/scripts/
 | P4 | 第三至五章 60 单：生成器、大地块、按栋激活、连廊 / 分段起爆 / 夜班等特殊单 | |
 | P5 | 233 平台：激励视频 7 点位、存档（本机）、成绩（按决定）、百度统计、安全区、低内存 | 代码与本地验收完成（port/plat，见第 7 节）；百度站点 ID、appKey / cpId 待填，真机待验 |
 | P6 | 对照验收（截图、对拍、全单通关脚本）、打包、预览、提交预览给用户确认 | 打包 / 233 预览 / 界面验收脚本已有（port/plat）；原版画面对照、提交预览未做 |
-| P7 | 爬塔「拆遍全城」（原版 1.0.23 起，基线 2bf27d7）：方案 `docs/port/TOWER-PLAN.md`，按原版 M1 → M5 分阶段 | M0（数据 + 纯逻辑 + Wall 字段 + 方案）完成（port/tower）；主循环 / 界面 / 渲染等合同补齐、画面升级合并后接 |
+| P7 | 爬塔「拆遍全城」（原版 1.0.23 起，基线 2bf27d7）：方案 `docs/port/TOWER-PLAN.md`，按原版 M1 → M5 分阶段 | M0（数据 + 纯逻辑 + Wall 字段 + 方案）完成（port/tower）；**M1 骨架完成（port/tower-m1）**：首页进塔、1–20 层、整备 / 四张卡 / 顶栏 / 右上方块 / 搬运中、7 个广告位、塔存档 / 钱包、爬塔最高层成绩；M2（巨锤模型手感 / 超武面板 / 武器升级手感）起等画面升级合并后接 |
 
 ## 4. 进度记录
+
+- 2026-12-13（port/tower-m1，从 master 47b5ba9）：**爬塔 M1 骨架**（TOWER-PLAN §8 M1 行；原版 2bf27d7）。逐项：
+  · 规则层（一）：game/ads.ts 并进原版 TOWER_PLACEMENTS 7 个点位（tower: true，豁免合同新手保护，免广告卡不管——用户 12-13 定；State.adKeys 带上）；
+    Ads.ts / Analytics.ts 点位白名单 + TowerGrowth 8 个事件 → 百度 tower 分类；State.towerProvider（toolBoost / damageMul / speedMul / toolCdMul / ultBoost / toolDef 爬塔那一半）；
+    Debris.onTowerSpawn（碎渣即时折现）、Collapse.flushPendingCoins / 爬塔碎屑上限；Crates 爬塔层（不出金色箱、开箱金币按楼层收入、宝箱运气、黄金屋 +5 / 宝箱楼 +3、
+    开箱金币和统计进塔存档）；Flow 爬塔免耗材 / 炸药费、统计 / 现金走塔存档和塔钱包、不查合同成就；Records 爬塔最高层（cl_tower 云排行榜 → 本机成绩，称号名单待用户过目、这一版不加）。
+  · 主循环（二）：新 main/tower-glue.ts（≈ Start() 读档 / provider + Tower.Init 15 个回调 + 广告 / 搬运中 / 清提示 / 成绩接线）；game.ts loadTowerFloor（≈ onLoadFloor 街边单）、
+    restoreFromTower（≈ onRestoreMode）、crumbleTowerRest、每帧 Tower.tick + 爬塔工期、伤害管线里 M1 用得到的（硬度档、暴击、余震、承重克星、重压 +1 层、炸药 / 塌落 × impactScale、防爆、危楼眩晕）、
+    保留楼误伤扣塔钱包、爬塔出生点、B / Tab / Esc、切后台折现 + 落盘；views / ui-glue / 新 main/tower-views.ts 拼爬塔界面数据。
+  · 界面（三）：首页「无限爬塔」（合同主按钮变窄到 304 + 橙色 236）、局内顶栏 + 右上整备 / 脱困 / 首页 / 暂停（50 宽）、新 ui/tower.ts（整备武器 / 技能 / 战前助推、通关 / 失败 / 巨锤引导 / 三选一卡、搬运中）、成绩页爬塔最高层；10 张爬塔武器图标。
+  · 验收脚本（四）：tower-shots（18 张）、masks 加爬塔 2 屏 + 7 个弹层、ads 加爬塔点位（支持 / 不支持）。
+  · 测试：新整局测试 game-tower（首页一路打通 1–20 层、失败不清档金币保留、切后台 / 杀进程余额不丢、零合同能看爬塔视频、towerHpMul 比例、合同统计 / 成就 / 成绩零污染、提示 ≤10 字、不支持视频）；
+    ads / rewarded-sdk 点位 16 个。验收结果见第 7 节末「爬塔 M1」。
+  · 没做（留给后面）：超武面板和右上「超武」方块（M2，这一版不出）、破城巨锤模型 / 三段手感 / 冲击波 / 震裂区（M2，手持先借大锤模型）、武器 Lv 手感（出手冷却 toolCdMul、脉冲 / 火箭 / 蓝焰爬塔档位，M2）、
+    21 层起的大地块 / 整图（M3，CanSwitchPlot 不接）、9 把超级武器（M4）、Props / 墙体爬塔阴影与绘制距离（渲染线）、爬塔称号（等用户定名单）。
 
 - 2026-12-13（port/sync127）：**同步到原版 2bf27d7（合同模式部分）**，分析见 `docs/port/SYNC-1.0.27-分析.md` §2 A 表。逐项：
   · 数据 / 对拍（一）：maker-pin → 2bf27d7、`MAKER_REV=2bf27d7` 重新导出（SyntyIndex.floors、ToolPowerOrder 插爬塔巨锤、蓝焰炮 skill）；Synty 资源没变不跑 sync-assets；
@@ -228,6 +243,22 @@ assets/scripts/
 - 【移植改动】训练场 run_id：原版用 GameGrowth 训练场 level_start 的 level_attempt_id；233 没有 GameGrowth，自己生成（只在本地关联，不上报）。
 - 【移植改动】里程碑去重：原版靠 GameGrowth SDK（每人每节点一次，跨设备）；233 版百度统计没有去重，按本机存储去重（每台设备每节点一次，清浏览器数据会重报）。
 
+爬塔 M1（port/tower-m1，原版 2bf27d7）：
+- 【原版】Esc 碰到「开局神器进阶」引导卡只关卡、不开打（HandleKeys 第 4213 行 CloseStarterGuide）：Tower 停在 prep、画面上什么都没有，按 B / 右上「整备」才回到整备；工地三选一卡 Esc 没有分支（不响应）。照搬。
+- 【原版】爆炸震晕用 State.StunMul（main.lua onExplode），没乘爬塔「危楼」词缀的 ×1.5（塌落砸晕才乘）。照搬。
+- 【原版】爬塔层的合同定义没有 no，开箱摆放和掷骰的种子都按 1（Crates `def.no or 1`）：每一层同一栋楼的箱子位置一样。照搬。
+- 【原版】第 1 层 tower_f1 从小平房合同继承 special = tutorial（只影响新手底部提示，爬塔里那条提示本来就不出）；第 10 / 20 层（定向爆破源合同）照样标「炸药贴在柱子红叉处」。照搬。
+- 【原版】暂停菜单在爬塔里照合同的样子写（「#0 第N层 …」、「本单资金」= 塔钱包），「合同板」按钮不响应。照搬。
+- 【移植改动】7 个爬塔点位并进同一张 PLACEMENTS（原版两张表 + PlacementDef 合并查）；233 激励视频没有分点位 ID，点位名只进埋点；免广告卡不管它们（用户 12-13 定）。
+- 【移植改动】cl_tower 云排行榜（Ranking.OnTowerFloor / MarkTower）→ 本机成绩 Records.data.tower（成绩页「爬塔最高层」）；爬塔称号等用户过目名单再加。
+- 【移植改动】浏览器里楼型数据按需读：onLoadFloor 缺数据时先挂「搬运中…」（算 Tower 的暂停）读好再装，装完补上本层该拿的武器（原版同步装，Tower 随后 onEquipChanged）；退塔回合同 / 首页背景同样先读。
+- 【移植改动】切后台只把还在塌的碎块折进钱包、落塔存档（原版没有前后台逻辑，Stop() 里 Tower.OnStop）；页面要关了（onDestroy / WebGL 丢了）才 Tower.onStop。
+- 【移植改动】不支持激励视频（用户 12-13 定：同原版规则隐藏、不给替代）：通关 / 失败卡、整备里的看视频按钮和说明都不出；巨锤引导卡整张就是看视频的引导，不弹、直接开打（原版没视频时弹卡、点了提示「暂时没有视频」）。
+- 【移植改动】进塔时正在新手训练场：233 训练场不存中途存档，先收起训练（Training.stop('home')）；原版 onBeforeEnter 只存合同中途存档。
+- 【移植改动】爬塔层开箱 / 捡道具不进 233 自己加的开箱 / 道具成绩（Records.noteCrate / noteBuff，称号用）。
+- 【移植改动】TowerCards / TowerPanel 的界面用 DOM 照控件状态画（tower-cards.ts 的 Widget 原样给界面）；整备 / 卡片不进 Popups 的弹窗表，单独算模态（isModal）。
+- 【M2 前的占位】破城巨锤手持先借大锤的模型 / 姿态 / 视野缩放；右上「超武」方块、整备底栏「超武」不出（超武面板是 M2）。Props / 墙体爬塔阴影与绘制距离（原版 Props.SetTowerMode、SetRenderDistances）归渲染线。
+
 爬塔（port/tower，原版 2bf27d7）：
 - 【原版】`Tower.lua` 读 `cb_.getAffixes` 回调，但 main.lua 没提供（无影响）。照搬接口。
 - 【原版】`TowerTune.Hardness` 用 `pairs(REGION_BUMP)` 连乘，顺序不定（只差浮点末位）；TS 按起始层从小到大乘。
@@ -284,6 +315,21 @@ assets/scripts/
 - 截图：`node tools/browser/run.mjs tools/browser/sync127-shots.mjs`（手机 844×390@2 / 电脑 1280×590）→ `.cache/sync127-shots/<mobile|pc>/`，17 张。
   和 `资料/检查截图-1.0.22`、`资料/合同条收起-截图` 对过：提示条、自由拆「首页」位置、收起的合同条一致；1.0.22 截图里的提示条更宽（约半屏），2bf27d7 代码里文字定宽 230
   （原版注释：1.0.20 真机不给宽度会压成只剩 ▲），233 按代码走，**宽度待和原版真机对一眼**。
+
+爬塔 M1 验收（port/tower-m1，2026-12-13，`sh tools/locked-build.sh` 的 build/web-mobile，337 个文件；新 .ts 的 .meta 都是 Cocos 生成的 `importer: typescript`）：
+- `npm test` 53/53（新 game-tower：首页进塔一路打到第 20 层、失败不清档金币保留、切后台 / 杀进程余额不丢、零合同能看爬塔视频、towerHpMul 比例、合同统计 / 成就 / 成绩零污染、提示 ≤10 字、
+  不支持视频；ads / rewarded-sdk 改成 16 个点位）；`npx tsc --noEmit`、`-p tsconfig.ui.json`、`npm run check:logic` 全过；M0 的 tower 对拍照样过。
+- masks（844×390 / 568×320 / 1024×768）：24 个弹窗（新加通关 / 整备武器 / 整备技能 / 失败 / 巨锤引导 / 三选一 / 搬运中 7 个）全部铺满（四角四边亮度比 0.24–0.41）、0 个按钮出屏 / 被裁 / 进安全区；
+  新加「首页（无限爬塔）」8 个按钮、「爬塔 HUD」6 个按钮都在安全区外。
+- 场景：ads 过（新加：爬塔 7 个点位零合同也能看、免广告卡不管；失败卡「看视频续 30 秒」看完剩 29.9 秒、占 1 次）；ads --ad none 过（通关卡 / 整备 / 失败卡没有看视频按钮和字样，巨锤引导卡不弹，showAd 0 次）；
+  persist 过（新加：爬塔砸出 30 金币切后台马上落 chailou233.v1.tower，渲染进程崩掉重开塔钱包 30 不丢、首页「从第 1 层开拆」、合同照样「继续施工」）；analytics、fatal 照样过。
+  run.mjs 的「崩掉重开」改成先崩旧页 → 开新页 → 关旧页（原来先关旧页，第二次崩会 Connection closed）。
+- 截图：`node tools/browser/run.mjs tools/browser/tower-shots.mjs`（手机 844×390@2 / 电脑 1280×590）→ `.cache/tower-shots/<mobile|pc>/`，18 张，0 页面报错、0 条超长提示。
+  和 `资料/超武与首页入口-截图`、`首页无限爬塔-截图`、`爬塔验收`、`手机实录-原版/adb/08_tower_*` 对过：首页（主按钮变窄 + 橙色「无限爬塔」、「从第 1 层开拆」/「第 N 层 · 最高 M 层」）、
+  第 1 层开局机位 / 顶栏 / 工具栏、通关 / 失败 / 整备武器 / 整备技能面板排版一致；差别：手持是大锤模型（巨锤模型 M2）、右上少「超武」方块和整备底栏「超武」（M2）；
+  原版 `爬塔验收` 里的 M1 截图是早期 80% 达标版本，现在按 2bf27d7 是 100%（96% 起自动塌完）。
+- 没验：真机触控手感、低端机爬塔帧率（街边换楼不重载场景，没单独测）；1–20 层在整局测试里是每层整栋拆光、让主循环自己判达标打通的，
+  浏览器截图用调试接口 towerWin 快进、只在第 1 / 2 / 9 / 20 层实际开打，没有人手一层层砸完。
 
 ### 7.1 画面升级分画质实测（port/render2，2026-12-13）
 

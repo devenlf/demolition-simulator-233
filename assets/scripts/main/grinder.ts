@@ -97,6 +97,13 @@ export class GrinderSystem {
 
   siteCount(): number { return this.sites_.length }
 
+  /** 藏起 / 放出所有粉碎机（爬塔不用清运：原版 2bf27d7 Grinder.SetVisible，黄线是粉碎机模型的子节点，一起藏） */
+  visible = true
+  setVisible(on: boolean) {
+    this.visible = on
+    for (const s of this.sites_) this.world.setVisible(s.handle, on)
+  }
+
   /** 第 i 台（0 基）的占地 [minx, minz, maxx, maxz] ≈ Grinder.SiteFootprint */
   siteFootprint(i: number): [number, number, number, number] {
     const s = this.sites_[i]

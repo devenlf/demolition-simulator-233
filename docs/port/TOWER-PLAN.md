@@ -3,6 +3,7 @@
 > 原版基线：`../TapTap/maker工程` `2bf27d7`（自测 1.0.27；爬塔规格 `docs/方案-爬塔模式-完整版.md` v3，§12 是实现与方案的差异）。
 > 对拍 / 导出基线单独记在 `tools/parity/tower-pin.json`（合同模式的 `maker-pin.json` 由合同补齐那条线改）。
 > 本轮（port/tower，2026-12-13）只做**纯逻辑 + 数据 + 本方案**；主循环、界面、渲染等合同补齐（port/sync127）和画面升级（port/render2）合并后再接。
+> **M1 骨架已完成（port/tower-m1，2026-12-13）**：接入点对照见 §2.1，验收见 PLAN 第 7 节末「爬塔 M1」。
 > 原版爬塔数值还在调（M5tune 第四轮、T6 用实测拆速给 9 把新武器定 `WEAPON_TUNE`）：**出包前 `npm run export-tower <新提交>` 重导一次、跑 `npm test`**。
 
 ## 1. 现状：这一轮做完的
@@ -23,7 +24,8 @@
 | `Hud.lua` 爬塔顶栏 / `main.lua` crumbleTowerRest | `game/tower/tower-hud.ts` | 完成 | `tower-hud.test`：Hud.lua 那几行原样抠出来跑，318 组一致 |
 | `Wall.lua` 2bf27d7 爬塔字段 | `game/wall.ts`（集中一段 + 5 处挂钩） | 完成，默认中性 | `tower-wall.test`：3 栋楼 × 75 步对拍 2bf27d7；`wall.test` 照旧对拍 4b7df89 |
 | `assets_src/weapons/*.blend`（10） | `tools/weapons/`（导出 / 校验脚本） | 试导通过（见 §6） | 10 把逐三角形和原版 `Data/WeaponMeshes` 一致 |
-| `TowerPanel.lua`（844）/ `TowerFx.lua`（643）/ `Arsenal/*.lua`（5.4k）/ main.lua 接入 | — | 下一阶段（§2–§5、§7） | — |
+| `TowerPanel.lua`（844）整备那块 / `TowerCards.lua` 界面 / main.lua 接入（M1 部分） | `main/tower-glue.ts`、`main/tower-views.ts`、`ui/tower.ts`、`main/game.ts` 爬塔段 | **M1 完成**（port/tower-m1，§2.1） | 整局测试 `game-tower` + 浏览器 `tower-shots` / masks / ads |
+| `TowerPanel.lua` 超武那块 / `TowerFx.lua`（643）/ `Arsenal/*.lua`（5.4k）/ main.lua 其余接入 | — | M2–M4 | — |
 
 数据一条命令重导：`npm run export-tower [提交号]`（`tools/export-tower.mjs` → `tools/export-tower.lua`；不碰 `export-lua.lua`）。
 新 `.ts` 的 Cocos `.meta` 是手工生成的（uuid4，格式同现有），没走构建；合并后统一构建一次确认导入无误。
@@ -58,6 +60,19 @@ arsenal-frame.ts（预算 / 配额 / 冷却；监听注册表的「模块停用�
 | K 夜间 / 性能 | 155–196 爬塔阴影 2 级 46 米、夜间层；4287–4291 当前地块 42 / 195 米绘制距离、其他地块关阴影；GC 模式；Collapse / 重建网格预算 | 交给渲染升级那条线（阴影 / 绘制距离分档）；JS 无 GC 参数 | — |
 
 原版 main 直接改 `TowerSave.data` 只有调试命令；绕过 Tower API 的：`Contract.seqDone / seqWrong / OnToppled`（Tower 结算会读）、直接设 `State.tool`、整图保留楼规则在 main。
+
+### 2.1 M1 接入点对照（port/tower-m1）
+
+| 类别 | 原版（main.lua 2bf27d7） | 233 | 状态 |
+|---|---|---|---|
+| A 启动 / 回调 | 4315–4317 读档 / provider；4663–5036 Tower.Init；4462–4472 Hud 回调；4538 重置；4570–4577 首页；4646–4661 暂停 | `wireRules` 接塔存档本机存储并读档；`TowerGlue.install`（State.towerProvider、Tower.setEnv、Tower.init 15 个回调、TowerGrowth.page、TowerCards.onChange）；首页 `onHomeTower`；右上整备 / 首页、暂停菜单三个按钮的爬塔分支；设置清档连塔存档 | 完成（M3 的 CanSwitchPlot / onSwitchFloor / 过图 4 个回调不接） |
+| B 楼层加载（街边单） | onLoadFloor 4689–4833 街边分支、placeTowerFloorStart 3404–3509、setTowerStreetHidden 3771 | `game.loadTowerFloor`（浏览器缺楼型数据先「搬运中…」）、`placeTowerFloorStart`、`setTowerStreetHidden`；墙上 setTowerHpMul / SupportLossMul / Fragile、黄金屋 +5、宝箱楼 +3、不出金色箱、宝箱运气 | 完成（大地块 / 整图 M3） |
+| C 伤害（M1 用得到的） | 766–824 承重 / 重压 / 承重克星、796 effectivePower、863–894 炸药、2786–2900 暴击 / 余震、3123–3196 塌落 / 眩晕 | `loadStoreys` / `loadPenalty` / `effectivePower` / `onExplode` / `onImpact` / `onChunkImpact` / `stunMul` 爬塔分支 | 完成；巨锤冲击波 / 震裂区、脉冲 / 火箭 / 蓝焰爬塔档位、出手冷却 toolCdMul 是 M2 |
+| D 金币 | 4727 碎渣即时折现、4294 flushTowerPendingCoins、423–481 / 927–932 保留楼 / 保险箱 / 道具、4743 开箱 | `Debris.onTowerSpawn`、`Collapse.flushPendingCoins`、`Flow.onPropBreak / onSafeCells`、`Crates.onTowerCoins / onTowerStat`、`Tower.onProtectedHurt`；爬塔免耗材 / 炸药费 | 完成 |
+| E 拆平才过关 | 5839–5849 Tower.Tick / reached → crumbleTowerRest → onReached / timeout | `updateInner` 爬塔工期段、`crumbleTowerRest` | 完成 |
+| H HUD / 工具栏 / 按键 | 4317 工具栏、5605 swingMul、6011–6047 cinfo、4180 B / Tab、4211–4214 Esc | `views.toolbarIds / toolbarView` 爬塔分支、`towerHudView`、`ui/hud.ts` 顶栏 + 右上方块、`handleKeys` | 完成（攻击键冷却倒计时、超武方块 M2） |
+| I 广告 | Tower.lua 内 7 个点位 | `game/ads.ts` 点位表 + `Tower.setEnv({ ads })` | 完成 |
+| J 存档 / Tick / 退出 | 3786 爬塔不存合同中途存档、5425 Stop → OnStop | `saveResume` 跳过爬塔、`onHide` 折现 + 落盘 / 关页面 onStop | 完成 |
 
 ## 3. world-api 要新增的接口（渲染能力）
 
@@ -109,7 +124,7 @@ arsenal-frame.ts（预算 / 配额 / 冷却；监听注册表的「模块停用�
 | tower_overdrive | 爬塔战前助推 | 失败 ≥1 次后每层 1 次 | `watchOverdrive('frenzy' / 'trial')` |
 | tower_reroll | 增益卡换一批 | 每张卡 1 次 | `watchReroll` |
 
-接法（M1 做）：
+接法（M1 做，**已完成**）：
 - `game/ads.ts` 的 `PLACEMENTS` 并进 `TowerWeapons.TOWER_PLACEMENTS`（导出数据）；`canShow` 对 `tower: true` 的点位**豁免新手保护**（原版 `NewbieProtected` 豁免，零合同直接进塔也能看）；`State.adKeys` 带上它们（否则读档把 tower_* 计数丢掉）。
 - `Tower.setEnv({ ads })`：`show` 包一层 `AdService.show(...).then(r => cb(r.ok, r.reason))`；`isUserCancel` = 233 的关闭 / 跳过原因；`todayKey` 用 ads.ts 同一个北京时间日序号；`resetContract` = `AdService.resetContract`（每层清每单次数）。
 - 不支持激励视频（不在 233 里 / 旧 App）：所有爬塔看视频按钮不出（原版没视频时是提示「暂时没有视频」，233 按 P3 规则直接隐藏），整备 / 卡片文案里的「看视频」同样走 `adWording`。
@@ -158,7 +173,7 @@ arsenal-frame.ts（预算 / 配额 / 冷却；监听注册表的「模块停用�
 | 阶段 | 内容 | 验收 |
 |---|---|---|
 | **M0（本轮，已完成）** | 数据导出、纯逻辑全部、Wall 爬塔字段、超武框架预算 / 配额 / 冷却、方案 | 对拍全过（§1） |
-| **M1 骨架** | 主循环接 Tower（§2 A / B 的街边单 / D / E / H / J）、首页入口、整备面板（武器 / 技能）、通关 / 失败 / 引导 / 三选一卡、局内顶栏 + 右上方块、搬运中遮罩、7 个广告位接 233、塔存档本机、塔钱包；1–20 层（街边单）；NullWorld 整局测试 | ① 首页一路打通 1–20 层（node 整局测试 + 浏览器场景）；② 失败不清档、金币保留、切后台 / 杀进程后余额不丢；③ 零合同直接进塔能看爬塔视频；④ 合同模式统计 / 成就 / 成绩 / 地块进度零污染，合同整局测试全过；⑤ `towerHpMul` 生效（同一把武器第 1 层和第 20 层打穿同一面墙的次数比 ≈ H(20)/H(1)）；⑥ 不出金色箱，换层 / 退塔无标签 / 光照 / 碰撞残留；⑦ 卡片 / 面板和原版截图对照；⑧ 局内提示全部 ≤10 字 |
+| **M1 骨架（完成，port/tower-m1）** | 主循环接 Tower（§2 A / B 的街边单 / D / E / H / J）、首页入口、整备面板（武器 / 技能）、通关 / 失败 / 引导 / 三选一卡、局内顶栏 + 右上方块、搬运中遮罩、7 个广告位接 233、塔存档本机、塔钱包；1–20 层（街边单）；NullWorld 整局测试 | ① 首页一路打通 1–20 层（node 整局测试 + 浏览器场景）；② 失败不清档、金币保留、切后台 / 杀进程后余额不丢；③ 零合同直接进塔能看爬塔视频；④ 合同模式统计 / 成就 / 成绩 / 地块进度零污染，合同整局测试全过；⑤ `towerHpMul` 生效（同一把武器第 1 层和第 20 层打穿同一面墙的次数比 ≈ H(20)/H(1)）；⑥ 不出金色箱，换层 / 退塔无标签 / 光照 / 碰撞残留；⑦ 卡片 / 面板和原版截图对照；⑧ 局内提示全部 ≤10 字 |
 | **M2 武器与升级** | 破城巨锤（模型 glb、F1 试用、三段、冲击波 / 震裂区、蓄力发光）、现成三把（脉冲 / 火箭 / 蓝焰）爬塔档位、金币工具线、Lv1–30、9 技能、超武面板、通用技能键、`tower_free_up` / `tower_overdrive` | ① 巨锤 1 段 power 5、2/3 段 6，无冷却手感录屏；② 升级价 / 效果对拍 TowerTune；③ 广告成功 / 关闭 / 无填充三分支（场景测试 `--ad complete/cancel/fail`）；④ 技能键驱动蓝焰炮大招、冷却显示 |
 | **M3 区段与规则** | 21–80 层：大地块（lot）+ 整图（park / town）`LoadTowerWorld` 无缝换层、过图行走 + 直达下一栋、Boss 规则、词缀生效（危楼支撑、防爆、重压、限时、金币楼、宝箱楼、开局加速）、黄金屋 / 极脆层（`setTowerFragile`、每帧 `Wall.beginFrame()`）、三选一 + 换一批、结构疲软、夜间层 | ① 每区段抽 3 层实打；② 41–80 同区段不重载；③ 手机预览帧率 ≥30、可拆格 ≤10 万；④ 词缀互斥 / 奖惩 / 保留楼不折现测试锁定；⑤ 合同地块进度零污染 |
 | **M4 新武器** | 9 把超级武器（模型 glb、TowerFx / 持续体特效、双模普攻 / 大招）、分帧塌落队列（依赖 2bf27d7 Wall 分析器）、Boss 60% 配额接 ctx | ① 每把和原版截图 / 录屏对照（§3.3 美术标准）；② 每把一个对拍或单测锁伤害与范围（原版 `Dev/tower_arsenal_test.lua` / `tower_m4*_test.lua` 有现成用例可对照）；③ 核爆 0.4 秒 5 圈、单帧 ≤3000 格、Boss ≤60%；④ 满屏特效帧率 ≥30（低端机实测） |

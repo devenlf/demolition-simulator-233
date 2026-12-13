@@ -140,7 +140,7 @@ export class RecordsPanel {
 
   // -------------------------------------------------------------------------- 我的成绩
   private buildRecords(v: RecordsView) {
-    const listSig = JSON.stringify([v.top, v.totals, v.chapters])
+    const listSig = JSON.stringify([v.top, v.totals, v.tower, v.chapters])
     if (listSig !== this.listSig) {
       this.listSig = listSig
       this.listCol.innerHTML = ''
@@ -161,6 +161,7 @@ export class RecordsPanel {
       }
       board('_top', '高', '最高合同', v.top ? `第 ${v.top.index} 单 · ${v.top.name} · ${v.totalStars}★` : '还没验收合格过任何一单')
       board('_sum', '计', '累计战绩', `通关 ${fmt(v.totals.clears)} 次 · 净赚 ${signed(v.totals.net)}`)
+      if (v.tower) board('_tower', '塔', '爬塔最高层', v.tower.best > 0 ? `无限爬塔 · 第 ${v.tower.best} 层` : '还没打通过一层')
       for (const ch of v.chapters) {
         const h = div('rec-ch row', this.listCol)
         const bar = div('nosh', h)
@@ -217,7 +218,14 @@ export class RecordsPanel {
       vv.style.cssText += `font-size:${pt(16)};color:${col};`
     }
     let recent: RecordRecentView[] = v.recent
-    if (this.sel === '_top' || this.sel === '_sum') {
+    if (this.sel === '_tower' && v.tower) {
+      // 233 版：爬塔最高层（原版 cl_tower 云排行榜换成本机成绩）
+      setText(title, '爬塔最高层')
+      setText(sub, '本机')
+      setText(desc, '无限爬塔「拆遍全城」通关过的最高一层。爬塔金币、武器另算，不进合同成绩。')
+      stat('最高层', v.tower.best > 0 ? `第 ${v.tower.best} 层` : '—')
+      stat('刷新时间', v.tower.at ? stampText(v.tower.at) : '—', C.text)
+    } else if (this.sel === '_top' || this.sel === '_sum') {
       if (this.sel === '_top') {
         setText(title, '最高合同')
         setText(sub, '本机')
@@ -250,6 +258,13 @@ export class RecordsPanel {
       stat('通关次数', `${c.clears} 次`, C.text)
       stat('最好星级', starsText(c.stars), C.star)
       recent = v.recent.filter(x => x.id === c!.id)
+    }
+    if (this.sel === '_tower') {
+      // 爬塔没有逐单战绩：不画「最近战绩」表
+      div('grow', r)
+      const tn = div('', r, '成绩和称号只保存在本机，清除游戏数据或更换设备后不会保留。')
+      tn.style.cssText += `flex-shrink:0;text-align:center;color:${C.textMute};font-size:${pt(11)};padding-top:6px;`
+      return
     }
     const rh = div('row nosh', r)
     rh.style.cssText += `margin:12px 0 6px;font-size:${pt(12)};color:${C.textDim};`

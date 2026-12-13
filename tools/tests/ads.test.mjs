@@ -13,8 +13,32 @@ const M = await load(['assets/scripts/game/flow', 'assets/scripts/game/ads', 'as
 const { AdService, AdOffers, PLACEMENTS, State, Run, Contract, Buffs, Flow, setHooks, CONTRACTS } = M
 
 // ---------------------------------------------------------------- 点位表
-const luaPl = runLua(`local A = require('Game.AdService'); print(json({ pl = A.PLACEMENTS, newbie = A.NEWBIE_CONTRACTS, timeout = A.timeoutSec }))`)
+// 原版 2bf27d7 另有爬塔 7 个点位（AdService.TOWER_PLACEMENTS，tower = true）：233 并进同一张表
+const luaPl = runLua(`local A = require('Game.AdService'); local pl = {}
+for k, v in pairs(A.PLACEMENTS) do pl[k] = v end
+for k, v in pairs(A.TOWER_PLACEMENTS or {}) do pl[k] = v end
+print(json({ pl = pl, newbie = A.NEWBIE_CONTRACTS, timeout = A.timeoutSec }))`)
 close(PLACEMENTS, luaPl.pl, 'PLACEMENTS')
+{
+  // 爬塔点位豁免合同新手保护（原版 CanShow：not def.tower and NewbieProtected()）；免广告卡不管它们（用户 2026-12-13 定）
+  const keep = [AdService.provider, AdService.allowMock, State.contracts, State.unlockAll, AdService.adFree]
+  AdService.provider = async () => ({ ok: true })
+  State.contracts = {}
+  State.unlockAll = false
+  AdService.resetContract()
+  assert.equal(AdService.newbieProtected(), true)
+  assert.equal(AdService.canShow('overtime'), false, '合同点位新手期不出')
+  for (const id of ['tower_starter', 'tower_weapon', 'tower_revive', 'tower_free_up', 'tower_double', 'tower_overdrive', 'tower_reroll']) {
+    assert.equal(AdService.canShow(id), true, `零合同也能看 ${id}`)
+  }
+  AdService.adFree = () => true
+  for (const id of ['tower_starter', 'tower_weapon', 'tower_revive', 'tower_free_up', 'tower_double', 'tower_overdrive', 'tower_reroll']) {
+    assert.equal(AdService.coveredByCard(id), false, `免广告卡不管 ${id}`)
+  }
+  assert.equal(State.adKeys.tower_free_up, true, '读档保留爬塔点位的每日次数')
+  ;[AdService.provider, AdService.allowMock, State.contracts, State.unlockAll, AdService.adFree] = keep
+  AdService.resetContract()
+}
 assert.equal(AdService.NEWBIE_CONTRACTS, luaPl.newbie)
 assert.equal(AdService.timeoutSec, luaPl.timeout)
 

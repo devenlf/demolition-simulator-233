@@ -7,7 +7,8 @@
 // 测试：tools/tests/rewarded-sdk.test.mjs（假 SDK 逐个回调分支）、tools/browser/scenarios/ads.mjs（构建产物 + 本地 Mock）。
 import { DOUYIN_REWARDED_AD_UNIT_ID, IS_DOUYIN } from './platform'
 
-// 拆楼 233 版的 9 个激励视频点位（和 TapTap 版 AdService.PLACEMENTS 一致，id 照原版；原版 7dfc5a9 加了 upgrade_max / tool_free）
+// 拆楼 233 版的 9 + 7 个激励视频点位（和 TapTap 版 AdService.PLACEMENTS / TOWER_PLACEMENTS 一致，id 照原版；原版 7dfc5a9 加了
+// upgrade_max / tool_free，2bf27d7 爬塔加了 tower_*）。233 激励视频没有分点位的广告位 ID，点位名只进埋点
 export type AdPlacement =
   | 'crate_weapon'   // 金色军火箱：本单试用武器（买了免广告卡直接领）
   | 'crate_boost'    // 开箱加倍：铁皮工具箱道具时长 ×3 / 保险柜金币 ×2（买了免广告卡直接领）
@@ -18,11 +19,19 @@ export type AdPlacement =
   | 'free_upkeep'    // 免耗材 3 分钟（含炸药）
   | 'start_supply'   // 合同书「开工补给」
   | 'tool_short'     // 工具栏「金币不够」补差价买工具
+  | 'tower_starter'  // 爬塔：破城巨锤保留 / 进阶（共 3 次永久）
+  | 'tower_weapon'   // 爬塔：超级武器解锁（每把 1 次永久）
+  | 'tower_revive'   // 爬塔：续时 30 秒（每层 1 次）
+  | 'tower_free_up'  // 爬塔：免费升级 +1（每层 1 次、每日 6 次）
+  | 'tower_double'   // 爬塔：Boss 奖励翻倍
+  | 'tower_overdrive' // 爬塔：战前助推（30 秒狂暴 / 试用超级武器）
+  | 'tower_reroll'   // 爬塔：工地三选一换一批
 
 export type RewardedAdResult = 'completed' | 'dismissed' | 'unavailable' | 'failed'
 
 export const ACTIVE_PLACEMENTS: readonly AdPlacement[] = [
   'crate_weapon', 'crate_boost', 'overtime', 'free_upgrade', 'upgrade_max', 'tool_free', 'free_upkeep', 'start_supply', 'tool_short',
+  'tower_starter', 'tower_weapon', 'tower_revive', 'tower_free_up', 'tower_double', 'tower_overdrive', 'tower_reroll',
 ]
 
 const REWARD_VIDEO = 1

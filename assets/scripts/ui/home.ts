@@ -1,5 +1,6 @@
 // 首页（≈ Home.lua）：背景是进度所在的场地（主循环让镜头慢慢摇），左边压暗放标题和按钮。
-//   主按钮：继续施工 / 开始拆楼 / 接下一单；次按钮：合同板、工具图鉴、成就、成绩（原版排行榜的位置）；
+//   主按钮：继续施工 / 开始拆楼 / 接下一单；右边橙色第二按钮「无限爬塔」（原版 2bf27d7 home_tower：合同在主位、黄色主按钮变窄到 304）；
+//   次按钮：合同板、工具图鉴、成就、成绩（原版排行榜的位置）；
 //   右上资质 / 总星、设置（233 版在它们左边加「免广告卡」小入口）；主按钮上面「新手教程」（没做完带红点 + 一句话）；右下今日首单补给牌；
 //   新玩家第一次进首页盖一层问「要不要先走一遍新手教程」（原版 bf6a7dc Home.lua ask_，view.home.askTutorial）。
 import { button, C, div, glyph, hazard, onTap, pt, redDot, setText, show, span, tintIcon } from './dom'
@@ -22,6 +23,10 @@ export class HomeLayer {
   private readonly dots: Record<string, HTMLSpanElement> = {}
   private readonly iapBtn: HTMLDivElement
   private readonly iapPrice: HTMLSpanElement
+  /** 「无限爬塔」按钮和它的小字（view.home.tower 为空时藏起来，主按钮恢复原宽） */
+  private readonly mainBtn: HTMLDivElement
+  private readonly towerBtn: HTMLDivElement
+  private readonly towerSub: HTMLDivElement
   /** 「要不要先玩新手教程」（盖在首页上面） */
   readonly tutAsk: HTMLDivElement
   private mode: HomeView['mainMode'] = 'start'
@@ -80,11 +85,24 @@ export class HomeLayer {
     const row = div('row gx10 abs', safe)
     row.style.cssText += 'left:28px;bottom:18px;right:0;'
     const main = div('home-main row bv', row)
+    main.id = 'home_main'
     glyph('play', 34, C.ink, main)
     const mc = div('col grow', main)
     this.mainTitle = div('home-main-t', mc, '开始拆楼')
     this.mainSub = div('home-main-s', mc, '')
     onTap(main, () => this.cb.onHomeMain(this.mode, this.contractId))
+    this.mainBtn = main
+    // 第二按钮「无限爬塔」（原版 2bf27d7 Home.lua 第 155–167 行：橙色 236×76，play 字形 24 + 标题 20 号 + 小字 11 号）
+    const tw = div('home-tower row bv', row)
+    tw.id = 'home_tower'
+    glyph('play', 24, C.ink, tw)
+    const tc = div('col grow', tw)
+    tc.style.minWidth = '0'
+    div('home-tower-t', tc, '无限爬塔')
+    this.towerSub = div('home-tower-s', tc, '从第 1 层开拆')
+    onTap(tw, () => this.cb.onHomeTower?.())
+    this.towerBtn = tw
+    show(tw, false)
     div('nosh', row).style.width = '6px'
     const tile = (key: string, text: string, icon: string, fn: () => void) => {
       const t = div('home-tile row bv', row)
@@ -147,6 +165,10 @@ export class HomeLayer {
     setText(this.company, `${COMPANY} · 已验收 ${v.completed} 单`)
     setText(this.mainTitle, v.mainMode === 'continue' ? '继续施工' : v.mainMode === 'start' ? '开始拆楼' : '接下一单')
     setText(this.mainSub, v.mainSub)
+    const tw = v.tower
+    show(this.towerBtn, !!tw)
+    this.mainBtn.classList.toggle('narrow', !!tw)
+    if (tw) setText(this.towerSub, tw.sub)
     show(this.trainDot, v.trainingFresh)
     show(this.trainNote, v.trainingFresh)
     show(this.daily, !!v.daily)
