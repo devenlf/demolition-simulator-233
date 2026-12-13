@@ -3,6 +3,7 @@
 > 路线：像《大海捞针》233 版那样，在 Cocos Creator 3.8.8 里用 TypeScript 整个重写（用户 2026-12-11 定）。
 > 原版：`../TapTap/maker工程`（TapTap Maker / UrhoX Lua，测试版 1.0.14，git `5a0aa14` 起）。玩法、数值、文案以原版为准，只读。
 > **已同步到原版 `4b7df89`**（2026-12-11 夜；对拍基线 `tools/parity/maker-pin.json`，数据版本 `game/data/source.ts`）。
+> **已同步到原版 `2bf27d7`（合同模式部分）**（自测 1.0.27，2026-12-13，port/sync127；对拍基线 / 数据都改到 2bf27d7；无限爬塔另一路在做，见第 4 节）。
 > 范围：**80 单全部做完再上线**（用户 2026-12-11 定）+ 新手训练场。
 > 工程骨架抄自 `../../大海捞针/233`（Boot / minidom / Ads / Analytics / build 工具链），游戏代码全部重写。
 
@@ -62,6 +63,27 @@ assets/scripts/
 | P6 | 对照验收（截图、对拍、全单通关脚本）、打包、预览、提交预览给用户确认 | 打包 / 233 预览 / 界面验收脚本已有（port/plat）；原版画面对照、提交预览未做 |
 
 ## 4. 进度记录
+
+- 2026-12-13（port/sync127）：**同步到原版 2bf27d7（合同模式部分）**，分析见 `docs/port/SYNC-1.0.27-分析.md` §2 A 表。逐项：
+  · 数据 / 对拍（一）：maker-pin → 2bf27d7、`MAKER_REV=2bf27d7` 重新导出（SyntyIndex.floors、ToolPowerOrder 插爬塔巨锤、蓝焰炮 skill）；Synty 资源没变不跑 sync-assets；
+    跟上影响合同画面 / 手感的纯逻辑：片区 floors、大地块路面按材质合批、粉碎机黄线子节点、大锤蓄力抖动、墙体槽号带末字节；对拍桩补齐（原版分片读取、顶点色合批、爬塔字段中性值）。
+  · A1（0d4b045，二）：开工「先上顶层，往下拆」提示条（contractFloors / topDownTip，定向倒塌 / 爆破 / 分段起爆 / 训练场不提醒）、承重提示每 60 秒最多一次。
+  · A2（二）：金币下面耗材行（Hud.CostLine，按种类上色）、合同条耗材分项 + 占进账 %（>50% 红，收起也显示）。
+  · A3（二）：开箱加倍 20 秒卡片 → 右上「待领」（PEND_SEC 300、列表弹窗每条单独计时、金色箱并进来、存档带着）。
+  · A4 / A5 / A6（7dfc5a9，三）：一键满级 upgrade_max、看视频直接拥有 tool_free（每单 2 次、「获取工具」）、广告按钮按下反馈 + 「视频加载中」、
+    切后台广告超时暂停、看视频时不存档（视频结束补存）、ad_timing；激励视频点位 7 → 9。
+  · A7（bbb1d77 / 24ba100，三 / 四）：局内提示全部 ≤10 字（以原版代码为准），超长记 [LongTip]；A8：自由拆右上「首页」；11c7e0b 大地块保留建筑 / 倒向区域标签。
+  · 所有模式（935aaf6 / 2c5f424，五）：金币飘字 0.3 秒合并、同屏普通金币最多 4 条 + 汇总、防重叠排布（16 槽）。
+  · A10（822cd97，六）：训练场第 7 / 11 / 12 / 13 站靶子复原（进站剩不到 95% 等塌落停下重砌、站内兜底，每站最多 3 次）。
+  · A9 埋点（六）：原版 GameGrowth 不接 SDK，训练场 training_start / step_end / end / target_restore、tutorial_ask、里程碑（新手漏斗 / 训练场逐站）上报百度
+    （game/growth.ts ≈ Growth.lua 用得到的一块；里程碑本机去重；杀进程补报 quit_app）；level_start / level_end 由已有接单 / 收工 / 放弃事件承担。
+  · 其余（七 / 八）：手机「技能」键 + 电脑技能按钮冷却圈（tool.skill）、接单 / 自由拆 / 开合同板清出手冷却（ResetContractCooldown）、
+    街边粉碎机挡人框标签 grinder_site（连同原版问题照搬）、Contract.seqDone（中性字段）；首页「要不要新手教程」卡片跑到左上角压进安全区的 bug 修了（masks 查出来的）。
+  · c2bc359（合同范围爆破恢复延后结算）：233 的 applyRadialDemolish 本来就是把墙放进 pendingSettle 下一帧结算，和原版最终行为一致，不用改。
+  · 没跟（原版这段里和合同模式无关或 Urho 专有）：无限爬塔全套（V2.Tower / Tower* / Arsenal / TowerFx / TowerGrowth，另一路在写 game/tower/*）、
+    墙体 VoxelPBR 合批、城市包分片读取、GC 调参、TapTap 胶囊让位（Capsule.lua，A11）、AdService 失败原因细分（Urho 宿主回调专有）、
+    TouchPad 强制模式鼠标同步（233 指针事件天然统一）、Interior 分帧预算（只改 Yield.tick 份额，不影响摆法）、首页主按钮变窄（为爬塔按钮让位，归爬塔那路）。
+  · 验收：见第 7 节末尾「同步 2bf27d7 复验」。
 
 - 2026-12-11 夜：233 平台细节（port/plat，按《Maker 迁移 233 完整方案与验收标准》）：233 工具链 0.2.24 + 串行构建锁；MiSans + Twemoji 子集字体；
   低内存与出错兜底（DPR≤1.5、FatalScreen、flow/fatal 上报）；贴图集 512；不支持激励视频时引导文案也隐藏；修 3D 只画在左下角（画布被 Cocos 改回满分辨率）；
@@ -141,6 +163,18 @@ assets/scripts/
 
 
 
+同步原版 4b7df89 → 2bf27d7（合同模式部分，port/sync127，2026-12-13）：
+- 【移植改动】墙体分块网格颜色槽（原版 2bf27d7 Wall.lua）：原版把槽号颜色缓存改成整个进程一份（styleCache），撞号时用哪种颜色取决于原版 14 格分块的遍历先后；
+  233 版不逐面复现这个先后（试过，先后跟 Urho 分块走，复现不了），普通楼的槽号带上材质末字节后铁皮 / 钢梁不再撞号，外壳楼撞号照旧按块内先出现的。
+  wall.test 对拍时关掉原版缓存逐面比颜色。上面「格子墙网格按材质分组撞号」那条因此在普通楼上已不出现，外壳楼片区跨两栋的块仍可能串色。
+- Config.SortByPower：不在 ToolPowerOrder 里的工具按 15.5 排（原版写死）；ToolPowerOrder 插了爬塔巨锤后，15.5 从「炸药和吸渣机之间」挪到「蓝焰炮和炸药之间」（排到炸药前面）。合同模式所有工具都在表里，走不到。照搬。
+- **街边粉碎机挡人框（原版 2bf27d7 main.lua CreateScene）**：街边粉碎机的挡人框改记成 `grinder_site`（爬塔藏街道时按标签收 / 放），但 leaveLevel（从大地块回到街道）会把所有 `grinder_site` 一起收掉、不再加回来——
+  打过第三章以后的单再回街边单 / 首页背景，街边粉碎机就不挡人了（能走进粉碎机里），直到爬塔退出时 setTowerStreetHidden(false) 才加回。233 版照搬（game-levels 有一条断言），待用户决定要不要两边一起修。
+- toggleBoard（开合同板）也会清本单广告次数（V2.Ads.ResetContract）、2bf27d7 起再加清出手冷却：开合同板不等于换单（再点一次才换），原版如此，照搬。
+- Training 埋点 stepEnd 用每帧缓存的进度那行字：刚进下一站的那一帧缓存的还是上一站的字（原版 Update 末尾才刷新），这一帧里退出会带上一站的进度。照搬。
+- 【移植改动】训练场 run_id：原版用 GameGrowth 训练场 level_start 的 level_attempt_id；233 没有 GameGrowth，自己生成（只在本地关联，不上报）。
+- 【移植改动】里程碑去重：原版靠 GameGrowth SDK（每人每节点一次，跨设备）；233 版百度统计没有去重，按本机存储去重（每台设备每节点一次，清浏览器数据会重报）。
+
 ## 7. 233 平台验收（port/plat，2026-12-11 夜）
 
 产物：`build/233/game-20261211-234810.zip`，6,828,227 字节，MD5 `c276d8dfd25610b8129152e82027d07b`，`bundle-check`：`bundle=ok`（327 个文件，无 sourcemap / 源码 / Mock / 中文路径）。
@@ -172,3 +206,14 @@ assets/scripts/
 - `publish.json` 还是大海捞针的内容（名称、图标、截图、包地址、简介），提交前必须整份换成拆楼的（主会话维护）。
 - `.233-agent/skill-offers.json` 里有骨架带来的大海捞针作品记录，建新作品时以 CLI 实际绑定为准。
 - 原版 bf6a7dc 的光墙 / 粉碎机招牌 / 首页问新手教程在 port/sync 分支跟进，合并后要重跑上面的验收（`sh tools/acceptance/run-all.sh`）。
+
+同步 2bf27d7 复验（port/sync127，2026-12-13，`sh tools/locked-build.sh` 的 build/web-mobile）：
+- `npm test` 46/46、`npx tsc --noEmit`、`-p tsconfig.ui.json`、`npm run check:logic` 全过；新测试 hud-floats / game-training-restore / game-skill / game-sync127，training 加靶子复原 + 埋点 73 条对拍。
+- masks（844×390 / 568×320 / 1024×768）：17 个弹窗（新加待领列表 cratePend、「获取工具」）全部铺满、0 个按钮出屏 / 被裁 / 进安全区；
+  首页、局内 HUD、带「待领」的 HUD、自由拆 HUD 的按钮都在安全区外。第一次跑查出首页「要不要新手教程」卡片跑到左上角、「先不用」压进左侧安全区 5 px
+  （show() 清掉了遮罩的 flex，port/sync 带来的），改成绝对定位居中后通过。触控「技能」键离边 ≥ 95 / 113（只报告）；568×320 出手键离右边 46（老样子）。
+- 场景：ads（看完 / 关闭 / 跳过 / 失败 / 宽限 / busy）、ads --ad none（9 个点位全不出）、persist、fatal 全过；analytics 过（42 条命令无隐私字段，新事件 funnel/new_user、ui/tutorial_ask、ad/timing 都在）——
+  场景原来断言 0 个外网请求，fa6ed43 把百度站点 ID 写进构建默认值以后页面会去拉 hm.js（run.mjs 拦下不发），这条场景一直挂着；改成只放行本站的 hm.js，别的照样不许。
+- 截图：`node tools/browser/run.mjs tools/browser/sync127-shots.mjs`（手机 844×390@2 / 电脑 1280×590）→ `.cache/sync127-shots/<mobile|pc>/`，17 张。
+  和 `资料/检查截图-1.0.22`、`资料/合同条收起-截图` 对过：提示条、自由拆「首页」位置、收起的合同条一致；1.0.22 截图里的提示条更宽（约半屏），2bf27d7 代码里文字定宽 230
+  （原版注释：1.0.20 真机不给宽度会压成只剩 ▲），233 按代码走，**宽度待和原版真机对一眼**。

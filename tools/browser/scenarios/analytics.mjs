@@ -3,7 +3,8 @@
 //   收集页面推给百度 _hmt 的全部命令，检查：有 pv（/home、/playing/<单>、/result/<单>）、启动（app_start / load_* / game_ready）、
 //   激励视频支持（ad/ad_support）、首页按钮（ui/home_click）、接单 / 收工（contract/start、finish）、广告漏斗（ad/request、complete）、前后台；
 //   每个标签只有 [A-Za-z0-9_.:/-]、数值都是整数、没有长串数字（账号 / 订单号）。
-//   全程外网请求 0 个（Mock 的激励视频 SDK 除外）、没有 TapTap 域名；各界面上看不到排行榜 / 兑换码 / 社群 / TapTap 字样。
+//   全程外网请求 0 个（Mock 的激励视频 SDK 除外；构建默认带了本游戏的百度站点 ID 以后，页面会去拉 hm.baidu.com/hm.js?<本站 ID>，
+//   run.mjs 照样拦下不发，这一条算预期，别的一律不许）、没有 TapTap 域名；各界面上看不到排行榜 / 兑换码 / 社群 / TapTap 字样。
 //   node tools/browser/run.mjs tools/browser/scenarios/analytics.mjs
 import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
@@ -87,6 +88,8 @@ export default async function (t) {
   ok(`${texts.map(x => x[0]).join('、')} 界面文字里没有排行榜 / 兑换码 / 社群 / QQ 群 / 评论区 / 好评 / TapTap`)
   const tap = t.external.filter(u => /tap/i.test(new URL(u).hostname))
   assert.equal(tap.length, 0)
-  assert.equal(t.external.length, 0, `外网请求：${t.external.join(' ')}`)
-  ok('全程 0 个外网请求、0 个 TapTap 域名请求（激励视频 SDK 走本地 Mock）')
+  const baidu = u => { const x = new URL(u); return x.hostname === 'hm.baidu.com' && x.pathname === '/hm.js' && /^[0-9a-f]{32}$/.test(x.search.slice(1)) }
+  const others = t.external.filter(u => !baidu(u))
+  assert.equal(others.length, 0, `外网请求：${others.join(' ')}`)
+  ok(`全程 0 个其他外网请求、0 个 TapTap 域名请求（激励视频 SDK 走本地 Mock${t.external.length ? '；百度统计脚本 hm.js 1 个，已拦下不发' : ''}）`)
 }

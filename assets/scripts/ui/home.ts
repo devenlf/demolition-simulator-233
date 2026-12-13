@@ -110,14 +110,15 @@ export class HomeLayer {
     show(this.daily, false)
 
     // 第一次进游戏：问要不要先玩新手教程（≈ Home.lua ask_.root：黑 160 底盖满首页、居中卡片 470 宽；两个按钮都算答过）
-    // 样式写在这里不进 style.ts（只有这一处用）
+    // 样式写在这里不进 style.ts（只有这一处用）。卡片用绝对定位居中：show() 显示时会清掉 display，遮罩上的 flex 居中留不住
+    // （原来卡片因此跑到左上角、按钮压进 233 左侧安全区，masks 验收查出来的）
     const ask = div('', this.root)
     ask.id = 'home_tut_ask'
-    ask.style.cssText = 'position:absolute;left:0;top:0;right:0;bottom:0;background:rgba(0,0,0,0.63);display:flex;align-items:center;' +
-      'justify-content:center;pointer-events:auto;z-index:5;'
+    ask.style.cssText = 'position:absolute;left:0;top:0;right:0;bottom:0;background:rgba(0,0,0,0.63);pointer-events:auto;z-index:5;'
     const card = div('col', ask)
     card.id = 'home_tut_card'
-    card.style.cssText = `width:470px;max-width:92%;padding:20px;box-sizing:border-box;align-items:center;background:${C.panelDark};` +
+    card.style.cssText = 'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);' +
+      `width:470px;max-width:92%;padding:20px;box-sizing:border-box;align-items:center;background:${C.panelDark};` +
       `border:2px solid ${C.yellow};border-radius:4px;gap:14px;`
     hazard(8, 10, card)
     const t1 = div('b', card, '第一次来工地？')

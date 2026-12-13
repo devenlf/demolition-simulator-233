@@ -187,7 +187,7 @@ export default async function (t) {
   const pad = await t.ev(() => {
     const p = globalThis.__chailou.ui.pad, u = p.unitPx, W = innerWidth, H = innerHeight
     const out = {}
-    for (const k of ['stick', 'hit', 'loop', 'swap', 'jump']) {
+    for (const k of ['stick', 'hit', 'loop', 'blast', 'jump', 'skill']) { // 原版 4b7df89 去掉「切换」、2bf27d7 加「技能」
       const [x, y, r] = p.geom(k)
       out[k] = { left: Math.round((x - r) * u), right: Math.round(W - (x + r) * u), bottom: Math.round(H - (y + r) * u) }
     }
@@ -197,10 +197,30 @@ export default async function (t) {
   const near = Object.entries(pad).filter(([, v]) => v.left < 47 || v.right < 47 || v.bottom < 21)
   console.log(`[触控按键] 离边（左 / 右 / 底，CSS px）：${Object.entries(pad).map(([k, v]) => `${k} ${v.left}/${v.right}/${v.bottom}`).join('  ')}` +
     (near.length ? `；进 47 / 21 检查带的：${near.map(([k]) => k).join(' ')}（只报告）` : '；都在 47 / 21 检查带外'))
+  // 右上「待领」（原版 0d4b045）：塞两条开箱加倍进待领，HUD 上出「待领」按钮 → 查安全区；再打开待领列表弹窗
+  await t.ev(() => {
+    const c = globalThis.__chailou
+    const pend = c.crates.pending()
+    pend.push({ seq: 901, kind: 'time', type: 'toolbox', bubble: null, buff: 'speed', seconds: 30, coins: 0, remain: 300, total: 300 })
+    pend.push({ seq: 902, kind: 'coins', type: 'safe', bubble: null, seconds: 0, coins: 1200, remain: 200, total: 300 })
+  })
+  await t.wait(800)
+  await shot('play-pending')
+  await checkScreen('局内 HUD（待领）')
+  await check('cratePend', () => t.cb('onOffer'), back('cratePend'))
+  await t.ev(() => { globalThis.__chailou.crates.pending().length = 0 })
   await check('pause', () => t.cb('onPause'), back('pause'))
   await check('shop', () => t.cb('onUpgrade'), back('shop'))
   await check('short', () => t.ev(() => {
     const c = globalThis.__chailou
+    const tools = c.glue.build(() => null).hud.tools || []
+    for (const x of tools) { if (x.state !== 'locked') continue; c.game.openShort(x.id); if (c.game.popups.list().includes('short')) return x.id }
+    return null
+  }), back('short'))
+  // 「获取工具」（原版 7dfc5a9 / 0d4b045：钱够也先弹，买下 / 看视频直接拿）
+  await check('short-get', () => t.ev(() => {
+    const c = globalThis.__chailou
+    c.state.coins = 1e9
     const tools = c.glue.build(() => null).hud.tools || []
     for (const x of tools) { if (x.state !== 'locked') continue; c.game.openShort(x.id); if (c.game.popups.list().includes('short')) return x.id }
     return null
@@ -219,6 +239,13 @@ export default async function (t) {
     await until(t, () => globalThis.__chailou.game.popups.list().includes('result'), 15000).catch(() => {})
     await t.wait(4000)
   }, null)
+
+  // 自由拆：右上「首页」（原版 bbb1d77）
+  await t.cb('onResultFree')
+  await until(t, () => globalThis.__chailou.contract.state === 'free', 15000).catch(() => {})
+  await t.wait(800)
+  await shot('free')
+  await checkScreen('自由拆 HUD')
 
   await writeFile(join(t.outDir, `${tag}-report.json`), JSON.stringify(report, null, 2))
   console.log(`== ${tag}：${report.popups.length} 个弹窗，${bad ? bad + ' 处有问题' : '全部铺满、按钮完整'}`)

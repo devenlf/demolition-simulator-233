@@ -53,9 +53,9 @@ node tools/acceptance/preview233.mjs       # 预览页里跑 10 个参考机型�
 | `scenarios/fatal.mjs` | E4 | 单帧出错只记日志；持续出错 / WebGL 丢失 / 启动内存不够弹「重新加载」、上报、能恢复 |
 | `scenarios/analytics.mjs` | D4 D5 A4 | 百度上报齐全且无隐私字段；0 外网请求；界面无 TapTap 专有内容 |
 | `scenarios/perf.mjs` | E1 E2 E3 | 启动耗时；首页、第 1 单、#80、#77 的贴图显存、JS 堆、帧率 |
-| `../acceptance/masks.mjs` | C1 C3 C4 | 15 个弹窗蒙层铺满整屏、按钮不出屏不被裁不进安全区（跑 844×390 / 568×320 / 1024×768，`--out .cache/acceptance/masks-<尺寸>`） |
+| `../acceptance/masks.mjs` | C1 C3 C4 | 17 个弹窗（含待领列表、「获取工具」）蒙层铺满整屏、按钮不出屏不被裁不进安全区；首页 / 局内 HUD / 带「待领」的 HUD / 自由拆 HUD 的按钮也查安全区（跑 844×390 / 568×320 / 1024×768，`--out .cache/acceptance/masks-<尺寸>`） |
 
-其他：`tools/browser/play.mjs`（自动试玩一圈截图）、`tools/browser/smoke.mjs`（冒烟测速）、`tools/render-preview/`（渲染对照原版截图）、
+其他：`tools/browser/play.mjs`（自动试玩一圈截图）、`tools/browser/sync127-shots.mjs`（同步原版 2bf27d7 合同模式部分的验收截图，run.mjs 外壳）、`tools/browser/smoke.mjs`（冒烟测速）、`tools/render-preview/`（渲染对照原版截图）、
 `tools/ui-preview/`（界面预览自检）、`tools/parity/`（原版 Lua 对拍）。
 
 端口段：拆楼 18500–18599（play 18501/18502，场景测试 18520，233 预览 18591，渲染预览 18601+）。
@@ -69,6 +69,8 @@ node tools/acceptance/preview233.mjs       # 预览页里跑 10 个参考机型�
 | 不支持激励视频（不在 233 里、旧 App、SDK 没加载上）时，所有看视频按钮和引导文案都隐藏，金色箱直接给替代奖励 | 迁移验收 P3 / D1 | `game/ads.ts`（`adsSupported`、`adWording`）、`game/crates.ts` 等 |
 | ¥4.9 永久免广告卡（`ad_free_permanent`），只管金色军火箱和开箱加倍；appKey / cpId 没填时入口不出、不加载内购 SDK | 用户 2026-12-11 定 | `Iap.ts`、`game/ads.ts`、`ui/panels.ts`（IapPanel） |
 | 埋点上报端从 `sdk:LogEvent` 换成百度统计（时机照原版；另补加载里程碑、接单 / 放弃 / 超时、前后台、出错兜底）；不传账号、订单、存档、报错原文 | 迁移验收 P3 | `Analytics.ts`、`tools/analytics-bootstrap.mjs`、`tools/build.mjs` |
+| 原版 2bf27d7 的 GameGrowth（`Game/Growth.lua`）不接 SDK，同名事件只报一次百度：训练场 `training_start / step_end / end / target_restore`、`tutorial_ask`、`ad_timing`、里程碑（新手漏斗 / 训练场逐站，节点用英文标签、每台设备每节点只报一次，本机存储去重）；`level_start / level_end` 由已有的接单 / 收工 / 放弃事件承担，杀进程补的 `level_end quit` 没有对应（训练场靠 `training_end quit_app` 补报）；训练轮次 ID、任务卡进度原文、中文节点名不上报 | 233 只有百度统计 | `game/growth.ts`、`game/training.ts`、`Analytics.ts` |
+| 待领列表里的开箱加倍、金色箱：有免广告卡直接领（按钮「直接领取」）；一键满级、看视频拿工具照旧看视频 | 用户 2026-12-11 定（卡只管局内宝箱） | `game/crates.ts`、`ui/panels.ts`（CratePendPanel） |
 | 首页按钮埋点 `home_click`：原版 `rank` 按钮在 233 版记 `records` | 排行榜换成绩 | `main/ui-glue.ts` |
 | 没有云存档：存档、成绩、中途存档只存本机（中途存档主 / 备两份）；切后台 / 关页面马上存 | 233 没有云存档 | `PlatformGlue.ts`、`game/resume.ts`、`Boot.ts` |
 | 偏好每改一项就存（原版关设置时才存） | H5 随时可能被切走 | `main/prefs.ts` |
