@@ -2,8 +2,10 @@
 //   启动到首页的耗时；首页、第 1 单（路边小平房）、#80 钟楼广场（收官，大地块 + 分段起爆）、#77 新村（夜班）各量一次：
 //   贴图显存（拦 WebGL texImage2D / texStorage2D / compressedTexImage2D，按纹理累计、deleteTexture 扣掉）、渲染缓冲、JS 堆、
 //   画布尺寸（手机渲染 ≤1.5 倍设备像素）、按住出手 6 秒里的帧率和每帧逻辑耗时。
-//   node tools/browser/run.mjs tools/browser/scenarios/perf.mjs --gpu --size 844x390@3
+//   node tools/browser/run.mjs tools/browser/scenarios/perf.mjs --gpu --size 844x390@3 [--quality high|mid|low]
 // 本机（Mac + ANGLE Metal）的数，不代表低端安卓；结果另存 perf.json。
+// --quality：先在设置里切画质（render2 起有高 / 中 / 低三档）；另外量绘制次数 / 三角形（引擎上一帧统计），
+// 以及「每帧 + gl.finish」的耗时（逼 GPU 画完再计时，近似一帧 CPU + GPU 的总成本，比帧率更能看出画质档之间的差别）。
 // 帧率两个数：引擎出帧（cc.director 帧数）和浏览器 rAF。Cocos 3.8 的节拍器按「开机时刻 + 整数个 16.7 ms」对齐，回调时刻一抖就会跳过一帧，
 // 所以引擎出帧可能低于 rAF；再看「引擎每帧 JS 耗时」判断是不是真的算不过来。
 import { writeFile } from 'node:fs/promises'
@@ -57,6 +59,8 @@ const HOOK = () => {
     }
     const oDel = proto.deleteTexture
     proto.deleteTexture = function (tex) { texBytes.delete(tex); recount(); return oDel.call(this, tex) }
+    const oDelRb = proto.deleteRenderbuffer
+    proto.deleteRenderbuffer = function (rb) { rbBytes.delete(rb); recount(); return oDelRb.call(this, rb) }
     let curRb = null
     const oBindRb = proto.bindRenderbuffer
     proto.bindRenderbuffer = function (t, rb) { curRb = rb; return oBindRb.call(this, t, rb) }
@@ -104,22 +108,39 @@ const fps = (t, ms) => t.ev(async ms => {
   const sec = (performance.now() - t0) / 1000
   const frames = globalThis.cc.director.getTotalFrames() - f0
   const logic = g.perf.logic.slice().sort((a, b) => a - b)
-  return { fps: +(frames / sec).toFixed(1), rafFps: +(raf / sec).toFixed(1), worstFrameMs: Math.round(worst),
+  const st = c.world.stats ? c.world.stats() : { drawCalls: 0, tris: 0 }
+  // 每帧 tick 后 gl.finish：一帧 CPU + GPU 的总耗时（2 秒）
+  const gl = globalThis.cc.game.canvas.getContext('webgl2') || globalThis.cc.game.canvas.getContext('webgl')
+  const fin = []
+  d.tick = function (dt) { const a = performance.now(); const r = tick0.call(this, dt); gl.finish(); fin.push(performance.now() - a); return r }
+  c.hold(true)
+  await new Promise(r => setTimeout(r, 2000))
+  c.hold(false)
+  d.tick = tick0
+  fin.sort((a, b) => a - b)
+  return { draws: st.drawCalls, tris: st.tris, gpuMedianMs: +(fin[fin.length >> 1] || 0).toFixed(1), gpuP95Ms: +(fin[Math.floor(fin.length * 0.95)] || 0).toFixed(1),
+    fps: +(frames / sec).toFixed(1), rafFps: +(raf / sec).toFixed(1), worstFrameMs: Math.round(worst),
     logicMedianMs: +(logic[logic.length >> 1] || 0).toFixed(2), logicMaxMs: +g.perf.maxLogic.toFixed(1),
     tickMedianMs: +(ticks[ticks.length >> 1] || 0).toFixed(1), tickP95Ms: +(ticks[Math.floor(ticks.length * 0.95)] || 0).toFixed(1) }
 }, ms)
 
 export default async function (t) {
   await t.init(HOOK)
+  // --quality：开机前写进偏好（≈ 玩家上次存的画质），开机就按这一档建缓冲，显存数才准
+  const wantQ = t.opt('quality', '')
+  if (wantQ) await t.init(q => { try { localStorage.setItem('chailou233.v1.prefs', JSON.stringify({ quality: q })) } catch {} }, wantQ)
   await t.open()
   const bootMs = await t.ready(120000)
   await t.wait(2000)
-  const out = { size: `${t.viewport.width}x${t.viewport.height}@${t.viewport.deviceScaleFactor}`, bootMs, steps: [] }
+  const q = await t.ev(() => globalThis.__chailou.world.quality || '')
+  console.log(`画质：${q || '（没有画质分档）'}`)
+  const out = { size: `${t.viewport.width}x${t.viewport.height}@${t.viewport.deviceScaleFactor}`, quality: q, bootMs, steps: [] }
   const line = (name, m, f) => {
     out.steps.push({ name, mem: { ...m, tex: MB(m.tex), texMax: MB(m.texMax), rb: MB(m.rb), js: MB(m.js), jsTotal: MB(m.jsTotal) }, fps: f || null })
     console.log(`[${name}] 贴图 ${MB(m.tex)}MB（${m.texCount} 张，峰值 ${MB(m.texMax)}MB；最大 ${m.big.join(' ')}）· 渲染缓冲 ${MB(m.rb)}MB · ` +
       `JS 堆 ${MB(m.js)}MB（总 ${MB(m.jsTotal)}MB）· 画布 ${m.canvas.join('x')}` +
-      (f ? `\n    帧率 ${f.fps}（rAF ${f.rafFps}，最慢一帧 ${f.worstFrameMs} ms）· 每帧逻辑中位 ${f.logicMedianMs} ms、最慢 ${f.logicMaxMs} ms · 引擎每帧 JS 耗时中位 ${f.tickMedianMs} ms、95% ${f.tickP95Ms} ms` : ''))
+      (f ? `\n    帧率 ${f.fps}（rAF ${f.rafFps}，最慢一帧 ${f.worstFrameMs} ms）· 每帧逻辑中位 ${f.logicMedianMs} ms、最慢 ${f.logicMaxMs} ms · 引擎每帧 JS 耗时中位 ${f.tickMedianMs} ms、95% ${f.tickP95Ms} ms` +
+        `\n    绘制 ${f.draws} 次 · 三角形 ${f.tris} · 每帧 + gl.finish 中位 ${f.gpuMedianMs} ms、95% ${f.gpuP95Ms} ms` : ''))
   }
   console.log(`启动：打开页面 → 首页可点 ${bootMs} ms`)
   line('首页', await mem(t))
