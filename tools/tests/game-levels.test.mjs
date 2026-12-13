@@ -197,17 +197,39 @@ console.log('  分段起爆 ✓')
   console.log(`  定向倒塌（${Contract.toppled}）✓`)
 }
 
-// 街边粉碎机挡人框（原版 2bf27d7 起记成 grinder_site）：从大地块回到街道后被 leaveLevel 一起收掉，粉碎机不挡人了——原版如此，照搬（PLAN §6）
+// 街边粉碎机挡人框（原版 2bf27d7 起记成 grinder_site）：从大地块回到街道（街边单 / 首页背景）时 leaveLevel 把街边这台的挡人框加回来
+// （2bf27d7 原样只收不加，回到街道后能走进粉碎机里；两边一起修，PLAN §6）。233 还没接爬塔主循环，只测大地块往返
 {
   const { g } = await fresh()
-  const tags = () => g.player.boxes.map(b => b.tag)
-  assert.equal(tags().filter(t => t === 'grinder_site').length, 1, '开局：街边粉碎机挡人（标签 grinder_site）')
+  const grinderBoxes = () => g.player.boxes.filter(b => b.tag === 'grinder_site')
+  const streetFp = g.grinder.footprint()
+  /** 只有一个 grinder_site，正好是街边那台的占地 */
+  const streetBoxOnly = () => {
+    const bs = grinderBoxes()
+    return bs.length === 1 && [bs[0].minx, bs[0].minz, bs[0].maxx, bs[0].maxz].every((v, i) => Math.abs(v - streetFp[i]) < 1e-6)
+  }
+  /** 站到街边粉碎机正中会不会卡住（挡人框不限高度，站进去就算）；探完放回原处 */
+  const blockedAtStreetGrinder = () => {
+    const { x, z, y } = g.player
+    g.player.teleport((streetFp[0] + streetFp[2]) / 2, (streetFp[1] + streetFp[3]) / 2, 0)
+    const hit = g.player.embedded()
+    g.player.teleport(x, z, y)
+    return hit
+  }
+  assert.ok(streetBoxOnly() && blockedAtStreetGrinder(), '开局：街边粉碎机挡人（标签 grinder_site）')
   await g.requestStart('lv21')
-  assert.ok(tags().filter(t => t === 'grinder_site').length >= 1, '大地块：每台粉碎机都挡人')
+  assert.ok(g.district.loaded() && g.grinder.siteCount() >= 1)
+  assert.equal(grinderBoxes().length, g.grinder.siteCount(), '大地块：每台粉碎机都挡人')
   await g.requestStart('chimney')
-  assert.ok(!g.district.loaded())
-  assert.equal(tags().filter(t => t === 'grinder_site').length, 0, '回到街道：街边粉碎机的挡人框跟着大地块的一起收掉了（原版问题，照搬）')
-  console.log('  街边粉碎机挡人框：回到街道后没了（照搬原版 2bf27d7）✓')
+  assert.ok(!g.district.loaded() && g.grinder.siteCount() === 1)
+  assert.ok(streetBoxOnly(), '大地块回街边单：街边粉碎机的挡人框加回来了（只有一个，位置是街边那台）')
+  assert.ok(blockedAtStreetGrinder(), '大地块回街边单：站不进街边粉碎机')
+  await g.requestStart('lv21')
+  g.loadHomeBackdrop()
+  assert.ok(!g.district.loaded() && g.grinder.siteCount() === 1)
+  assert.ok(streetBoxOnly(), '大地块回首页背景：街边粉碎机的挡人框加回来了')
+  assert.ok(blockedAtStreetGrinder(), '大地块回首页背景：站不进街边粉碎机')
+  console.log('  街边粉碎机挡人框：大地块回街边单 / 首页背景后照样挡人 ✓')
 }
 
 assert.ok(furnished > 0, '三单里至少有一栋主楼摆了家具')
