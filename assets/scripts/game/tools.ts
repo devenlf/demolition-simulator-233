@@ -73,6 +73,11 @@ export class Tools {
 
   constructor(private onImpact: (tool: any, charge: number) => void, private onSwing: (tool: any) => void) {}
 
+  /** 合同模式的出手冷却清零（接单、自由拆、开合同板时；原版 2bf27d7 Tools.ResetContractCooldown——原版冷却按「合同 / 爬塔各工具」分开记，合同模式这一份就是这里的 cooldown） */
+  resetContractCooldown() {
+    this.cooldown = 0
+  }
+
   equip(id: string) {
     const def = CONFIG.Tools.find((t: any) => t.id === id)
     if (!def) return

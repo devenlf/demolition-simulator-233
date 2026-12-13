@@ -79,6 +79,8 @@ export class HudLayer {
   // 工具栏
   private readonly slots: Slot[] = []
   private readonly ultBtn: Btn
+  private readonly ultWrap: HTMLDivElement
+  private readonly ultRing: ReturnType<typeof ring>
   private readonly hint: HTMLDivElement
   private readonly perf: HTMLDivElement
   // 合同条
@@ -237,8 +239,13 @@ export class HudLayer {
     show(this.boost, false)
 
     // ---- 奇点炮
-    this.ultBtn = button('⚡ 奇点炮 [Q]', 'primary', 'md', () => this.cb.onUltimate(), this.safe, 'hud-ult')
-    this.ultBtn.setVisible(false)
+    // 主动技能按钮（原版 2bf27d7 adUI_.skillWrap：电脑上才出，左边带冷却圈；手机由触控面板的「技能」键负责）
+    this.ultWrap = div('hud-skill row', this.safe)
+    this.ultWrap.id = 'hud_skill_wrap'
+    this.ultRing = ring(36, 3.5, this.ultWrap, C.yellow, 'rgba(24,28,34,0.75)')
+    this.ultBtn = button('⚡ 奇点炮 [Q]', 'primary', 'md', () => this.cb.onUltimate(), this.ultWrap, 'hud-ult')
+    this.ultBtn.root.id = 'hud_skill_btn'
+    show(this.ultWrap, false)
 
     // ---- 底部工具栏
     const barRow = div('hud-bar row', this.safe)
@@ -502,19 +509,24 @@ export class HudLayer {
       show(s.dot, locked && !!t.canBuy)
     }
 
-    // ---- 奇点炮
+    // ---- 主动技能（奇点炮）
     const u = v.ult
-    this.ultBtn.setVisible(!!u)
+    show(this.ultWrap, !!u)
     if (u) {
-      const cd = Math.max(0, Math.ceil(u.cd || 0))
-      const key = cd * 2 + (mobile ? 1 : 0)
-      if (String(key) !== this.lastUltKey) {
-        this.lastUltKey = String(key)
+      const cdRaw = Math.max(0, u.cd || 0)
+      const cdMax = Math.max(0.01, u.cdMax || 10)
+      const cd = Math.max(0, Math.ceil(cdRaw))
+      this.ultRing.set(cdRaw > 0 ? Math.min(1, cdRaw / cdMax) : 0)
+      show(this.ultRing.root, cd > 0)
+      const name = u.name || '技能'
+      const key = `${name}|${cd}|${mobile ? 1 : 0}`
+      if (key !== this.lastUltKey) {
+        this.lastUltKey = key
         if (cd > 0) {
           this.ultBtn.setText(`⚡ 冷却 ${cd}s`)
           this.ultBtn.setDisabled(true)
         } else {
-          this.ultBtn.setText(mobile ? '⚡ 奇点炮' : '⚡ 奇点炮 [Q]')
+          this.ultBtn.setText(mobile ? `⚡ ${name}` : `⚡ ${name} [Q]`)
           this.ultBtn.setDisabled(false)
         }
       }

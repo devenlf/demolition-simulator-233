@@ -1,6 +1,7 @@
 // 手机横屏操作面板（≈ TouchPad.lua：暖棕圆盘 + 金边 + 图标 + 文字，画在一块全屏 canvas 上，压在界面下面）。
 // 左手：摇杆（默认浮动：左下区域按哪儿哪儿就是摇杆中心）
-// 右手拇指区：出手（按住连打，按住拖动还能转视角）、连续、跳、引爆（贴了炸药才出现）；换工具直接点底部工具栏
+// 右手拇指区：出手（按住连打，按住拖动还能转视角）、连续、跳、引爆（贴了炸药才出现）、技能（拿着带主动技能的武器才出现，
+// 原版 2bf27d7：冷却中灰掉 + 金色进度圈 + 秒数）；换工具直接点底部工具栏
 // （原版 4b7df89 去掉了右侧「切换」键；老存档里存的「切换」位置读出来直接不用）
 // 其余区域拖动 = 转视角。自定义布局：拖动位置、调每个按键的大小和透明度（编辑条是 DOM，挂在界面舞台上）。
 // 电脑上「在电脑上试手机按键」（forced）：鼠标左键就是一根手指（指针事件天然统一）。
@@ -12,9 +13,9 @@ import type { PadKey, PadLayout, PadSlot, PadView } from './view'
 const S = 1.3
 const DESIGN_SHORT = 1080
 
-export const PAD_KEYS: PadKey[] = ['stick', 'hit', 'loop', 'blast', 'jump']
-export const PAD_NAMES: Record<PadKey, string> = { stick: '移动摇杆', hit: '出手键', loop: '连续', blast: '引爆', jump: '跳' }
-const BASE_R: Record<PadKey, number> = { stick: 150, hit: 132, loop: 66, blast: 80, jump: 78 }
+export const PAD_KEYS: PadKey[] = ['stick', 'hit', 'loop', 'blast', 'jump', 'skill']
+export const PAD_NAMES: Record<PadKey, string> = { stick: '移动摇杆', hit: '出手键', loop: '连续', blast: '引爆', jump: '跳', skill: '技能' }
+const BASE_R: Record<PadKey, number> = { stick: 150, hit: 132, loop: 66, blast: 80, jump: 78, skill: 76 }
 const HIT_RING = 1.18
 const SIZE_MIN = 0.6, SIZE_MAX = 1.6
 const ALPHA_MIN = 0.3
@@ -27,6 +28,8 @@ export const PAD_DEFAULT: PadLayout = {
   blast: { ax: 'r', ay: 'b', x: 360, y: 505, size: 1.0, alpha: 1.0 },
   // 出手键左边（和出手键外圈不重叠）
   jump: { ax: 'r', ay: 'b', x: 455, y: 120, size: 1.0, alpha: 1.0 },
+  // 通用主动技能键（带技能 / 大招的武器才显示；与出手 / 跳 / 连打 / 引爆均错开）
+  skill: { ax: 'r', ay: 'b', x: 490, y: 350, size: 1.0, alpha: 1.0 },
 }
 
 /** 每种工具在出手键上的字 */
@@ -219,6 +222,7 @@ export class TouchPad {
   private liveButtons(): PadKey[] {
     const l: PadKey[] = ['hit', 'loop', 'jump']
     if (this.status.blast > 0) l.push('blast')
+    if (this.status.skill) l.push('skill')
     return l
   }
 
@@ -427,8 +431,8 @@ export class TouchPad {
     return r
   }
 
-  /** 引爆 / 跳 这类「按一下」的按键 */
-  consumePress(key: 'blast' | 'jump' | 'loop'): boolean {
+  /** 引爆 / 跳 / 技能 这类「按一下」的按键 */
+  consumePress(key: 'blast' | 'jump' | 'loop' | 'skill'): boolean {
     const p = !!this.presses[key]
     delete this.presses[key]
     return p
@@ -528,6 +532,7 @@ export class TouchPad {
     this.drawSmall('loop', 'ui_loop', '连续', this.loop, 1)
     this.drawSmall('jump', 'ui_jump', '跳', false, this.status.canJump === false ? 0.45 : 1)
     if (this.status.blast > 0 || this.editing) this.drawBlast()
+    if (this.status.skill || this.editing) this.drawSkill()
     this.drawHit()
     if (this.editing) this.drawEditMarks()
   }
@@ -729,6 +734,36 @@ export class TouchPad {
     ctx.fillStyle = `rgba(255,214,120,${a.toFixed(3)})`
     ctx.fill()
     this.label(String(this.status.blast), bx, by, br * 1.15, a, [60, 30, 10])
+  }
+
+  /** 技能键（≈ TouchPad.lua drawSkill）：可用时蓝光呼吸；冷却中灰盘 + 半透明图标 + 金色进度圈 + 「Ns」 */
+  private drawSkill() {
+    const ctx = this.ctx
+    const s = this.status.skill || { name: '技能', icon: 'tool_ad_plasma', cd: 0, cdMax: 10 }
+    const [x, y, r0, a] = this.geom('skill')
+    const cd = Math.max(0, s.cd || 0)
+    const cdMax = Math.max(0.01, s.cdMax || 10)
+    const ready = cd <= 0.01
+    const pressed = !!this.btn.skill && ready
+    const r = r0 * (pressed ? 0.92 : 1)
+    const icon = s.icon || 'tool_ad_plasma'
+    if (ready) {
+      const k = 0.5 + 0.5 * Math.sin(this.time * 4.5)
+      this.glow(x, y, r * 0.85, r + (14 + 5 * k) * S, [90, 210, 255], (0.36 + 0.2 * k) * a)
+      this.disc(x, y, r, pressed ? [60, 145, 200, 0.95] : [40, 100, 150, 0.92], [20, 48, 82, 0.94], [140, 224, 255, 1], 3.5 * S, a)
+      this.icon(icon, x, y - r * 0.16, r * 0.86, a)
+    } else {
+      this.disc(x, y, r, [44, 48, 56, 0.88], [22, 24, 28, 0.9], [128, 140, 156, 0.8], 3.5 * S, a)
+      this.icon(icon, x, y - r * 0.16, r * 0.84, a * 0.42)
+      const frac = Math.min(1, cd / cdMax)
+      ctx.beginPath()
+      ctx.arc(x, y, r + 4 * S, -Math.PI * 0.5, -Math.PI * 0.5 + frac * Math.PI * 2)
+      ctx.strokeStyle = `rgba(255,214,120,${(0.95 * a).toFixed(3)})`
+      ctx.lineWidth = 5 * S
+      ctx.stroke()
+      this.label(`${Math.ceil(cd)}s`, x, y - r * 0.12, r * 0.58, a, [255, 224, 130])
+    }
+    this.label(s.name || '技能', x, y + r * 0.56, r * 0.34, a)
   }
 
   /** 编辑模式：虚线圈 + 名字，选中的金色实线 */

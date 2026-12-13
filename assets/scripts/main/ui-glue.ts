@@ -125,7 +125,9 @@ export class UiGlue {
     h.contract = V.contractBarView(g.specialScene())
     if (h.contract) g.hud.checkTip('special', h.contract.special, true)
     h.contractMini = Prefs.hudMini
-    h.ult = cur && cur.id === 'ad_plasma' ? { cd: g.ultCd } : null
+    // 主动技能（原版 2bf27d7：带 skill 的武器；电脑上出按钮，触控面板启用时由面板的「技能」键负责）
+    const skill = g.skillStatus()
+    h.ult = skill && !g.isMobile ? { cd: skill.cd, cdMax: skill.cdMax, name: skill.name } : null
     h.banner = g.ui.banner ? { kind: g.ui.banner.kind, text: g.ui.banner.text, remain: g.ui.banner.remain ?? null, total: g.ui.banner.total ?? null } : null
     h.boost = g.ui.boost && !g.ui.cratesModal ? V.boostCardView(g.ui.boost, g.ui.boostLeft) : null
     g.hud.combo = g.combo   // 飘字要让开准星旁的连击字
@@ -217,6 +219,7 @@ export class UiGlue {
     p.blast = g.blast.count() > 0 && !g.blast.armed() ? g.blast.count() : 0
     p.firing = g.tools.isFiring()
     p.canJump = g.player.canJump()
+    p.skill = skill
     p.layout = V.padLayoutFromState()
     p.floating = State.pad.floating !== false
     p.editing = g.ui.padEditing

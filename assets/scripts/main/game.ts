@@ -69,7 +69,7 @@ export interface GameInput {
   /** 这一帧按下的键（小写 KeyboardEvent.key：'f' 'q' 'g' ' ' 'r' 'e' 'b' 'tab' 'c' 'p' 'escape' '1'..'9'） */
   keys: Set<string>
   /** 触控面板按一下的键 */
-  press?: { blast?: boolean; jump?: boolean }
+  press?: { blast?: boolean; jump?: boolean; skill?: boolean }
 }
 
 export function newGameInput(): GameInput {
@@ -480,7 +480,9 @@ export class MainGame {
     // 粉碎机
     this.grinder.build(GRINDER_POS, GRINDER_YAW)
     const fp = this.grinder.footprint()
-    this.player.addBox(fp[0], fp[1], fp[2], fp[3])
+    // 原版 2bf27d7 起街边粉碎机的挡人框也记成 grinder_site（爬塔藏街道时按这个标签收 / 放）；
+    // 副作用：从大地块回到街道（leaveLevel 收掉所有 grinder_site）后街边粉碎机不挡人了——原版如此，照搬，见 PLAN §6
+    this.player.addBox(fp[0], fp[1], fp[2], fp[3], 'grinder_site')
     this.player.setBounds(STREET_BOUNDS[0], STREET_BOUNDS[1], STREET_BOUNDS[2], STREET_BOUNDS[3])
     this.player.teleport(PLAYER_START.x, PLAYER_START.z)
     this.player.yaw = 0.0
@@ -1144,15 +1146,24 @@ export class MainGame {
     }
   }
 
-  /** 神装「超载蓝焰拆楼炮」大招：10 秒 CD「奇点坍缩弹」≈ fireUltimate */
+  /** 手上武器的主动技能状态（原版 2bf27d7 skillStatus：带 skill 的武器才有；合同模式就是「超载蓝焰拆楼炮」的奇点炮） */
+  skillStatus(): { name: string; icon: string; cd: number; cdMax: number } | null {
+    const tool = this.tools.current() as ToolDef | null
+    const sk = tool ? (tool as any).skill : null
+    if (!tool || !sk) return null
+    return { name: sk.name, icon: sk.icon || 'tool_' + tool.id, cd: this.ultCd, cdMax: sk.cd ?? tool.ultimateCd ?? 10.0 }
+  }
+
+  /** 主动技能：神装「超载蓝焰拆楼炮」10 秒 CD「奇点坍缩弹」≈ fireUltimate（原版 2bf27d7 起按 tool.skill 判断、冷却 skill.cd） */
   fireUltimate() {
     const tool = this.tools.current() as ToolDef | null
-    if (!tool || tool.id !== 'ad_plasma') return
+    const sk = tool ? (tool as any).skill : null
+    if (!tool || !sk) return
     if (this.ultCd > 0) {
       this.hud.showToast(`充能中，还剩${ceil(this.ultCd)}秒`, WHITE, 1.2)
       return
     }
-    this.ultCd = tool.ultimateCd ?? 10.0
+    this.ultCd = sk.cd ?? tool.ultimateCd ?? 10.0
     const eye = this.eye(), dir = this.aimDir()
     const start = this.muzzleWorldPos() ?? v(eye.x + dir.x * 0.5, eye.y + dir.y * 0.5, eye.z + dir.z * 0.5)
     this.sfx('whoosh', { gain: 1.0 })
@@ -1635,6 +1646,7 @@ export class MainGame {
     this.popups.close('result')
     this.popups.close('overtime')
     this.adWeaponFx.clear()
+    this.tools.resetContractCooldown() // 原版 2bf27d7 startContract
     if (this.popups.isOpen('shop')) this.popups.close('shop')
     // 规则那一半：收训练卡、清补给条、放弃在干的单、收回试用 / 清道具 / 清本单广告次数、本单状态回到入门工具、耗材账清零
     const id0 = State.trialTool
@@ -1877,6 +1889,7 @@ export class MainGame {
     this.popups.close('result')
     this.popups.close('overtime')
     this.adWeaponFx.clear()
+    this.tools.resetContractCooldown() // 原版 2bf27d7 freeMode
     Flow.enterFreeMode()
     this.popups.resumePlay()
     this.event('contract_start', { contract: Contract.def ? Contract.def.id : 'free', mode: 'free' })
@@ -1923,6 +1936,7 @@ export class MainGame {
       this.popups.close('result')
       this.popups.close('overtime')
       this.adWeaponFx.clear()
+      this.tools.resetContractCooldown() // 原版 2bf27d7 toggleBoard
       AdOffers.resetContract()
       this.openBoard()
     }
@@ -2342,6 +2356,7 @@ export class MainGame {
     // 原版 4b7df89 去掉了「切换」键（TouchPad.ConsumePress("swap") 那一行删了）
     if (!modal && input.press) {
       if (input.press.blast) this.detonate()
+      if (input.press.skill) this.fireUltimate() // 触控面板「技能」键（原版 2bf27d7 TouchPad.ConsumePress("skill")）
     }
     this.weakTimer = max(0, this.weakTimer - realDt)
     this.hardToastTimer = max(0, this.hardToastTimer - realDt)

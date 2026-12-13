@@ -142,8 +142,11 @@ export interface HudView {
   contract?: ContractBarView | null
   /** 合同条收起成一行（Prefs.hudMini）；点「收起」/ 点那一行回调 onContractMini */
   contractMini: boolean
-  /** 奇点炮大招按钮（拿着「超载蓝焰拆楼炮」时给）：cd 剩余秒数，0 = 可用 */
-  ult?: { cd: number } | null
+  /**
+   * 主动技能按钮（拿着带 skill 的武器时给：现在只有「超载蓝焰拆楼炮」的奇点炮）：cd 剩余秒数（0 = 可用）、cdMax 冷却总长、name 技能名。
+   * 原版 2bf27d7：只在电脑上出（带冷却圈）；手机 / 「在电脑上试手机按键」时由触控面板右侧的「技能」键负责（PadView.skill），这里不给
+   */
+  ult?: { cd: number; cdMax?: number; name?: string } | null
   /** 顶部「免耗材 3 分钟」激励补给条（Hud.SetAdBanner）；null 收起 */
   banner?: AdBannerView | null
   /** 开箱加倍卡片（CratePanel.ShowBoost）；null 收起 */
@@ -819,7 +822,7 @@ export interface PadSlot {
 }
 
 /** 手机按键（原版 4b7df89 去掉了「切换」：换工具直接点底部工具栏） */
-export type PadKey = 'stick' | 'hit' | 'loop' | 'blast' | 'jump'
+export type PadKey = 'stick' | 'hit' | 'loop' | 'blast' | 'jump' | 'skill'
 export type PadLayout = Record<PadKey, PadSlot>
 
 export interface PadView {
@@ -837,6 +840,8 @@ export interface PadView {
   firing?: boolean
   /** 能不能跳（空中半透明） */
   canJump?: boolean
+  /** 手上武器的主动技能（原版 2bf27d7 TouchPad「技能」键：有才出；cd 剩余秒、cdMax 冷却总长、icon 图标名） */
+  skill?: { name: string; icon: string; cd: number; cdMax: number } | null
   /** 存档里的布局（缺的补默认）、摇杆浮动 */
   layout?: Partial<PadLayout> | null
   floating: boolean

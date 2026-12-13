@@ -204,7 +204,8 @@ ${gaps()}
 .slot.lock .img{filter:grayscale(1) brightness(0.62);opacity:0.65;}
 .hud-hint{position:absolute;bottom:80px;left:0;right:0;display:flex;justify-content:center;}
 .hud-hint-t{width:46%;text-align:center;font-size:${pt(14)};color:#fff;text-shadow:${TS};white-space:pre-line;}
-.hud-ult{position:absolute;bottom:78px;right:18px;width:114px;height:42px;font-size:${pt(13)};padding:0 8px;}
+.hud-skill{position:absolute;bottom:78px;right:18px;gap:6px;align-items:center;}
+.hud-ult{min-width:114px;height:42px;font-size:${pt(13)};padding:0 8px;}
 .toastcol{position:absolute;top:236px;left:0;right:0;display:flex;flex-direction:column;align-items:center;pointer-events:none;}
 .toastcol>*+*{margin-top:10px;}
 .toast{width:100%;display:flex;justify-content:center;pointer-events:none;}

@@ -298,6 +298,7 @@ const lay = {
   stick: { ax: 'l', ay: 'b', x: 255, y: 250, size: 1.2, alpha: 0.8 }, hit: { ax: 'r', ay: 'b', x: 225, y: 215, size: 1, alpha: 1 },
   loop: { ax: 'r', ay: 'b', x: 172, y: 478, size: 1, alpha: 1 },
   blast: { ax: 'r', ay: 't', x: 360, y: 505, size: 0.7, alpha: 0.5 }, jump: { ax: 'r', ay: 'b', x: 455, y: 120, size: 1, alpha: 1 },
+  skill: { ax: 'r', ay: 'b', x: 490, y: 350, size: 1.1, alpha: 0.9 }, // 原版 2bf27d7 加的「技能」键
 }
 State.dirty = false
 padLayoutToState({ ...lay, swap: { ax: 'r', ay: 'b', x: 505, y: 330, size: 1, alpha: 1 } })

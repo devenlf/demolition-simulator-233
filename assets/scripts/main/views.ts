@@ -61,8 +61,8 @@ const SEG_NAME = ['新手', '电动入门', '钢混', '挖掘机', '长臂', '�
 /** 工具棚网格最多几张卡（≈ Shop.lua 第 25 行 MAX_CARDS） */
 const MAX_CARDS = 9
 
-/** 触控面板按键（≈ TouchPad.lua 第 21 行 KEYS；原版 4b7df89 去掉了「切换」）与大小 / 透明度范围（第 26–27 行） */
-const PAD_KEYS: PadKey[] = ['stick', 'hit', 'loop', 'blast', 'jump']
+/** 触控面板按键（≈ TouchPad.lua 第 21 行 KEYS；原版 4b7df89 去掉了「切换」、2bf27d7 加了「技能」）与大小 / 透明度范围（第 26–27 行） */
+const PAD_KEYS: PadKey[] = ['stick', 'hit', 'loop', 'blast', 'jump', 'skill']
 const PAD_SIZE_MIN = 0.6
 const PAD_SIZE_MAX = 1.6
 const PAD_ALPHA_MIN = 0.3

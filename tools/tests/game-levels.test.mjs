@@ -197,6 +197,19 @@ console.log('  分段起爆 ✓')
   console.log(`  定向倒塌（${Contract.toppled}）✓`)
 }
 
+// 街边粉碎机挡人框（原版 2bf27d7 起记成 grinder_site）：从大地块回到街道后被 leaveLevel 一起收掉，粉碎机不挡人了——原版如此，照搬（PLAN §6）
+{
+  const { g } = await fresh()
+  const tags = () => g.player.boxes.map(b => b.tag)
+  assert.equal(tags().filter(t => t === 'grinder_site').length, 1, '开局：街边粉碎机挡人（标签 grinder_site）')
+  await g.requestStart('lv21')
+  assert.ok(tags().filter(t => t === 'grinder_site').length >= 1, '大地块：每台粉碎机都挡人')
+  await g.requestStart('chimney')
+  assert.ok(!g.district.loaded())
+  assert.equal(tags().filter(t => t === 'grinder_site').length, 0, '回到街道：街边粉碎机的挡人框跟着大地块的一起收掉了（原版问题，照搬）')
+  console.log('  街边粉碎机挡人框：回到街道后没了（照搬原版 2bf27d7）✓')
+}
+
 assert.ok(furnished > 0, '三单里至少有一栋主楼摆了家具')
 console.log('game-levels：' + perf.join('\n  '))
 console.log('game-levels：第三 / 四 / 五章、夜班、分段起爆、定向爆破、定向倒塌 全部通过')
