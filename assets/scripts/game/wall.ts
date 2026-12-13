@@ -168,6 +168,26 @@ interface SupportScratch { val: Uint8Array; bucket: Int32Array[]; blen: Int32Arr
 function newScratch(): SupportScratch {
   return { val: new Uint8Array(0), bucket: [], blen: new Int32Array(256), v: 0, k: 0 }
 }
+/**
+ * 只读支撑分析器的进度（≈ 原版 2bf27d7 BeginAnalyzeSupport 返回的 st）：阶段 seed（放种子）→ prop（传播）→ scan（收悬空格）→
+ * 碎块预演多算一轮回 seed（最多 2 轮）→ done。val / excluded 每格一字节；buckets[v] 的前 blen[v] 个是支撑值 v 的格子下标
+ */
+export interface SupportAnalyzer {
+  phase: 'seed' | 'prop' | 'scan' | 'done'
+  round: number
+  seedZ: number
+  lvl: number
+  k: number
+  scanZ: number
+  scanStartOut: number
+  nTotal: number
+  val: Uint8Array
+  buckets: Int32Array[]
+  blen: Int32Array
+  excluded: Uint8Array
+  out: WallCellRef[]
+}
+
 /** 同步求解共用一份（同步调用不会重入：碎块带下来的那几轮是在上一轮用完暂存之后才算的） */
 const shared_ = newScratch()
 /** 分帧求解备用的一份：中途让出时别的墙可能在同步求解，不能共用 shared_；同时有两个分帧求解时后来的自己新建 */
@@ -304,6 +324,11 @@ export class Wall {
   towerHpMul = 1.0
   towerSupportLossMul = 1.0
   towerFragile = false
+  /**
+   * 打碎过格子的次数（≈ 原版 2bf27d7 Wall.lua 第 1160 / 1746 行 self.damageSeq：ApplyDamage 打碎了东西、DestroyBox 时 +1；
+   * DetachCells / SolveSupport 不加）。爬塔超武分帧塌落队列拿它判断「这栋楼外部被打过、要重新算支撑」。没打过时 undefined（同原版 nil）
+   */
+  damageSeq: number | undefined = undefined
 
   // 调色板缓存（下标 = 调色板号）
   private palHp = new Float64Array(64)
@@ -907,6 +932,7 @@ export class Wall {
     }
     if (frag && destroyed.length > 0 && Wall.fragFrameRemain > 0) this.fragileChain(destroyed, maxCells)
     if (this.pieceOf && destroyed.length > 0) this.expandPieces(destroyed, maxCells)
+    if (destroyed.length > 0) this.damageSeq = (this.damageSeq ?? 0) + 1 // 原版 2bf27d7 第 1160 行
     return { destroyed, damaged, blocked, matKey: hitMat }
   }
 
@@ -1195,6 +1221,225 @@ export class Wall {
     return this.solveSupport()
   }
 
+  // ---------------------------------------------------------------- 只读支撑分析器（爬塔超武分帧塌落用）
+  // ≈ 原版 2bf27d7 Wall.lua 第 1412–1695 行 BeginAnalyzeSupport / StepAnalyzeSupport / AnalyzeSupport / DetachCells（合同模式不用）。
+  // 和 solveSupport 一样的传播规则（贴地 / 跨楼挂点满值、往上不衰减、横向按材质衰减、往下挂 hangLoss、钉子只保自己、危楼倍率），
+  // 但只读：失去支撑的格子记进分析器自己的 excluded 表、不改网格，碎块整块带下来也只是「预演」（最多再算两轮）。
+  // 分帧：按工作量预算推进，返回 [done, fallen, usedWork]；工作量记法照抄原版（种子每层 z 记 nx·ny/4、传播每处理一格记 1、
+  // 收集每层 z 记 nx·ny·0.4、多算一轮记 1），超预算就停在当前位置，下次接着做。分析完由调用方按批 detachCells 真正抠掉。
+  // 返回顺序：每一轮先按 z、y、x 扫出的悬空格，再是碎块带下来的格子（碎块里按下标从小到大，原版是 pairs 顺序）。
+  // 和原版的差别：钉子的遍历顺序（原版 pairs）不影响结果（钉子只设值、不入桶）。
+
+  /** 新建一个分析器（≈ BeginAnalyzeSupport） */
+  beginAnalyzeSupport(): SupportAnalyzer {
+    const MAX: number = CONFIG.Support.max
+    const n = this.nx * this.ny * this.nz
+    const buckets: Int32Array[] = []
+    for (let v = 0; v <= MAX; v++) buckets.push(new Int32Array(v === MAX ? 256 : 64))
+    return {
+      phase: 'seed', round: 0, seedZ: 0, lvl: MAX, k: 0, scanZ: 0, scanStartOut: 0, nTotal: n,
+      val: new Uint8Array(n), buckets, blen: new Int32Array(MAX + 1), excluded: new Uint8Array(n), out: [],
+    }
+  }
+
+  /** 按工作量预算推进分析：[done, fallen（没做完是 null）, usedWork]（≈ StepAnalyzeSupport；budget 不给 = 不限） */
+  stepAnalyzeSupport(st: SupportAnalyzer | null, workBudget?: number | null): [boolean, WallCellRef[] | null, number] {
+    if (!st || st.phase === 'done') return [true, st ? st.out : [], 0]
+    const nx = this.nx, ny = this.ny, nz = this.nz
+    const hp = this.hp, cb = this.cellb
+    const MAX: number = CONFIG.Support.max
+    const smul = this.towerSupportLossMul
+    const mul1 = smul === 1.0
+    const HANG: number = mul1 ? CONFIG.Support.hangLoss : Math.max(1, Math.floor(CONFIG.Support.hangLoss * smul + 0.5))
+    const loss = mul1 ? this.palLoss : this.towerLossTable()
+    const nxy = nx * ny
+    const budget = workBudget ?? 1e9
+    let work = 0
+    const val = st.val, excluded = st.excluded, blen = st.blen
+    const push = (v: number, i: number) => {
+      let a = st.buckets[v]
+      const m = blen[v]
+      if (m >= a.length) { const b = new Int32Array(a.length * 2); b.set(a); st.buckets[v] = a = b }
+      a[m] = i
+      blen[v] = m + 1
+    }
+    while (st.phase !== 'done') {
+      if (st.phase === 'seed') {
+        while (st.seedZ < nz) {
+          const z = st.seedZ
+          st.seedZ = z + 1
+          const base = nxy * z
+          val.fill(0, base, base + nxy)
+          if (!this.elevated) {
+            for (let x = 0; x < nx; x++) {
+              const i = base + x
+              if (hp[i] > 0 && !excluded[i]) { val[i] = MAX; push(MAX, i) }
+            }
+          }
+          work += nxy * 0.25
+          if (work >= budget && st.seedZ < nz) return [false, null, work]
+        }
+        if (this.attach) {
+          const probe = this.attachProbe
+          for (const a of this.attach) {
+            const i = a.i
+            if (hp[i] > 0 && !excluded[i] && val[i] === 0 && (!probe || probe(a))) { val[i] = MAX; push(MAX, i) }
+          }
+        }
+        for (const [i, kind] of this.anchors) {
+          if (hp[i] > 0 && !excluded[i] && val[i] === 0) {
+            const x = i % nx, y = Math.floor(i / nx) % ny, z = Math.floor(i / nxy)
+            const near = (x > 0 && hp[i - 1] > 0 && !excluded[i - 1])
+              || (x < nx - 1 && hp[i + 1] > 0 && !excluded[i + 1])
+              || (y > 0 && hp[i - nx] > 0 && !excluded[i - nx])
+              || (y < ny - 1 && hp[i + nx] > 0 && !excluded[i + nx])
+              || (z > 0 && hp[i - nxy] > 0 && !excluded[i - nxy])
+              || (z < nz - 1 && hp[i + nxy] > 0 && !excluded[i + nxy])
+            if (near || kind === 2) val[i] = MAX
+          }
+        }
+        st.phase = 'prop'
+        st.lvl = MAX
+        st.k = 0
+      } else if (st.phase === 'prop') {
+        while (st.lvl >= 1) {
+          const v = st.lvl
+          let k = st.k
+          while (k < blen[v]) {
+            const i = st.buckets[v][k++]
+            if (val[i] === v) {
+              work += 1
+              const x = i % nx
+              const y = ((i / nx) | 0) % ny
+              const z = (i / nxy) | 0
+              if (y < ny - 1) {
+                const j = i + nx
+                if (hp[j] > 0 && !excluded[j] && val[j] < v) { val[j] = v; push(v, j) }
+              }
+              if (y > 0 && v > HANG) {
+                const j = i - nx
+                const nv = v - HANG
+                if (hp[j] > 0 && !excluded[j] && val[j] < nv) { val[j] = nv; push(nv, j) }
+              }
+              if (x > 0) {
+                const j = i - 1
+                if (hp[j] > 0 && !excluded[j]) { const nv = v - loss[cb[j] >> 2]; if (nv > 0 && val[j] < nv) { val[j] = nv; push(nv, j) } }
+              }
+              if (x < nx - 1) {
+                const j = i + 1
+                if (hp[j] > 0 && !excluded[j]) { const nv = v - loss[cb[j] >> 2]; if (nv > 0 && val[j] < nv) { val[j] = nv; push(nv, j) } }
+              }
+              if (z > 0) {
+                const j = i - nxy
+                if (hp[j] > 0 && !excluded[j]) { const nv = v - loss[cb[j] >> 2]; if (nv > 0 && val[j] < nv) { val[j] = nv; push(nv, j) } }
+              }
+              if (z < nz - 1) {
+                const j = i + nxy
+                if (hp[j] > 0 && !excluded[j]) { const nv = v - loss[cb[j] >> 2]; if (nv > 0 && val[j] < nv) { val[j] = nv; push(nv, j) } }
+              }
+            }
+            if (work >= budget) { st.k = k; return [false, null, work] }
+          }
+          st.lvl = v - 1
+          st.k = 0
+        }
+        st.phase = 'scan'
+        st.scanZ = 0
+        st.scanStartOut = st.out.length
+      } else {
+        // scan
+        const y0 = this.elevated ? 0 : 1
+        const out = st.out
+        while (st.scanZ < nz) {
+          const z = st.scanZ
+          st.scanZ = z + 1
+          for (let y = y0; y < ny; y++) {
+            let i = nx * (y + ny * z)
+            for (let x = 0; x < nx; x++, i++) {
+              if (hp[i] > 0 && !excluded[i] && val[i] === 0) {
+                excluded[i] = 1
+                out.push(this.ref(i, x, y, z))
+              }
+            }
+          }
+          work += nxy * 0.4
+          if (work >= budget && st.scanZ < nz) return [false, null, work]
+        }
+        let needNextPass = false
+        if (this.pieceOf && out.length > st.scanStartOut) {
+          const before = out.length
+          this.expandPiecesExcluded(out, excluded)
+          if (out.length > before && st.round < 2) needNextPass = true
+        }
+        if (needNextPass) {
+          st.round++
+          st.phase = 'seed'
+          st.seedZ = 0
+          blen.fill(0)
+          work += 1
+          if (work >= budget) return [false, null, work]
+        } else {
+          st.phase = 'done'
+        }
+      }
+    }
+    return [true, st.out, work]
+  }
+
+  /** 只读求解：一口气分析完，返回失去支撑的格子（网格不动）≈ AnalyzeSupport */
+  analyzeSupport(): WallCellRef[] {
+    const st = this.beginAnalyzeSupport()
+    let r = this.stepAnalyzeSupport(st, 1e9)
+    while (!r[0]) r = this.stepAnalyzeSupport(st, 1e9)
+    return r[1]!
+  }
+
+  /**
+   * 把一批已经定下本帧要掉的格子真正从网格抠掉（≈ DetachCells；和 Collapse.spawn 同一帧做，空洞和掉落同帧出现）：
+   * 还在的才抠（hp 清零、实心数 −1、标脏），返回实际抠掉的那些（outBuf 给了就复用）。不加 damageSeq（同原版）
+   */
+  detachCells(cells: readonly WallCellRef[], outBuf?: WallCellRef[] | null): WallCellRef[] {
+    const out = outBuf ?? []
+    let cnt = 0
+    const hp = this.hp, nx = this.nx, ny = this.ny
+    for (let k = 0; k < cells.length; k++) {
+      const c = cells[k]
+      const idx = c.x + nx * (c.y + ny * c.z)
+      if (hp[idx] > 0) {
+        hp[idx] = 0
+        this.solid--
+        this.markDirty(c.x, c.y, c.z)
+        out[cnt++] = c
+      }
+    }
+    out.length = cnt
+    return out
+  }
+
+  /** 碎块整块掉的只读预演（≈ ExpandPiecesCore(list, excluded)）：还在、没排除的格子记进 excluded 并追加到 list，网格不动 */
+  private expandPiecesExcluded(list: WallCellRef[], excluded: Uint8Array): void {
+    const pieceOf = this.pieceOf, start = this.pieceStart, cells = this.pieceCells
+    if (!pieceOf || !start || !cells || !this.seenStamp) return
+    const hp = this.hp, nx = this.nx, ny = this.ny, nxy = nx * ny
+    const seen = this.seenStamp
+    const gen = ++this.seenGen
+    const n = list.length
+    for (let k = 0; k < n; k++) {
+      const c = list[k]
+      const p = pieceOf[c.x + nx * (c.y + ny * c.z)]
+      if (p >= 0 && seen[p] !== gen) {
+        seen[p] = gen
+        for (let q = start[p]; q < start[p + 1]; q++) {
+          const j = cells[q]
+          if (hp[j] > 0 && !excluded[j]) {
+            excluded[j] = 1
+            list.push(this.ref(j, j % nx, Math.floor(j / nx) % ny, Math.floor(j / nxy)))
+          }
+        }
+      }
+    }
+  }
+
   // ---------------------------------------------------------------- 批量移除、统计
 
   /** 剩余格子全部移除（拆完收尾）≈ CrumbleAll */
@@ -1234,7 +1479,10 @@ export class Wall {
         }
       }
     }
-    if (out.length > 0) this.expandPieces(out)
+    if (out.length > 0) {
+      this.expandPieces(out)
+      this.damageSeq = (this.damageSeq ?? 0) + 1 // 原版 2bf27d7 第 1746 行
+    }
     return out
   }
 
