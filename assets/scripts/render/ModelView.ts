@@ -6,20 +6,25 @@
 // 句柄 = 一个「摆放节点」（placeModel 摆整体）+ 下面一棵节点树（updateModel 照逻辑摆）。
 // 明暗在 shader 里按世界法线实时算（手持工具转身、开箱动画、粉碎机齿辊的亮面都跟着变），网格只按来源缓存一份。
 // 投影：世界里的模型（粉碎机、箱子、炸药、道具）投影；挂在镜头上的第一人称手持模型不投影（同原版）。
+// 自发光通道（爬塔武器 glow 槽，mat-spec opaqueGlow）：那一段单独一个 MeshRenderer + 这一路自己的材质，update 时把通道的颜色推进 uniform
+// （≈ 原版每帧 SetShaderParameter("MatEmissiveColor")；网格不换）。
 import { Mesh, MeshRenderer, Node, Quat, Vec3 } from 'cc'
 import type { BuiltMesh, ModelNode } from '../game/art/meshkit'
-import type { MatSpec } from '../game/art/mat-spec'
-import { getMaterial, meshFromMerged, setShadowFlags } from './meshes'
+import type { GlowChannel, MatSpec } from '../game/art/mat-spec'
+import { getMaterial, meshFromMerged, setShadowFlags, syncGlow } from './meshes'
 import { builtMeshGeos, nodeQuatArr, partGeos, BlendGeo } from './model-geo'
 
-interface CachedMesh { blend: BlendGeo['blend']; mesh: Mesh }
+interface CachedMesh { blend: BlendGeo['blend']; mesh: Mesh; glow?: GlowChannel }
 
 const builtCache = new WeakMap<BuiltMesh, CachedMesh[]>()
 const partCache = new Map<string, CachedMesh[]>()
 
 function meshesOf(geos: BlendGeo[]): CachedMesh[] {
-  return geos.map(g => ({ blend: g.blend, mesh: meshFromMerged(g.geo) }))
+  return geos.map(g => ({ blend: g.blend, mesh: meshFromMerged(g.geo), glow: g.glow }))
 }
+
+/** 渲染器子节点名：混合方式（+ 自发光通道） */
+const slotName = (cm: CachedMesh) => '#' + cm.blend + (cm.glow ? '~' + cm.glow.key : '')
 
 function builtMeshes(m: BuiltMesh): CachedMesh[] {
   let c = builtCache.get(m)
@@ -53,6 +58,8 @@ export class ModelInst {
   /** 摆放节点（placeModel 改它） */
   readonly place: Node
   private bound: Bound
+  /** 这棵树里用到的自发光通道（update 时推进材质） */
+  private glows = new Set<GlowChannel>()
   visible = true
   stats = { nodes: 0, renderers: 0 }
 
@@ -90,8 +97,9 @@ export class ModelInst {
     const list: CachedMesh[] = []
     if (n.mesh) list.push(...builtMeshes(n.mesh))
     if (n.part) list.push(...partMeshes(n.part.model, n.part.material))
+    for (const cm of list) if (cm.glow) { this.glows.add(cm.glow); syncGlow(cm.glow) }
     // 份数和混合方式都没变（炸药指示灯亮 / 灭这种只换颜色）：直接换网格，不重建节点
-    if (list.length === b.renderers.length && list.every((cm, i) => b.renderers[i].node.name === '#' + cm.blend)) {
+    if (list.length === b.renderers.length && list.every((cm, i) => b.renderers[i].node.name === slotName(cm))) {
       list.forEach((cm, i) => { b.renderers[i].mesh = cm.mesh })
       return
     }
@@ -99,20 +107,21 @@ export class ModelInst {
     b.renderers = []
     for (const cm of list) {
       // 网格挂在子节点上（同一个节点挂多个 MeshRenderer 不稳）；子节点不带变换
-      const c = new Node('#' + cm.blend)
+      const c = new Node(slotName(cm))
       c.setParent(b.node)
       const r = c.addComponent(MeshRenderer)
       r.mesh = cm.mesh
-      r.material = getMaterial(cm.blend)
+      r.material = getMaterial(cm.blend, false, false, cm.glow)
       setShadowFlags(r, this.cast && cm.blend === 'opaque', true)
       b.renderers.push(r)
       this.stats.renderers++
     }
   }
 
-  /** 节点树原地改过之后同步（变换、换材质、增删子节点） */
+  /** 节点树原地改过之后同步（变换、换材质、增删子节点、自发光通道的颜色） */
   update(n: ModelNode = this.model) {
     this.sync(n, this.bound)
+    for (const ch of this.glows) syncGlow(ch)
   }
 
   private sync(n: ModelNode, b: Bound) {

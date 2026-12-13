@@ -60,6 +60,17 @@ assert.equal(R.linToSrgb(-1), 0)
   assert.equal(R.blendOf(R.fromArtMat(R.alpha(1, 0, 0, 0.4))), 'alpha')
   assert.equal(R.blendOf(R.fromArtMat(R.glow(1, 0, 0, 0.6))), 'alpha')
   assert.equal(R.blendOf(R.fromArtMat(R.unlit(1, 0, 0))), 'opaque')
+  // 不透明自发光（爬塔武器 glow 槽）：顶点里不带自发光（种类 0），自发光色走通道 → 单独一份网格（渲染层单独一个材质、uniform）
+  const ch = R.glowChannel('test.glow', [0.98, 0.14, 0.10], 1.25)
+  const og = R.opaqueGlow(ch, 0.98, 0.10, 0.08, 0.32, 0.05, 0.245)
+  assert.equal(R.opaqueGlow(R.glowChannel('test.glow', [0, 0, 0]), 0.98, 0.10, 0.08, 0.32, 0.05, 0.245), og, '同通道同参数同一个材质')
+  R.encodeVertex(col, nrm, mat, 0, R.fromArtMat(og), 0, 1, 0)
+  assert.equal(mat[3], R.KIND_LIT * 64, '不透明自发光：顶点种类 0（自发光不进顶点）')
+  assert.equal(mat[2], 0)
+  const box = R.primitiveMesh('Box', R.color(0.2, 0.2, 0.2)).parts[0]
+  const geos = R.builtMeshGeos({ parts: [box, { ...box, material: og }, { ...box, material: R.additive(1, 1, 1) }] })
+  assert.deepEqual(geos.map(g => [g.blend, g.glow ? g.glow.key : '']), [['opaque', ''], ['add', ''], ['opaque', 'test.glow']], '带通道的段单独一份')
+  assert.deepEqual(R.glowWarm(1, 0.5, 0.2).map(v => +v.toFixed(3)), [1.1, 0.375, 0.06], 'Mat.Glow 的偏暖自发光 (r×1.1, g×0.75, b×0.3)')
 }
 
 // ---------------------------------------------------------------- 参数表（look.ts）：SH 搬到 Cocos 坐标、ACES 反函数、天色
@@ -102,6 +113,31 @@ assert.equal(R.linToSrgb(-1), 0)
   const ul = R.lookUniforms(R.LOOK_DAY)
   assert.equal(ul.envLobe[3], R.LOOK_DAY.envLobe.sharpness)
   assert.equal(ul.texParams[2], R.BLEND.alphaM0); assert.equal(ul.sunDir[3], R.BLEND.addPow); assert.equal(ul.fogParams[3], 1 / R.BLEND.alphaW)
+  assert.equal(ul.texParams[0], R.BLEND.addDim, '叠加背景压暗系数在 texParams.x')
+  assert.deepEqual(ul.envGround, [...R.LOOK_DAY.envGround.color, R.LOOK_DAY.envGround.width], '环境高光地面项')
+  // 地面项：暗钢（破城巨锤 dark_steel）朝下的面，环境反射是暖褐色的地面（原版环境图），不是 SH 外推的蓝灰
+  {
+    const ds = R.fromArtMat(R.color(0.14, 0.16, 0.20, 0.36, 0.86))
+    const noGroundLook = { ...R.LOOK_DAY, envGround: { color: [0, 0, 0], width: 1e6 } }
+    for (const [nx, ny, nz] of [[0, -1, 0], [0.87, -0.5, 0], [0, -0.5, 0.87], [-0.87, -0.5, 0]]) {
+      const g = R.lowLinear(ds, nx, ny, nz, [0, 0, 0]), o = R.lowLinear(ds, nx, ny, nz, [0, 0, 0], noGroundLook)
+      // 正下方 SH 外推本来就截成 0（不加地面项是黑的）：加了是暖褐色；斜下 30° 不加地面项是偏亮的蓝灰：加了更暗、蓝的比例更低
+      const ok = ny < -0.9 ? g[0] > g[2] : g[2] < o[2] && g[2] / g[0] < o[2] / o[0]
+      assert.ok(ok, `暗钢朝下 (${nx}, ${ny}, ${nz})：${g.map(v => v.toFixed(3))}（不加地面项 ${o.map(v => v.toFixed(3))}）`)
+    }
+  }
+  // 叠加近似（chailou.effect：out = src(1 - dst) + dst(1 - k·max(src))，src = ACES(0.75c)^q）对原版「HDR 相加 → ×0.75 → ACES」：
+  // 巨锤冲击环 (1.0, 0.55, 0.12) 盖在中亮背景 (218, 219, 203) 上，原版 ≈ (240, 235, 213)，旧 screen 近似 (254, 243, 216) 偏亮
+  {
+    const E = R.LOOK_DAY.exposure, T = x => R.encodeSrgb(R.aces(x * E)), Ti = d => R.acesInv(R.decodeSrgb(d)) / E
+    const bg = [218, 219, 203].map(v => v / 255), c = [1.0, 0.55, 0.12]
+    const truth = bg.map((d, i) => T(Ti(d) + c[i]) * 255)
+    const blend = (q, k) => { const s = c.map(v => Math.pow(R.aces(v * E), q)); const a = k * Math.max(...s); return bg.map((d, i) => (s[i] * (1 - d) + d * (1 - a)) * 255) }
+    const now = blend(R.BLEND.addPow, R.BLEND.addDim), old = blend(0.65, 0)
+    const err = v => Math.max(...v.map((x, i) => Math.abs(x - truth[i])))
+    assert.ok(err(now) < 6 && err(now) < err(old) * 0.65, `叠加近似 ${now.map(Math.round)} / 旧 ${old.map(Math.round)} / 原版 ${truth.map(Math.round)}`)
+    report.push(`叠加近似（冲击环盖在中亮背景上）：原版 ${truth.map(Math.round).join(', ')}、现在 ${now.map(Math.round).join(', ')}、改前 ${old.map(Math.round).join(', ')}`)
+  }
   const u = R.lookUniforms(R.LOOK_NIGHT)
   assert.ok(u.lampParams[0] > 0 && u.envParams[0] === 0.48, '夜班：头灯开、环境 0.48')
   assert.equal(R.lookUniforms(R.LOOK_DAY).lampParams[0], 0)

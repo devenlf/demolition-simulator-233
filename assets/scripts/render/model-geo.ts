@@ -1,11 +1,12 @@
 // 程序模型（game/art 的 ModelNode / BuiltMesh / FxInst）→ 合批网格（纯计算，不 import 'cc'）。
 //   - BuiltMesh：原版每个材质一段子几何；材质参数写进顶点属性以后（light.ts），同一种混合方式（不透明 / 半透明 / 叠加）的段合成一份，
-//     一个网格节点最多三次绘制。光照在 shader 里按世界法线算，网格不分朝向。
+//     一个网格节点最多三次绘制（另外每路自发光通道一份：爬塔武器 glow 槽，自发光色走材质 uniform）。光照在 shader 里按世界法线算，网格不分朝向。
+//     flattenModel / FxMerger（摊平的静态模型、特效）不分自发光通道：带通道的段当普通受光材质画（没有自发光），目前没有用到。
 //   - 内置模型零件（Mat.Part）：按（模型、材质）缓存一份局部网格。
 //   - 节点树的局部变换（原版左手系）→ Cocos：位置 z 取反、四元数 (w, x, y, z) → (w, -x, -y, z)。
 //   - flattenModel：整棵树摊成世界坐标合成几份（不动的模型、测试用）。
 import type { BuiltMesh, ModelNode, Geometry } from '../game/art/meshkit'
-import type { MatSpec } from '../game/art/mat-spec'
+import type { GlowChannel, MatSpec } from '../game/art/mat-spec'
 import type { FxInst } from '../game/art/fx-common'
 import { adRingGeometry } from '../game/art/ad-weapon-fx'
 import { vacChunkGeometry, vacRingGeometry } from '../game/art/vacuum-fx'
@@ -22,8 +23,8 @@ export function shadeOfArt(m: MatSpec): ShadeMat {
   return s
 }
 
-/** 一种混合方式一份 */
-export interface BlendGeo { blend: BlendMode; geo: MergedGeo }
+/** 一种混合方式一份；带自发光通道（mat-spec opaqueGlow）的段单独一份（渲染层给它单独一个材质，自发光色走 uniform） */
+export interface BlendGeo { blend: BlendMode; geo: MergedGeo; glow?: GlowChannel }
 
 /** 特效 / 零件用的网格：内置模型或 Ring / Chunk（layer = 'vacuum' 时用吸渣器的圆环 / 碎石，'towerfx' 用爬塔特效的躺平圆环，其余用激励武器的圆环） */
 const ringAd = (() => { let g: Geometry | null = null; return () => (g ||= adRingGeometry()) })()
@@ -36,11 +37,16 @@ export function modelGeo(model: string, layer?: string): SrcGeo {
   return primGeo(model)
 }
 
-/** 往按混合方式分的几份缓冲里加一份（每份满了开新的） */
+/** 往按混合方式分的几份缓冲里加一份（每份满了开新的）；带自发光通道的按通道另分（都是不透明） */
 export class BlendBuilders {
   readonly lists: Record<BlendMode, GeoBuilder[]> = { opaque: [], alpha: [], add: [] }
-  add(src: SrcGeo, xf: Xform | null, mat: ShadeMat) {
-    const l = this.lists[blendOf(mat)]
+  readonly glows = new Map<GlowChannel, GeoBuilder[]>()
+  add(src: SrcGeo, xf: Xform | null, mat: ShadeMat, glow?: GlowChannel) {
+    let l: GeoBuilder[]
+    if (glow) {
+      l = this.glows.get(glow) || []
+      this.glows.set(glow, l)
+    } else l = this.lists[blendOf(mat)]
     let b = l[l.length - 1]
     if (!b || b.add(src, xf, mat) < 0) {
       b = new GeoBuilder(false, 256, 384)
@@ -54,6 +60,10 @@ export class BlendBuilders {
       const geo = b.finish()
       if (geo) out.push({ blend, geo })
     }
+    for (const [glow, l] of this.glows) for (const b of l) {
+      const geo = b.finish()
+      if (geo) out.push({ blend: 'opaque', geo, glow })
+    }
     return out
   }
 }
@@ -61,14 +71,14 @@ export class BlendBuilders {
 /** BuiltMesh（局部坐标）→ 按混合方式合好的几份 */
 export function builtMeshGeos(m: BuiltMesh, xf: Xform | null = null): BlendGeo[] {
   const bb = new BlendBuilders()
-  for (const p of m.parts) bb.add(p, xf, shadeOfArt(p.material))
+  for (const p of m.parts) bb.add(p, xf, shadeOfArt(p.material), p.material.glow)
   return bb.finish()
 }
 
 /** 内置模型零件（局部坐标，单位尺寸；缩放由节点给） */
 export function partGeos(model: string, mat: MatSpec): BlendGeo[] {
   const bb = new BlendBuilders()
-  bb.add(modelGeo(model), null, shadeOfArt(mat))
+  bb.add(modelGeo(model), null, shadeOfArt(mat), mat.glow)
   return bb.finish()
 }
 

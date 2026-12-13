@@ -8,6 +8,7 @@
 import { Color, EffectAsset, Material, Mesh, MeshRenderer, Node, Texture2D, Vec4, gfx, resources, utils } from 'cc'
 import type { BlendMode } from './light'
 import type { MergedGeo } from './merge'
+import type { GlowChannel } from '../game/art/mat-spec'
 import { Look, LOOK_DAY, lookUniforms } from './look'
 
 // ---------------------------------------------------------------- 资源（effect、贴图集）
@@ -64,8 +65,15 @@ export function currentLook(): Look { return look_ }
 
 // ---------------------------------------------------------------- 材质
 
-interface MatEntry { key: string; blend: BlendMode; tex: boolean; twoSided: boolean; simple: boolean; mat: Material; custom: boolean; lit: boolean; texture?: Texture2D }
+interface MatEntry {
+  key: string; blend: BlendMode; tex: boolean; twoSided: boolean; simple: boolean; mat: Material; custom: boolean; lit: boolean; texture?: Texture2D
+  /** 自发光通道（爬塔武器 glow 槽）：这个材质的 emisColor = 通道 rgb × mult，emis 是上次推进去的值 */
+  glow?: GlowChannel; emis?: [number, number, number]
+}
 const mats_ = new Map<string, MatEntry>()
+const glowMats_ = new Map<GlowChannel, MatEntry>()
+/** 校色工具（setRenderDebug）：'raw' 叠加材质换成「线性 HDR 直接相加」；'refl' 受光材质输出反射方向（× 0.5 + 0.5） */
+let debug_: 'off' | 'raw' | 'refl' = 'off'
 /** 重建过的材质：旧 → 新（Material 初始化以后不能再改 define，换画质 / effect 晚到时整个换一个新的；refreshRenderers 把渲染器换过去） */
 const replaced_ = new Map<Material, Material>()
 
@@ -81,9 +89,16 @@ function initMaterial(e: MatEntry) {
   const m = e.mat
   // 技术：0 不透明、1 半透明、2 叠加
   const technique = e.blend === 'opaque' ? 0 : e.blend === 'alpha' ? 1 : 2
-  const states = e.twoSided && e.blend !== 'add' ? { rasterizerState: { cullMode: gfx.CullMode.NONE } } : undefined
+  let states: any = e.twoSided && e.blend !== 'add' ? { rasterizerState: { cullMode: gfx.CullMode.NONE } } : undefined
   if (custom) {
     const defines: Record<string, boolean> = { CHAILOU_LIT: mode_.lit, USE_TEXTURE: e.tex || e.simple, CHAILOU_SIMPLE: e.simple }
+    if (debug_ === 'refl' && !e.simple) defines.CHAILOU_DEBUG_REFL = true
+    if (e.blend === 'add' && debug_ === 'raw') {
+      // 校色工具：叠加按线性 HDR × 0.75 / 8 直接相加（ONE / ONE），算原版公式的逐像素参照（tools/lookcal/addref.mjs）
+      defines.CHAILOU_ADD_RAW = true
+      const B = gfx.BlendFactor
+      states = { blendState: { targets: [{ blend: true, blendSrc: B.ONE, blendDst: B.ONE, blendSrcAlpha: B.ZERO, blendDstAlpha: B.ONE }] } }
+    }
     m.initialize({ effectAsset: RenderRes.effect!, technique, defines, states })
   } else {
     // effect 还没读到（只有启动那一下）：先用引擎的不受光材质顶着，网格的顶点格式它不认，画出来是白的
@@ -98,15 +113,39 @@ function initMaterial(e: MatEntry) {
 /**
  * 共享材质（顶点格式见 light.ts）。
  * blend：opaque / alpha（半透明，不写深度）/ add（叠加，双面）；tex：乘城市包贴图集；twoSided：不剔背面。
+ * glow：自发光通道（game/art/mat-spec opaqueGlow 的段）：每路一个自己的材质，emisColor uniform = 通道 rgb × mult（syncGlow 每帧推）。
  */
-export function getMaterial(blend: BlendMode, tex = false, twoSided = false): Material {
-  const key = `${blend}|${tex ? 't' : ''}|${twoSided ? 'd' : ''}`
+export function getMaterial(blend: BlendMode, tex = false, twoSided = false, glow?: GlowChannel): Material {
+  const key = `${blend}|${tex ? 't' : ''}|${twoSided ? 'd' : ''}${glow ? '|g:' + glow.key : ''}`
   let e = mats_.get(key)
   if (e) return e.mat
-  e = { key, blend, tex, twoSided, simple: false, mat: new Material(), custom: false, lit: false }
+  e = { key, blend, tex, twoSided, simple: false, mat: new Material(), custom: false, lit: false, glow }
   mats_.set(key, e)
+  if (glow) glowMats_.set(glow, e)
   initMaterial(e)
   return e.mat
+}
+
+/** 自发光通道这一帧的颜色推进它的材质（ModelView.update 每帧调；没变不动，一帧一次 uniform 上传） */
+export function syncGlow(ch: GlowChannel) {
+  const e = glowMats_.get(ch)
+  if (!e || !e.custom) return
+  const r = ch.rgb[0] * ch.mult, g = ch.rgb[1] * ch.mult, b = ch.rgb[2] * ch.mult
+  const o = e.emis
+  if (o && o[0] === r && o[1] === g && o[2] === b) return
+  e.mat.setProperty('emisColor', v4.set(r, g, b, 0))
+  e.emis = [r, g, b]
+}
+
+/**
+ * 校色工具（World.fxDebug；游戏里不用）：'raw' 叠加材质换成线性 HDR 直接相加（算原版公式的逐像素参照）、'refl' 受光材质输出世界反射方向
+ * （高 / 中画质；拿来按原版环境图推算金属面的颜色）、'off' 复原。换了返回 true，调用方接着 refreshRenderers
+ */
+export function setRenderDebug(mode: 'off' | 'raw' | 'refl'): boolean {
+  if (debug_ === mode) return false
+  debug_ = mode
+  for (const [, e] of mats_) if (e.custom) rebuildEntry(e)
+  return true
 }
 
 const simple_ = new WeakMap<Texture2D, MatEntry>()
@@ -132,6 +171,11 @@ function applyLookTo(e: MatEntry) {
     m.setProperty(k, v4.set(a[0], a[1], a[2], a[3]))
   }
   if (e.simple && e.texture) m.setProperty('mainTexture', e.texture)
+  if (e.glow) {
+    const c = e.glow
+    e.emis = [c.rgb[0] * c.mult, c.rgb[1] * c.mult, c.rgb[2] * c.mult]
+    m.setProperty('emisColor', v4.set(e.emis[0], e.emis[1], e.emis[2], 0))
+  }
 }
 
 /**

@@ -18,7 +18,7 @@ import { aimAt as aimAtBot, findFaceCell } from './_bot.mjs'
 { let s0 = 12345; Math.random = () => { s0 = (Math.imul(s0, 1103515245) + 12345) & 0x7fffffff; return s0 / 2147483648 } }
 const T = await loadGame()
 const M = T.M
-const { State, UiGlue, Tower, TowerSave, TowerTune, TowerFx, TowerCards, Buffs, glowLevel } = M
+const { State, UiGlue, Tower, TowerSave, TowerTune, TowerFx, TowerCards, Buffs, HAMMER_GLOW_RGB } = M
 const glb = readWeaponGlb('assets/resources/weapons/titan_hammer.glb', 'tower_hammer')
 const settle = async () => { for (let i = 0; i < 4; i++) await flush() }
 
@@ -115,17 +115,23 @@ T.run(g, 0.5)
   assert.deepEqual(mz.position.map(v => +v.toFixed(3)), [0, 0.86, 0.39], 'muzzle 换回原版坐标')
   assert.equal(m.scale[0], 1, '巨锤不像大锤那样再缩 0.72')
   assert.equal(g.tools.pose.scale.toFixed(3), (0.24).toFixed(3), '视野缩放 VIEW_FIT.tower_hammer = 0.24')
-  // glow：待机 1.1 ± 0.25；蓄满 4.2（按 a_mat.z 的 8/255 一级量化）
+  // glow：不透明自发光材质（原版第 1070–1076 行：底色 (1.0, 0.84, 0.26)、金属 0.05、粗糙 0.32、MatSpecColor 最大分量 0.25），
+  // 自发光走通道：每帧 (1.0, 0.76, 0.16) × pulse（第 1670 行），不量化、网格不换；待机 1.1 ± 0.25、蓄满 4.2
+  const gm = gl.mesh.parts[0].material
+  assert.deepEqual([gm.r, gm.g, gm.b, gm.roughness, gm.metallic, gm.specular, gm.emissive], [1.0, 0.84, 0.26, 0.32, 0.05, 0.25, null], 'glow_gold 材质照原版')
+  const ch = gm.glow
+  assert.ok(ch, 'glow_gold 带自发光通道')
+  const glowMesh0 = gl.mesh
   const pulse0 = g.tools.glowPulse()
   assert.ok(pulse0 >= 0.85 - 1e-9 && pulse0 <= 1.35 + 1e-9, `待机呼吸 ${pulse0}`)
-  const e0 = gl.mesh.parts[0].material.emissive[0] / gl.mesh.parts[0].material.r
-  assert.ok(Math.abs(e0 - glowLevel(pulse0) * 8 / 255) < 1e-6, '自发光倍数 = 量化后的 pulse')
+  assert.deepEqual(ch.rgb, [...HAMMER_GLOW_RGB], '自发光色 (1.0, 0.76, 0.16)（原版第 1670 行，不是底色 × 倍数）')
+  assert.ok(Math.abs(ch.mult - pulse0) < 1e-9, `自发光倍数 = pulse（不量化）：${ch.mult} / ${pulse0}`)
   faceWall()
   T.run(g, 1.2, inp => { inp.fire = true })
   const pc = g.tools.glowPulse()
   assert.ok(Math.abs(pc - 4.2) < 1e-9, `蓄满 ×4.2：${pc}`)
-  const ec = gl.mesh.parts[0].material.emissive[0] / gl.mesh.parts[0].material.r
-  assert.ok(Math.abs(ec - 4.2) < 8 / 255, `蓄满 glow 网格换成 ×4.2 那一级：${ec}`)
+  assert.ok(Math.abs(ch.mult - 4.2) < 1e-9, `蓄满自发光 ×4.2：${ch.mult}`)
+  assert.equal(gl.mesh, glowMesh0, 'glow 网格不换（亮度走材质 uniform）')
   T.run(g, 0.6)
   console.log(`  破城巨锤模型：.glb 三槽 + glow + 双手手套 + muzzle、原版调色板、glow 待机 ${pulse0.toFixed(2)} / 蓄满 ${pc.toFixed(2)} ✓`)
 }

@@ -58,6 +58,23 @@ for (const a of ['000', '045', '090', '135', '180', '225', '270', '315']) {
     ['锤头镀铬面（最亮 10%）', [0.672, 0.505, 0.692, 0.55], null, 'top'],
     ['锤头黑钢', [0.715, 0.535, 0.76, 0.585], null, 'mode']]
 }
+// 08 爬塔第 1 层破城巨锤（port/fxcolor；233 那边是 tools/browser/fxcolor-shots.mjs 的同名截图，手持模型挂在镜头上，框两边一样）：
+//   08_tower_1 出生点开局、08_tower_9 仰视天空（手机朝向不知道，233 按原版环境图推算选的 yaw 0 / pitch -55）。
+const px = (x0, y0, x1, y1) => [x0 / 2400, y0 / 1080, x1 / 2400, y1 / 1080]
+const HAMMER = [
+  ['巨锤暗钢正面', px(1950, 290, 2030, 440), null, 'mode'],
+  ['巨锤暗钢侧面', px(2060, 260, 2170, 420), null, 'mode'],
+  ['巨锤暗钢下沿', px(1760, 490, 1840, 540), null, 'mode'],
+  ['巨锤金色竖条', px(1880, 300, 1900, 420), null, 'mode'],
+  ['巨锤金色下颚', px(1900, 520, 1960, 560), null, 'mode'],
+  ['巨锤发光菱形', px(1760, 360, 1805, 380), null, 'mode'],
+]
+REGIONS['08_tower_1_开局手持破城巨锤'] = HAMMER
+REGIONS['08_tower_9_仰视天空与巨锤金属'] = HAMMER.slice(0, 3).concat([HAMMER[5]])
+// 11 起爆火球：手机训练场 / 233 小平房，场景不同，只比火球本身（框里最多的颜色，避开飘字）
+REGIONS['11_blast_frame_006'] = [['起爆火球', [0.47, 0.36, 0.53, 0.42], [0.44, 0.515, 0.48, 0.545], 'mode']]
+/** 233 那边的文件名和手机不同的镜头 */
+export const OURS_FILE = { '08_tower_1_开局手持破城巨锤': '08_tower_1', '08_tower_9_仰视天空与巨锤金属': '08_tower_9', '11_blast_frame_006': '11_blast_burst_01' }
 
 // ---------------------------------------------------------------- 颜色
 const lin = v => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4) }
@@ -185,7 +202,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
   let sumDE = 0, nDE = 0
   for (const name of Object.keys(REGIONS)) {
     if (only.length && !only.some(o => name.startsWith(o))) continue
-    const pp = join(PHONE_DIR, name + '.png'), op = join(shots, name + '.png')
+    const pp = join(PHONE_DIR, name + '.png'), op = join(shots, (OURS_FILE[name] || name) + '.png')
     if (!existsSync(pp) || !existsSync(op)) continue
     const { rows, P, O } = compareShot(name, pp, op)
     all[name] = rows

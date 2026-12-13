@@ -6,6 +6,9 @@
 //   a_mat       RGBA8  x = 金属度、y = 高光强度（原版 MatSpecColor / SPECULAR，F0 = 0.08 × 它）、z = 自发光倍数 / 8、
 //                      w = 种类 × 64 / 255（0 受光、1 不受光、2 发光 Mat.Glow：自发光 = 底色 ×(1.1, 0.75, 0.3) × 倍数、3 自发光 = 底色 × 倍数）
 //   a_texCoord  RG32F  只有贴图集（USE_TEXTURE）
+// 自发光色 uniform emisColor（线性 HDR，已乘倍数）：受光 / 发光的顶点都再加上它。共享材质恒 0；要逐通道自发光色、每帧变亮度的
+//   （破城巨锤 glow 槽、爬塔超级武器的 glow 槽：原版每帧改 MatEmissiveColor）单独一个材质（render/meshes.ts getMaterial 的 glow 通道），
+//   顶点格式不变，颜色 / 亮度不量化。
 // 两条路（define CHAILOU_LIT），参数是同一张表（render/look.ts），低画质是高画质的逐顶点简化版：
 //   0 低画质：顶点着色器里算 SH 环境漫反射 + 太阳 N·L/π + 按法线取的环境反射（不随视角、无阴影、无 GGX 高光），
 //     片元只乘贴图（sRGB 三次多项式近似解码）、头灯（乘法近似）、雾，最后 ACES + sRGB；不走离屏、不开泛光。
@@ -18,8 +21,13 @@
 //     m = m0 + a × clamp((L - L0) / w)（look.ts BLEND：0.8 / 1.2 / 0.4 / 0.5）——浅色 / 发光的层更「实」、暗的层更「虚」。
 //     误差 RMS 11 级（照搬 α 混合 21 级）；叠几层也收敛到这层的颜色（试过「先压暗背景、再 screen 叠」两遍画法，单层 9 级，
 //     但 Cocos 半透明队列按 pass 序号排在深度前面，几层叠在一起会一层层加亮到发白，火球、光墙前后两面都中招，弃用）。
-//   · 叠加：screen 混合（dst + src × (1 - dst)）近似 HDR 相加，src = ACES(颜色)^q：q = 0.65 时中等亮度背景误差最小
-//     （暗背景 0.5 好、亮背景 0.75 好；look.ts BLEND.addPow）。
+//   · 叠加：原版是线性 HDR 里相加、整张 ×0.75 再 ACES，结果 = T(T⁻¹(背景) + 颜色)，随背景是凸的（越亮的背景加得越少）；
+//     硬件混合对背景只能是线性的，取 out = src × (1 - dst) + dst × (1 - a)（混合因子 ONE_MINUS_DST_COLOR / ONE_MINUS_SRC_ALPHA）：
+//     src = ACES(颜色)^q、a = k × max(src)（look.ts BLEND.addPow / addDim）。a = 0 就是以前的 screen 混合；a 让亮背景上少加一点
+//     （原来 screen 在中亮背景上比原版亮 10–16 级，巨锤蓄满的冲击环因此偏黄偏亮）。q = 0.6、k = 0.03（同一冻结帧按原版公式出逐像素参照，
+//     巨锤三帧平均 ΔE 5.9 → 5.2；合成数据 4.2–5.0 → 2.6–3.2，look.ts BLEND 注释）。
+//   CHAILOU_ADD_RAW / CHAILOU_DEBUG_REFL（只给校色工具，render/meshes.ts setRenderDebug）：叠加按「线性 HDR × 0.75 / 8」直接相加（ONE / ONE），
+//   算原版公式的逐像素参照；受光材质输出世界反射方向（按原版环境图推算金属面颜色）。
 // CHAILOU_SIMPLE：拆除区光墙的「拆除区」字（只有位置 + 贴图坐标，mainColor × 贴图，不受光）。
 CCEffect %{
   techniques:
@@ -49,6 +57,8 @@ CCEffect %{
         lampColor:      { value: [1, 0.95, 0.84, 1] }
         envLobe:        { value: [0.83, 0.26, 0.48, 24] }
         envLobeColor:   { value: [0, 0, 0, 0] }
+        envGround:      { value: [0.25, 0.19, 0.085, 0.8] }
+        emisColor:      { value: [0, 0, 0, 0] }
     - &shadow-caster
       vert: shadow-caster-vs:vert
       frag: shadow-caster-fs:frag
@@ -81,8 +91,8 @@ CCEffect %{
       blendState:
         targets:
         - blend: true
-          blendSrc: one
-          blendDst: one_minus_src_color
+          blendSrc: one_minus_dst_color
+          blendDst: one_minus_src_alpha
           blendSrcAlpha: zero
           blendDstAlpha: one
       properties: *props
@@ -91,7 +101,7 @@ CCEffect %{
 CCProgram shared-ubo %{
   uniform Constant {
     vec4 mainColor;
-    vec4 texParams;     // y: 透明度裁切（备用）、z / w: 半透明透明度换算的 m0 / a（look.ts BLEND）
+    vec4 texParams;     // x: 叠加背景压暗系数 k（look.ts BLEND.addDim）、y: 透明度裁切（备用）、z / w: 半透明透明度换算的 m0 / a（look.ts BLEND）
     vec4 sunDir;        // xyz: 指向太阳（世界坐标）、w: 叠加 src 的指数 q（look.ts BLEND.addPow）
     vec4 sunColor;      // rgb: 太阳（线性、已乘亮度）、w: 阴影里保留的直射光（Shadow Intensity）
     vec4 envParams;     // x: 环境漫反射强度、y: 环境高光强度、z / w: 环境高光 SH 一阶 / 二阶放大
@@ -104,6 +114,8 @@ CCProgram shared-ubo %{
     vec4 lampColor;     // rgb: 头灯颜色、w: 低画质头灯乘法近似用的环境光水平
     vec4 envLobe;       // xyz: 环境图亮区方向（世界坐标）、w: 球面高斯锐度（原版 DaySpecularHDR 地平线上的太阳光晕，render/look.ts）
     vec4 envLobeColor;  // rgb: 亮区峰值（线性 HDR，乘环境高光强度前）
+    vec4 envGround;     // rgb: 环境高光里地平线以下的地面色（乘环境高光强度前）、w: 从 R.y = 0.4 × 粗糙度往下多宽混过去（look.ts envGround）
+    vec4 emisColor;     // rgb: 这个材质的自发光色（线性 HDR，已乘倍数；共享材质 0，见文件头）
   };
 
   #define CH_INV_PI 0.318309886
@@ -116,6 +128,16 @@ CCProgram shared-ubo %{
     vec3 l1 = vec3(dot(shRA.xyz, n), dot(shGA.xyz, n), dot(shBA.xyz, n));
     vec3 l2 = vec3(dot(shRB.xyz, n2) + dot(shRC.xyz, nx), dot(shGB.xyz, n2) + dot(shGC.xyz, nx), dot(shBB.xyz, n2) + dot(shBC.xyz, nx));
     return max(c + l1 * g1 + l2 * g2, vec3(0.0));
+  }
+
+  // 环境高光的地面项：原版环境图（DaySpecularHDR）地平线以下是暗的暖褐色（≈ 0.25, 0.19, 0.085），Daytime SH 外推（尤其放大过二阶）
+  // 在那里是偏蓝的亮灰 → 中等粗糙的暗色金属（巨锤暗钢、羊角锤黑钢）朝下 / 平视的面偏亮偏蓝。从 y = 0.4 × 粗糙度往下按 smoothstep 混成地面色
+  // （越粗糙取的 mip 越糊，暗的地面越往地平线上面渗：镀铬 0.16 从仰角 ≈ 4° 起、暗钢 0.36 从 ≈ 8° 起）；粗糙 0.45 以上逐渐减弱、0.75 以上不加
+  // （很糊的 mip 里地面和天已经混在一起，原版环境图那几级地平线以下是中灰，SH 就够：墙面、路面这些粗糙的非金属不受影响）。
+  vec3 groundMix (vec3 env, float y, float rough) {
+    float t = clamp((0.4 * rough - y) / max(envGround.w, 1e-3), 0.0, 1.0);
+    float k = clamp((0.75 - rough) * 3.3333, 0.0, 1.0);
+    return mix(env, envGround.rgb, t * t * (3.0 - 2.0 * t) * k);
   }
 }%
 
@@ -199,10 +221,11 @@ CCProgram world-vs %{
           float rough = clamp(a_normal.w, 0.04, 1.0);
           float a = rough * rough;
           vec3 F0 = mix(vec3(0.08 * a_mat.y), albedo, metal);
-          vec3 env = shEval(N, mix(1.0, envParams.z, 1.0 - rough), mix(1.0, envParams.w, 1.0 - rough)) * envParams.y;
+          vec3 env = groundMix(shEval(N, mix(1.0, envParams.z, 1.0 - rough), mix(1.0, envParams.w, 1.0 - rough)), N.y, rough) * envParams.y;
           L = albedo * (1.0 - metal) * light + F0 * env / (a * a + 1.0);
           if (kind > 1.5 && kind < 2.5) L += albedo * vec3(1.1, 0.75, 0.3) * emis;
           if (kind > 2.5) L += albedo * emis;
+          L += emisColor.rgb;
         }
         v_color = vec4(L, a_color.a);
       #endif
@@ -255,8 +278,12 @@ CCProgram world-fs %{
   // 出屏（hdr 已经混过雾 / 叠加已经乘过雾的淡出），见文件头
   vec4 outColor (vec3 hdr, float alpha) {
     vec3 x = hdr * fogColor.w;
-    #if CHAILOU_ADD
-      return vec4(pow(acesTone(x), vec3(sunDir.w)), alpha);
+    #if CHAILOU_ADD_RAW
+      return vec4(hdr * 0.09375, 1.0);   // 校色工具：线性 HDR × 0.75 / 8，ONE / ONE 相加（不受曝光 uniform 影响）
+    #elif CHAILOU_ADD
+      // out = src × (1 - dst) + dst × (1 - a)：src = ACES^q，a = k × max(src)（见文件头）
+      vec3 s = pow(acesTone(x), vec3(sunDir.w));
+      return vec4(s, texParams.x * max(s.r, max(s.g, s.b)));
     #else
       vec3 c = encodeSrgb(acesTone(x));
       // 半透明：α' = 1 - (1-α)^m，m = m0 + a × clamp((L - L0) / w)（texParams.zw = m0, a；fogParams.zw = L0, 1/w）
@@ -319,13 +346,17 @@ CCProgram world-fs %{
         color = shEval(N, 1.0, 1.0) * envParams.x * diffColor;
 
         // 环境高光：SH 当模糊天空（越光滑一阶 / 二阶越放大，镜面时 = 辐射度的 L2 截断）+ 环境图亮区（球面高斯，按粗糙度展宽、总能量不变），
-        // × 1/(a²+1) × Fresnel(F0 → min(光滑度 + 金属度, 0.02))
+        // 地平线以下混成地面色（envGround，见 envGround 注释），× 1/(a²+1) × Fresnel(F0 → min(光滑度 + 金属度, 0.02))
         vec3 R = reflect(-V, N);
+        #if CHAILOU_DEBUG_REFL
+          return vec4(R * 0.5 + 0.5, 1.0);   // 校色工具（render/meshes.ts setRenderDebug）：世界反射方向
+        #endif
         float gloss = 1.0 - rough;
         vec3 env = shEval(R, mix(1.0, envParams.z, gloss), mix(1.0, envParams.w, gloss));
         float lobeR = 0.5 / max(a * a, 1e-4);                       // GGX 反射瓣的球面高斯锐度近似
         float lobeS = envLobe.w * lobeR / (envLobe.w + lobeR);      // 两个球面高斯卷积
         env += envLobeColor.rgb * (lobeS / envLobe.w) * exp(lobeS * (dot(R, envLobe.xyz) - 1.0));
+        env = groundMix(env, R.y, rough);
         env *= envParams.y;
         float grazing = clamp(gloss + metal, 0.0, 0.02);
         float t = 1.0 - NV;
@@ -361,11 +392,14 @@ CCProgram world-fs %{
           color += directLight(N, V, Ll, NV, a, diffColor, F0) * lampColor.rgb * (lampParams.x * att);
         }
 
-        // 自发光（HDR，超过 1 的部分在后面泛光）
+        // 自发光（HDR，超过 1 的部分在后面泛光）：顶点里的两种 + 材质的自发光色（glow 通道）
         if (kind > 1.5 && kind < 2.5) color += albedo * vec3(1.1, 0.75, 0.3) * emis;
         if (kind > 2.5) color += albedo * emis;
+        color += emisColor.rgb;
       }
-      #if CHAILOU_ADD
+      #if CHAILOU_DEBUG_REFL
+        return vec4(0.0, 0.0, 0.0, 1.0);
+      #elif CHAILOU_ADD
         return outColor(color * fogFactor(), alpha);   // 叠加：雾色换成黑（越远越淡）
       #else
         return outColor(mix(fogColor.rgb, color, fogFactor()), alpha);

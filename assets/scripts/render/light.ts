@@ -8,7 +8,7 @@
 //            种类：0 受光、1 不受光（Mat.Unlit、NoTextureAdd）、2 发光（Mat.Glow：自发光 = 底色 ×(1.1, 0.75, 0.3)）、3 自发光 = 底色 × 倍数
 //
 // 低画质的逐顶点光照（原来在 CPU 上按半球光「烘焙公式」烘进顶点色；现在在顶点着色器里按同一张参数表算，lowLinear 是 JS 版，测试对照用）：
-//   线性光照 = 底色 ×（1 - 金属度）×（SH(N) × 环境强度 + 太阳 × max(0, N·L) / π）+ F0 × SH 环境反射(N) × 环境强度 / (a² + 1)
+//   线性光照 = 底色 ×（1 - 金属度）×（SH(N) × 环境强度 + 太阳 × max(0, N·L) / π）+ F0 × SH 环境反射(N)（地平线以下混成地面色）× 环境强度 / (a² + 1)
 //            F0 = 0.08 × 高光强度（非金属）→ 底色（金属），a = 粗糙度²
 //   屏幕色 = sRGB(ACES(线性光照 × 贴图(平方解码) 混雾))，同高画质出屏
 import type { Look } from './look'
@@ -123,14 +123,17 @@ export function lowLinear(m: ShadeMat, nx: number, ny: number, nz: number, out: 
   const metal = mb.m0 / 255, spec = mb.m1 / 255
   const rough = Math.min(1, Math.max(0.04, mb.rough / 255)), a = rough * rough
   const gl = 1 - rough
-  // 环境反射：按法线取 SH（越光滑一阶 / 二阶越放大，和高画质一样的放大，只是方向用法线不用反射向量）
+  // 环境反射：按法线取 SH（越光滑一阶 / 二阶越放大，和高画质一样的放大，只是方向用法线不用反射向量），地平线以下混成地面色（同 chailou.effect groundMix）
   const g1 = lerp(1, look.envL1Gain, gl), g2 = lerp(1, look.envL2Gain, gl)
   const c = [sh[3], sh[15], sh[27]]
+  const t = Math.min(1, Math.max(0, (0.4 * rough - ny) / Math.max(1e-3, look.envGround.width)))
+  const ws = t * t * (3 - 2 * t) * Math.min(1, Math.max(0, (0.75 - rough) * 3.3333))
   const env = [0, 1, 2].map(ch => {
     const o = ch * 12
     const l1 = sh[o] * nx + sh[o + 1] * ny + sh[o + 2] * nz
     const l2 = sh[o + 4] * nx * nx + sh[o + 5] * ny * ny + sh[o + 6] * nz * nz + sh[o + 8] * nx * ny + sh[o + 9] * ny * nz + sh[o + 10] * nx * nz
-    return Math.max(0, c[ch] + l1 * g1 + l2 * g2) * amb * look.envSpecScale
+    const v = Math.max(0, c[ch] + l1 * g1 + l2 * g2)
+    return lerp(v, look.envGround.color[ch], ws) * amb * look.envSpecScale
   })
   const alb = [r, g, b]
   for (let ch = 0; ch < 3; ch++) {

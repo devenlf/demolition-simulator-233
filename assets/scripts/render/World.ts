@@ -38,8 +38,8 @@ import { SceneView, NodeHandle } from './SceneView'
 import { ModelInst } from './ModelView'
 import { FxView } from './FxView'
 import { LightWallView } from './LightWallView'
-import { applyLook, currentLook, getMaterial, loadRenderRes, loadRes, materialCount, meshFromMerged, onRenderResReady, refreshRenderers, RenderRes, setRenderMode, setShadowFlags } from './meshes'
-import { clearColorOf, Look, LOOK_DAY, LOOK_NIGHT, QUALITY, QualityName, sunFromUrhoDir } from './look'
+import { applyLook, currentLook, getMaterial, loadRenderRes, loadRes, materialCount, meshFromMerged, onRenderResReady, refreshRenderers, RenderRes, setRenderDebug, setRenderMode, setShadowFlags } from './meshes'
+import { BLEND, clearColorOf, cloneLook, Look, LOOK_DAY, LOOK_NIGHT, QUALITY, QualityName, sunFromUrhoDir } from './look'
 import { PostChain } from './post'
 import { fromSceneMat } from './light'
 import { BuilderSet, xform } from './merge'
@@ -479,6 +479,26 @@ export class World implements GameWorld {
   drawFx(layer: string, list: readonly FxInst[]) {
     this.fx.set(layer, list)
   }
+
+  private fxDebugSaved: { look: Look; addPow: number; addDim: number } | null = null
+  /**
+   * （校色工具用，tools/browser/fxcolor-shots.mjs；游戏里不调）：
+   *   'raw' 叠加按「线性 HDR × 0.75 / 8」直接相加、别的东西（曝光 0）和天都画黑 → 截下来算原版公式的逐像素参照（tools/lookcal/addref.mjs）；
+   *   'old' 叠加换回 port/fxcolor 前的 screen 近似（addPow 0.65、addDim 0），同一帧前后对比；
+   *   'refl' 受光材质输出世界反射方向（高 / 中画质，按原版环境图推算金属面颜色用）；'off' 复原。
+   */
+  fxDebug(mode: 'off' | 'raw' | 'old' | 'refl') {
+    if (!this.fxDebugSaved) this.fxDebugSaved = { look: cloneLook(currentLook()), addPow: BLEND.addPow, addDim: BLEND.addDim }
+    const s = this.fxDebugSaved
+    BLEND.addPow = mode === 'old' ? 0.65 : s.addPow
+    BLEND.addDim = mode === 'old' ? 0 : s.addDim
+    if (setRenderDebug(mode === 'raw' || mode === 'refl' ? mode : 'off')) refreshRenderers(this.root)
+    this.applyLook(mode === 'raw' || mode === 'refl' ? { ...cloneLook(s.look), exposure: 0 } : s.look)
+    if (mode === 'off') this.fxDebugSaved = null
+  }
+
+  /** 叠加 / 半透明近似的系数（look.ts BLEND；校色工具临时改了以后 applyLook(look) 生效） */
+  get blend() { return BLEND }
 
   // ---------------------------------------------------------------- 每帧
 

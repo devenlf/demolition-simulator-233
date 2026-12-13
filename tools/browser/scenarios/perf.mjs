@@ -165,5 +165,26 @@ export default async function (t) {
     await t.wait(1500)
   }
   line('三单打完回首页', await mem(t))
+  // --tower（port/fxcolor 加）：爬塔第 1 层破城巨锤，站在楼前反复「蓄满 1.25 秒 → 砸」（glow 每帧变亮、冲击环 / 闪爆叠加特效），量同样的数
+  if (t.flag('tower')) {
+    await t.cb('onHomeTower')
+    await until(t, () => { const c = globalThis.__chailou, g = c.game; const vm = g.viewModels.get('tower_hammer'); return c.tower.active() && c.contract.working() && !g.tower.loadingText && vm && !vm.fallback }, 90000)
+    await t.wait(1500)
+    await t.ev(() => {
+      const g = globalThis.__chailou.game, m = g.site.main
+      g.placeTowerFloorStart(m)
+      const [x0, , z0, x1, , z1] = m.bounds(); const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, px = g.player.x, pz = g.player.z
+      g.player.yaw = Math.atan2(cx - px, cz - pz) * 180 / Math.PI; g.player.pitch = 6
+      const r = g.aimRay(60); const yr = g.player.yaw * Math.PI / 180, mv = Math.max(0, r.t * Math.cos(6 * Math.PI / 180) - 1.6)
+      g.player.teleport(px + Math.sin(yr) * mv, pz + Math.cos(yr) * mv, 0)
+    })
+    await t.wait(1500)
+    // 蓄满 / 松手交替（fps 里的 hold(true) 之外再按节拍切换）
+    const pump = t.ev(async () => { const c = globalThis.__chailou; const t0 = performance.now(); while (performance.now() - t0 < 8600) { c.hold(true); await new Promise(r => setTimeout(r, 1250)); c.hold(false); await new Promise(r => setTimeout(r, 450)) } })
+    const f = await fps(t, 6000)
+    await pump
+    await t.shot('perf-tower')
+    line('爬塔第 1 层 破城巨锤（蓄满 / 砸 交替）', await mem(t), f)
+  }
   await writeFile(join(t.outDir, 'perf.json'), JSON.stringify(out, null, 2))
 }

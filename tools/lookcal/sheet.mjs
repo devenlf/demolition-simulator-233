@@ -1,9 +1,12 @@
 // 对比拼图：每个镜头一行「原版手机 | 233 高 | 233 低 | 233 校色前（高）」，图上标镜头名和列名（puppeteer 画布画字，本机 ImageMagick 没中文字体）。
 //   node tools/lookcal/sheet.mjs [--out .cache/lookcal] [--cols high,low,master]
 // 读 .cache/lookcal/shots/<列>/<镜头>.png 和 资料/手机实录-原版/adb/<镜头>.png，输出 <out>/cmp_<镜头>.png 和总表 <out>/cmp_all.png。
+//   node tools/lookcal/sheet.mjs --set fxcolor [--out .cache/fxcolor] [--cols after-high,after-low,before-high]
+// 巨锤 / 爬塔特效那一套（port/fxcolor）：巨锤镜头读 .cache/fxcolor/shots/<列>/，街景镜头读 .cache/fxcolor/lookcal/<列>/，
+// 砸中冲击环的手机参照是录像帧（.cache/fxcolor/ref/，tools/browser/fxcolor-shots.mjs 文件头写了怎么抽）。
 import { existsSync } from 'node:fs'
 import { readFile, writeFile, mkdir } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import puppeteer from 'puppeteer-core'
 import { PHONE_DIR } from './compare.mjs'
@@ -11,10 +14,28 @@ import { PHONE_DIR } from './compare.mjs'
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const args = process.argv.slice(2)
 const opt = (n, d) => { const i = args.indexOf('--' + n); return i >= 0 ? args[i + 1] : d }
-const out = resolve(root, opt('out', '.cache/lookcal'))
+const FX = opt('set', '') === 'fxcolor'
+const out = resolve(root, opt('out', FX ? '.cache/fxcolor' : '.cache/lookcal'))
 const shots = resolve(root, '.cache/lookcal/shots')
-const COLS = (opt('cols', 'high,low,master')).split(',')
-const COL_NAME = { high: '233 高（校色后）', mid: '233 中（校色后）', low: '233 低（校色后）', master: '233 高（校色前，master 7c21788）' }
+const COLS = (opt('cols', FX ? 'after-high,after-low,before-high' : 'high,low,master')).split(',')
+const COL_NAME = {
+  high: '233 高（校色后）', mid: '233 中（校色后）', low: '233 低（校色后）', master: '233 高（校色前，master 7c21788）',
+  'after-high': '233 高（port/fxcolor）', 'after-low': '233 低（port/fxcolor）', 'before-high': '233 高（改前，master 570b58a）', 'before-low': '233 低（改前）',
+}
+/** fxcolor：[标题, 手机文件（绝对路径或手机目录下的名字）, 233 文件, 233 目录（tower = .cache/fxcolor/shots、street = .cache/fxcolor/lookcal）] */
+const FX_ROWS = [
+  ['08 巨锤待机（暗钢 / 金 / 发光菱形；出生点开局）', '08_tower_1_开局手持破城巨锤', '08_tower_1', 'tower'],
+  ['08 仰视天空与巨锤金属（手机朝向不知道，233 yaw 0 / pitch -55）', '08_tower_9_仰视天空与巨锤金属', '08_tower_9', 'tower'],
+  ['蓄满（手机 08_tower_4 蓄力中 / 233 蓄满 ×4.2）', '08_tower_4_蓄力中', 'charge_full', 'tower'],
+  ['蓄满 glow ×4.2 放在待机姿态（泛光关，233 各列；手机列是仰视那张：右端发光处有一圈淡淡的外溢）', '08_tower_9_仰视天空与巨锤金属', 'glow42', 'tower'],
+  ['蓄满砸中冲击环（手机：蓄力两锤录像 2.27 秒那一帧；233：砸中后 90 毫秒冻结）', join(root, '.cache/fxcolor/ref/08_tower_charged_hit_video.png'), 'charged_hit', 'tower'],
+  ['轻点砸中（手机 08_tower_2 / 233 砸中后 90 毫秒）', '08_tower_2_轻点一锤', 'tap_hit', 'tower'],
+  ['11 起爆火球（手机训练场 / 233 小平房，场景不同只比火球）', '11_blast_frame_006', '11_blast_burst_01', 'street'],
+  ['01 拆除区光墙（出生点）', '01_street_idle_1', '01_street_idle_1', 'street'],
+  ['02 砸墙粉尘（手机 02_3 / 233 连打第 1 张，时机对不上）', '02_street_hit_3_砸中碎块粉尘', '02_street_hit_burst_01', 'street'],
+  ['03 原地转 90°（羊角锤镀铬面 / 黑钢）', '03_turn360_090度', '03_turn360_090度', 'street'],
+  ['03 原地转 135°（羊角锤黑钢）', '03_turn360_135度', '03_turn360_135度', 'street'],
+]
 
 /** 镜头：[标题, 手机文件, 233 文件（没给 = 同名）] */
 const ROWS = [
@@ -35,7 +56,15 @@ const page = await browser.newPage()
 const enc = async p => (existsSync(p) ? 'data:image/png;base64,' + (await readFile(p)).toString('base64') : null)
 const W = 800, H = 360, HEAD = 34, GAP = 6
 const rowsData = []
-for (const [title, phone, ours] of ROWS) {
+if (FX) {
+  for (const [title, phone, ours, where] of FX_ROWS) {
+    const imgs = [await enc(isAbsolute(phone) ? phone : join(PHONE_DIR, phone + '.png'))]
+    const base = resolve(root, where === 'tower' ? '.cache/fxcolor/shots' : '.cache/fxcolor/lookcal')
+    for (const c of COLS) imgs.push(await enc(join(base, c, ours + '.png')))
+    if (!imgs[0] || imgs.slice(1).every(x => !x)) continue
+    rowsData.push({ title, name: ours, imgs })
+  }
+} else for (const [title, phone, ours] of ROWS) {
   const imgs = [await enc(join(PHONE_DIR, phone + '.png'))]
   for (const c of COLS) imgs.push(await enc(join(shots, c, (ours || phone) + '.png')))
   if (!imgs[0] || imgs.slice(1).every(x => !x)) continue
