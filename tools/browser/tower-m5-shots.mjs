@@ -63,7 +63,7 @@ export default async function (t) {
   const startWithMask = async (n, name, note) => {
     await t.ev(n => { const c = globalThis.__chailou; c.towerSave.data.floor = n; c.towerCards.closeAll(); c.tower.requestStartFloor(null, { deferLoad: true }) }, n)
     const seen = await until(t, () => !!globalThis.__chailou.game.tower.loadingText, 3000).then(() => true, () => false)
-    if (!seen) await t.ev(() => { globalThis.__chailou.game.tower.loadingText = '搬运中…' })
+    if (!seen) { await t.ev(() => { globalThis.__chailou.game.tower.loadingText = '搬运中…' }); await t.wait(250) }
     await shot(name, note + (seen ? '' : '（遮罩只有两帧没抓到，手动挂上同一个遮罩截）'))
     if (!seen) await t.ev(() => { globalThis.__chailou.game.tower.loadingText = null })
     await waitFloor(n)
@@ -138,11 +138,13 @@ export default async function (t) {
     await t.cb('onTowerCard', 'buffSkip')
   }
   const seen = await until(t, () => !!globalThis.__chailou.game.tower.loadingText, 3000).then(() => true, () => false)
-  // 遮罩只挂两帧（分帧加载 2 帧 + 楼型已读过）：截图前已经收了就手动挂上同一个遮罩再截
-  const pinned = await t.ev(() => { const g = globalThis.__chailou.game; if (g.tower.loadingText) return false; g.tower.loadingText = '搬运中…'; return true })
+  // 遮罩只挂两帧（分帧加载 2 帧 + 楼型已读过），等界面画上它就收了：截图时按住同一个遮罩（assetBusy 让 Tower 收遮罩时留着），截完放开
+  // 开场提示（词缀）是本层开打时才出的：原版同步装完才弹，截遮罩时先清掉（不然叠在遮罩上，和 m5_08 不好对）
+  await t.ev(() => { const g = globalThis.__chailou.game; g.hud.clearToast(); g.tower.assetBusy = true; g.tower.loadingText = '搬运中…' })
+  await t.wait(250)
   await shot('14_f121_loading', '（对照 m5_08_after_next：「去第 121 层」→ 跨区段重装厂区整图（endless_1_park），「搬运中…」）' +
-    (seen ? '' : '（没等到遮罩）') + (pinned ? '（遮罩只有两帧，截图时手动挂上同一个遮罩）' : ''))
-  if (pinned) await t.ev(() => { globalThis.__chailou.game.tower.loadingText = null })
+    (seen ? '（遮罩只有两帧，截图时按住同一个遮罩）' : '（没等到遮罩，手动挂上同一个遮罩截）'))
+  await t.ev(() => { const g = globalThis.__chailou.game; g.tower.assetBusy = false; g.tower.loadingText = null })
   await waitFloor(121)
   await waitActive(15)
   await t.wait(2000)

@@ -372,8 +372,12 @@ export class TowerLayer {
     // ================================================================ 搬运中（Hud.SetLoading：12,16,22,210 底 + 金边面板，拦点击）
     this.loading = div('layer overlay', this.root)
     this.loading.id = 'hud_loading_layer'
-    this.loading.style.cssText += 'background:rgba(12,16,22,0.82);pointer-events:auto;display:flex;align-items:center;justify-content:center;'
-    const lp = div('bv', this.loading)
+    this.loading.style.cssText += 'background:rgba(12,16,22,0.82);pointer-events:auto;'
+    // 居中放在里面一层：show() 切显隐时把 display 清成 ''，会盖掉写在这一层上的 flex，金边面板就成了顶上一整条
+    // （M1 起一直这样，M5 对 m5_08 截图时查出来；同首页「要不要新手教程」卡片那次的修法）
+    const lc = div('', this.loading)
+    lc.style.cssText += 'position:absolute;left:0;top:0;right:0;bottom:0;display:flex;align-items:center;justify-content:center;'
+    const lp = div('bv', lc)
     lp.style.cssText += `padding:16px 28px;--bg:${C.panel};--bd:${C.gold};--bw:2px;--cx:10px;--cy:6px;`
     this.loadingText = div('b', lp, '搬运中…')
     this.loadingText.id = 'hud_loading_label'
