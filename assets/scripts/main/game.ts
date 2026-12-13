@@ -3840,6 +3840,9 @@ export class MainGame {
       towerOwn: (id: string) => { TowerSave.ownWeapon(id, false); TowerSave.syncToState(State as any, Run as any) },
       towerSetWeaponLevel: (id: string, lv: number) => TowerSave.setWeaponLevel(id, lv),
       skill: () => g.fireUltimate(),
+      // 爬塔 M3（验收截图 / 性能场景用）：楼层表、整图清单
+      towerTune: TowerTune,
+      plotInfo: (no: number) => levelSitePlotInfo(no),
     }
   }
 }

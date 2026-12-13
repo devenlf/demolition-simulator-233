@@ -296,7 +296,12 @@ export class TowerGlue {
       case 'skillFree': if (id) Tower.upgradeSkill(id, true); break
       case 'skillUp': if (id) Tower.upgradeSkill(id, false); break
       case 'frenzy': Tower.watchOverdrive('frenzy', () => { this.prepRev++ }); break
-      case 'trial': Tower.watchOverdrive('trial', () => { this.prepRev++ }); break
+      case 'trial': {
+        const next = Tower.nextLockedSuperWeapon()
+        if (this.blockUnported(next ? next.id : null)) break
+        Tower.watchOverdrive('trial', () => { this.prepRev++ })
+        break
+      }
       case 'start':
         // ≈ startBtn：TowerPanel.Close(); Tower.RequestStartFloor(nil, { deferLoad = true })
         this.closePanel()
@@ -319,8 +324,27 @@ export class TowerGlue {
     void g
   }
 
+  /**
+   * M4 的 9 把超级武器本身还没移植（M3 开放到第 80 层后，第 30 / 50 / 60 / 70 / 80 层 Boss 卡的「解锁<武器>」、
+   * 失败卡 / 整备战前助推的「试用<武器>」都可能指向它们）：拦下提示「暂未实装」、不拉视频（同 M2 超武面板的兜底）
+   */
+  private blockUnported(id: string | null | undefined): boolean {
+    if (!id || towerSuperPorted(id)) return false
+    this.g.hud.showToast('暂未实装', 'warn', 1.6)
+    this.cardsRev++
+    this.prepRev++
+    return true
+  }
+
   /** 卡片按钮（TowerCards.act[action]）；buffCard 带卡下标（0 基）、buffReplace 带槽位（1..4） */
   cardAction(action: string, arg?: number) {
+    if (action === 'winWeapon') {
+      const info = Tower.lastWinCardInfo()
+      if (this.blockUnported(info && info.bossWeapon ? info.bossWeapon.id : null)) return
+    } else if (action === 'failTrial') {
+      const next = Tower.nextLockedSuperWeapon()
+      if (this.blockUnported(next ? next.id : null)) return
+    }
     const act = (TowerCards.act as Record<string, (a?: number) => void>)[action]
     if (typeof act === 'function') act(arg)
   }

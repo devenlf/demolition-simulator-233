@@ -3,7 +3,7 @@
 //   8 个点的亮度：蒙层盖到的地方明显变暗（比值 < 0.9）。基准不用「首页 / 局内无弹窗」截图：首页自带左侧压暗渐变，开弹窗时首页层会藏起来，
 //   拿它当基准会把正常的蒙层算成「变亮」。
 //   爬塔（原版 2bf27d7）：首页「无限爬塔」、爬塔 HUD（含右上「超武」方块）、整备（武器 / 技能）、超武（超级武器 / 巨锤进阶）、
-//   通关 / 失败 / 巨锤引导 / 三选一卡、搬运中遮罩也一起查。
+//   通关 / 失败 / 巨锤引导 / 三选一卡、搬运中遮罩也一起查；爬塔 M3 加整图层（第 41 / 45 层）的通关卡、三选一卡和右上「直达下一栋」。
 //   同时把最上层弹窗里所有可点的控件（.ia）量一遍：整个在屏幕里、不进 233 安全区（横屏左右 47、底 21）；
 //   出了屏幕但在可滚动的列表里的算「能滚到」，不算裁切。首页 / 局内 HUD 的按钮也查安全区。
 //   node tools/browser/run.mjs tools/acceptance/masks.mjs --gpu --size 844x390@2 --out .cache/acceptance/masks-844x390
@@ -309,6 +309,41 @@ export default async function (t) {
   }, closeTower)
   await check('towerLoading', () => t.ev(() => { globalThis.__chailou.game.tower.loadingText = '搬运中…' }),
     () => t.ev(() => { globalThis.__chailou.game.tower.loadingText = null }))
+
+  // 爬塔 M3：41–80 整图过图时右上「直达下一栋」（原版 2bf27d7 Hud.lua 第 1158 行 hud_tower_next，在「待领」下面）——整个在屏幕里、
+  // 不进安全区、不压中间的楼层条；整图层的 HUD 按钮也查一遍；整图层的通关卡 / 三选一卡再查一次蒙层
+  await t.ev(() => globalThis.__chailou.towerStart(41))
+  await waitFloor(41)
+  await t.wait(1500)
+  await check('towerWinWorld', () => t.ev(() => globalThis.__chailou.towerWin()), null)
+  await t.cb('onTowerCard', 'winNext')
+  await until(t, () => globalThis.__chailou.game.tower.nextVisible, 10000).catch(() => {})
+  await t.wait(400)
+  await shot('tower-next')
+  await checkScreen('爬塔整图 HUD（直达下一栋）')
+  const nextTile = await t.ev(() => {
+    const el = document.getElementById('hud_tower_next')
+    if (!el || getComputedStyle(el).display === 'none') return { ok: false, why: '没有「直达下一栋」' }
+    const r = el.getBoundingClientRect(), W = innerWidth, H = innerHeight
+    const bar = document.getElementById('hud_tower_bar')
+    const ct = bar ? bar.closest('.ct') : null
+    const br = ct ? ct.getBoundingClientRect() : null
+    const overBar = !!br && br.width > 0 && !(r.left >= br.right - 1 || r.right <= br.left + 1 || r.bottom <= br.top || r.top >= br.bottom)
+    const inSafe = r.left >= 0 && r.top >= 0 && r.right <= W - 47 + 1 && r.bottom <= H - 21 + 1
+    return { ok: inSafe && !overBar && r.width >= 100 && r.height >= 36, rect: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)], inSafe, overBar }
+  })
+  report.nextTile = nextTile
+  if (!nextTile.ok) bad++
+  console.log(`[爬塔整图 直达下一栋] ${nextTile.ok ? '✓' : '✗'} ${JSON.stringify(nextTile)}`)
+  await t.cb('onTowerNext')
+  await t.wait(600)
+  await check('towerBuffWorld', async () => {
+    await t.ev(() => globalThis.__chailou.towerStart(45))
+    await waitFloor(45)
+    await t.ev(() => globalThis.__chailou.towerWin())
+    await t.wait(300)
+    await t.cb('onTowerCard', 'winBuff')
+  }, closeTower)
 
   await writeFile(join(t.outDir, `${tag}-report.json`), JSON.stringify(report, null, 2))
   console.log(`== ${tag}：${report.popups.length} 个弹窗，${bad ? bad + ' 处有问题' : '全部铺满、按钮完整'}`)

@@ -12,7 +12,7 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { enterContract, faceDistrict, faceMain, until } from './_flow.mjs'
 
-const HOOK = () => {
+export const HOOK = () => {
   const BPP = { 0x1908: 4, 0x1907: 3, 0x8058: 4, 0x8051: 3, 0x8C43: 4, 0x1909: 1, 0x190A: 2, 0x1903: 1, 0x822A: 2, 0x8229: 1, 0x881A: 8, 0x8814: 16, 0x88F0: 4, 0x81A6: 4, 0x8CAC: 4, 0x8D48: 1, 0x81A5: 2, 0x8D62: 2 }
   const texBytes = new Map(), rbBytes = new Map()
   const stats = window.__gpuMem = { tex: 0, rb: 0, maxTex: 0, count: 0 }
@@ -74,10 +74,10 @@ const HOOK = () => {
   patch(window.WebGL2RenderingContext && WebGL2RenderingContext.prototype)
 }
 
-const MB = b => +(b / 1048576).toFixed(1)
+export const MB = b => +(b / 1048576).toFixed(1)
 
 /** 内存快照 */
-const mem = t => t.ev(() => {
+export const mem = t => t.ev(() => {
   const pm = performance.memory || {}
   const canvas = globalThis.cc.game.canvas
   const big = window.__gpuTexList().slice(0, 4).map(([w, h, b]) => `${w}x${h}=${(b / 1048576).toFixed(1)}MB`)
@@ -86,7 +86,7 @@ const mem = t => t.ev(() => {
 })
 
 /** 按住出手 ms 毫秒，量帧率（rAF 计数 + 引擎帧数）和每帧逻辑耗时 */
-const fps = (t, ms) => t.ev(async ms => {
+export const fps = (t, ms) => t.ev(async ms => {
   const c = globalThis.__chailou, g = c.game
   // 引擎每帧在 JS 里花的时间（逻辑 + 界面 + 提交渲染命令；不含 GPU 真正画的时间）
   const d = globalThis.cc.director
