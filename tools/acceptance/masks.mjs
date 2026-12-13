@@ -2,7 +2,8 @@
 //   逐个打开弹窗截图，再把整个界面层临时藏掉截一张「只有 3D 画面」的基准图（同一时刻、同一机位），比较屏幕四角、四边中点
 //   8 个点的亮度：蒙层盖到的地方明显变暗（比值 < 0.9）。基准不用「首页 / 局内无弹窗」截图：首页自带左侧压暗渐变，开弹窗时首页层会藏起来，
 //   拿它当基准会把正常的蒙层算成「变亮」。
-//   爬塔（原版 2bf27d7）：首页「无限爬塔」、爬塔 HUD、整备（武器 / 技能）、通关 / 失败 / 巨锤引导 / 三选一卡、搬运中遮罩也一起查。
+//   爬塔（原版 2bf27d7）：首页「无限爬塔」、爬塔 HUD（含右上「超武」方块）、整备（武器 / 技能）、超武（超级武器 / 巨锤进阶）、
+//   通关 / 失败 / 巨锤引导 / 三选一卡、搬运中遮罩也一起查。
 //   同时把最上层弹窗里所有可点的控件（.ia）量一遍：整个在屏幕里、不进 233 安全区（横屏左右 47、底 21）；
 //   出了屏幕但在可滚动的列表里的算「能滚到」，不算裁切。首页 / 局内 HUD 的按钮也查安全区。
 //   node tools/browser/run.mjs tools/acceptance/masks.mjs --gpu --size 844x390@2 --out .cache/acceptance/masks-844x390
@@ -263,10 +264,34 @@ export default async function (t) {
   await t.wait(1500)
   await shot('tower-play')
   await checkScreen('爬塔 HUD')
+  // 右上「超武」方块（原版 2bf27d7 Hud.lua 第 1156 行 hud_tower_super，在「整备」和「脱困」之间）：要有、整个在屏幕里、不进安全区、
+  // 不和中间的楼层条叠在一起（上面 checkScreen 已经把它算进 HUD 按钮了，这里单独点名）
+  const superTile = await t.ev(() => {
+    const el = document.getElementById('hud_tower_super')
+    if (!el || getComputedStyle(el).display === 'none') return { ok: false, why: '没有「超武」方块' }
+    const r = el.getBoundingClientRect(), W = innerWidth, H = innerHeight
+    const prep = document.getElementById('hud_tower_prep'), bar = document.getElementById('hud_tower_bar')
+    const pr = prep ? prep.getBoundingClientRect() : null
+    const order = !!pr && pr.right <= r.left + 1
+    const ct = bar ? bar.closest('.ct') : null
+    const br = ct ? ct.getBoundingClientRect() : null
+    const overBar = !!br && br.width > 0 && pr && !(pr.left >= br.right - 1 || r.bottom <= br.top || r.top >= br.bottom)
+    const inSafe = r.left >= 0 && r.top >= 0 && r.right <= W - 47 + 1 && r.bottom <= H - 21 + 1
+    return { ok: order && inSafe && !overBar, rect: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)], order, inSafe, overBar }
+  })
+  report.superTile = superTile
+  if (!superTile.ok) bad++
+  console.log(`[爬塔 HUD 超武方块] ${superTile.ok ? '✓' : '✗'} ${JSON.stringify(superTile)}`)
   const closeTower = () => t.ev(() => { const c = globalThis.__chailou; c.towerCards.closeAll(); c.game.tower.prepOpen = false })
   await check('towerWin', () => t.ev(() => globalThis.__chailou.towerWin()), closeTower)
   await check('towerPrep', () => t.ev(() => globalThis.__chailou.tower.openPrep()), null)
   await check('towerSkills', () => t.cb('onTowerPrepTab', 'skills'), () => t.cb('onTowerPrepAction', 'close'))
+  // 超武面板（原版 TowerPanel super 视图）：局内右上「超武」直接打开 → 超级武器页、巨锤进阶页；「返回」关掉回本层
+  await check('towerSuper', async () => { await t.cb('onTowerSuperTab', 'supers'); await t.cb('onTowerSuper') }, null)
+  await check('towerHammer', () => t.cb('onTowerSuperTab', 'hammer'), async () => {
+    await t.cb('onTowerSuperAction', 'back')
+    await t.cb('onTowerSuperTab', 'supers')
+  })
   await check('towerFail', async () => {
     await t.ev(() => globalThis.__chailou.towerStart(2))
     await waitFloor(2)

@@ -64,6 +64,8 @@ export class HudLayer {
   private readonly upgradeDot: HTMLSpanElement
   /** 爬塔右上「整备」（原版 2bf27d7 hud_tower_prep：和脱困一样的深色方块，ui_upgrade 图标） */
   readonly towerPrepTile: HTMLDivElement
+  /** 爬塔右上「超武」（原版 2bf27d7 Hud.lua 第 1156 行 hud_tower_super：竖版 Theme.SuperButton，紫色呼吸光，紧挨「整备」） */
+  readonly towerSuperTile: HTMLDivElement
   private readonly trRow: HTMLDivElement
   private readonly bagBox: HTMLDivElement
   // 爬塔顶栏
@@ -203,6 +205,14 @@ export class HudLayer {
     span('tile-t', this.towerPrepTile, '整备')
     onTap(this.towerPrepTile, () => { if (this.cb.onTowerPrep) this.cb.onTowerPrep() })
     show(this.towerPrepTile, false)
+
+    // 「超武」（Theme.SuperButton vertical：50×54、图标 24 在上、11 号粗体「超武」在下，切角 BEVEL_SM、2 px 描边；呼吸光是 CSS 动画 .super-btn）
+    this.towerSuperTile = div('tile super-btn tile-super bv bvs', trRow)
+    this.towerSuperTile.id = 'hud_tower_super'
+    img(iconUrl('ui_super_weapons'), 24, this.towerSuperTile)
+    span('tile-t', this.towerSuperTile, '超武')
+    onTap(this.towerSuperTile, () => { if (this.cb.onTowerSuper) this.cb.onTowerSuper() })
+    show(this.towerSuperTile, false)
 
     this.unstuckTile = div('tile bv bvs', trRow)
     tintIcon('ui_unstuck', 24, C.text, this.unstuckTile)
@@ -435,7 +445,7 @@ export class HudLayer {
       css(this.costText, 'color', COST_COLORS[ck] || COST_COLORS.none)
     }
 
-    // 爬塔（原版 2bf27d7）：渣土袋藏起来；右上「升级」换「整备」、多「首页」，方块收窄到 50
+    // 爬塔（原版 2bf27d7）：渣土袋藏起来；右上「升级」换「整备」+「超武」、多「首页」，方块收窄到 50
     const tw = !!v.tower
     if (tw !== this.towerMode) {
       this.towerMode = tw
@@ -443,6 +453,7 @@ export class HudLayer {
     }
     show(this.bagBox, !tw)
     show(this.towerPrepTile, tw)
+    show(this.towerSuperTile, tw && !!v.tower!.superTile)
     const full = v.bag >= v.bagCap
     setText(this.bagText, full ? `渣土袋 ${v.bag}/${v.bagCap} · 满了！` : `渣土袋 ${v.bag}/${v.bagCap}`)
     css(this.bagText, 'color', full ? C.warn : '#fff')

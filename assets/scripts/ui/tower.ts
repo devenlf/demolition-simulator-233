@@ -2,12 +2,18 @@
 // TowerCards.lua（通关 / 失败 / 巨锤引导 / 工地三选一四张卡）、Hud.SetLoading（「搬运中…」遮罩）。
 // 只画：数据来自 view.towerPrep / towerCards / towerLoading（main/tower-views.ts 拼好；卡片控件状态是 game/tower/tower-cards.ts 的 Widget 原样），
 // 按钮回调 UiCallbacks.onTowerPrepTab / onTowerPrepAction / onTowerCard。尺寸、字号照原版 Lua（Theme.FS：title 20 / h2 16 / body 13 / small 12 / tiny 11）。
-// 超武面板（原版整备底栏「超武」、局内右上「超武」）是 M2，这一版不出。
+// 超武面板（原版 TowerPanel super 视图：整备底栏「超武」/ 局内右上「超武」打开；页签 超级武器 / 巨锤进阶）：数据是 view.towerPrep.super，
+// 和整备共用「开着」（≈ TowerPanel.IsOpen），view.towerPrep.panel 决定显示哪块（≈ applyView）；按钮回调 onTowerSuperTab / onTowerSuperAction。
 import {
-  adButton, button, C, coinChip, css, div, img, panel, pt, setText, show, span, tabs, tag, toolIcon, headerRight,
+  adButton, bar, button, C, coinChip, css, div, iconUrl, img, onTap, panel, pt, setText, show, span, tabs, tag, toolIcon, headerRight,
   type AdBtn, type Btn, type Panel, type Tabs,
 } from './dom'
-import type { TowerBtnView, TowerCardsView, TowerPrepView, TowerSkillRowView, TowerWeaponRowView, TowerWidgetView, UiCallbacks } from './view'
+import type {
+  TowerBtnView, TowerCardsView, TowerPrepView, TowerSkillRowView, TowerSuperView, TowerWeaponRowView, TowerWidgetView, UiCallbacks,
+} from './view'
+
+/** Theme.SUPER.edgeHi (246,218,255)：超武说明条「超级武器」标签色（TowerPanel.lua 第 367 行） */
+const SUPER_EDGE_HI = '#f6daff'
 
 /** Theme.C 键名 → 颜色 */
 function themeColor(k: string | null | undefined, def: string): string {
@@ -75,11 +81,27 @@ export class TowerLayer {
   private readonly skillsBody: HTMLDivElement
   private readonly pinSummary: HTMLSpanElement
   private readonly startBtn: Btn
-  private readonly superBtn: Btn
+  private readonly superBtn: HTMLDivElement
   private readonly wRows = new Map<string, WeaponRowEl>()
   private readonly sRows = new Map<string, SkillRowEl>()
   private prepSeq = -1
   private prepRev = -1
+  // ---- 超武面板
+  readonly sup: Panel
+  private readonly supTabs: Tabs
+  private readonly supCoin: HTMLSpanElement
+  private readonly supList: HTMLDivElement
+  private readonly supIntro: HTMLDivElement
+  private readonly supIntroText: HTMLSpanElement
+  private readonly supNote: HTMLSpanElement
+  private readonly hamBody: HTMLDivElement
+  private readonly ham: {
+    title: HTMLDivElement; desc: HTMLDivElement; bar: ReturnType<typeof bar>; watch: AdBtn; maxTag: HTMLSpanElement
+    stageTitle: HTMLDivElement; stages: HTMLDivElement[]; evoTitle: HTMLDivElement; evoCol: HTMLDivElement; evos: HTMLDivElement[]
+  }
+  private readonly swRows = new Map<string, WeaponRowEl>()
+  private supSeq = -1
+  private supRev = -1
   // ---- 卡片
   readonly win: Panel
   readonly fail: Panel
@@ -138,8 +160,14 @@ export class TowerLayer {
     const foot = div('row tw-foot', this.prep.card)
     this.pinSummary = span('grow ell', foot, '')
     this.pinSummary.style.cssText += `font-size:${pt(12)};color:${C.textDim};`
-    this.superBtn = button('超武', 'secondary', 'md', () => {}, foot)
-    this.superBtn.setVisible(false)
+    // 「超武」（TowerPanel.lua 第 398–400 行：紫色呼吸光 Theme.SuperButton，高 48、最小宽 92；点开超武面板，关掉回到整备）
+    this.superBtn = div('btn bv s-md super-btn tw-superbtn', foot)
+    this.superBtn.id = 'tower_prep_super'
+    this.superBtn.style.marginLeft = '10px'
+    img(iconUrl('ui_super_weapons'), 22, this.superBtn)
+    span('btn-t', this.superBtn, '超武')
+    onTap(this.superBtn, act('super'))
+    show(this.superBtn, false)
     const home = button('回首页', 'ghost', 'md', act('home'), foot)
     home.root.id = 'tower_prep_home'
     home.root.style.marginLeft = '10px'
@@ -147,6 +175,61 @@ export class TowerLayer {
     this.startBtn.root.id = 'tower_start_btn'
     this.startBtn.root.style.cssText += 'min-width:160px;margin-left:10px;'
     show(this.prep.layer, false)
+
+    // ================================================================ 超武面板（TowerPanel.lua 第 421–450 行 tower_super：同整备 94% × 92%，最大 940 × 490）
+    const sact = (a: string) => () => this.cb.onTowerSuperAction?.(a)
+    this.sup = panel({ name: 'towerSuper', title: '超武', icon: 'ui_super_weapons', width: '94%', maxWidth: 940, height: '92%', maxHeight: 490, onClose: sact('back') }, this.root)
+    this.sup.layer.id = 'tower_super'
+    this.supTabs = tabs([{ key: 'supers', text: '超级武器' }, { key: 'hammer', text: '巨锤进阶' }],
+      key => this.cb.onTowerSuperTab?.(key === 'hammer' ? 'hammer' : 'supers'), { fontPt: 14, minWidth: 68 })
+    headerRight(this.sup, this.supTabs.root)
+    const schip = coinChip(15)
+    headerRight(this.sup, schip.root)
+    this.supCoin = schip.label
+    const sbody = div('col', this.sup.body)
+    sbody.style.cssText = 'flex:1 1 0;min-height:0;padding:10px;'
+    // 超级武器页（第 361–380 行）：说明条 + 破城巨锤 + 各超级武器（行在 updateSuper 里按数据补，≈ Refresh 第 699–715 行动态补行）
+    this.supList = div('col tw-scroll', sbody)
+    this.supList.id = 'tower_super_view'
+    this.supList.style.marginTop = '0'
+    this.supIntro = div('row tw-supintro', this.supList)
+    tag('超级武器', SUPER_EDGE_HI, this.supIntro)
+    this.supIntroText = span('grow', this.supIntro, '')
+    this.supIntroText.style.cssText += `font-size:${pt(11)};color:${C.textDim};`
+    // 巨锤进阶页（第 245–312 行 buildHammerTab）
+    this.hamBody = div('col tw-scroll', sbody)
+    this.hamBody.id = 'tower_hammer_view'
+    this.hamBody.style.marginTop = '0'
+    const hcol = div('col gy8', this.hamBody)
+    const hcard = div('row tw-hcard', hcol)
+    img(toolIcon('tower_hammer'), 54, hcard)
+    const hinfo = div('col grow gy4', hcard)
+    const hTitle = div('b', hinfo)
+    hTitle.style.cssText = `font-size:${pt(16)};color:${C.yellow};`
+    const hDesc = div('', hinfo)
+    hDesc.style.cssText = `font-size:${pt(12)};color:${C.textDim};`
+    const hBar = bar(180, 10, 'warning', hinfo)
+    hBar.root.style.borderRadius = '3px'
+    const hWatch = adButton('看视频保留(1/3)', 'md', sact('hammerWatch'), hcard)
+    hWatch.root.id = 'tower_hammer_watch'
+    hWatch.root.style.height = '38px'
+    const hMax = tag('已满阶永久解锁', C.good, hcard)
+    show(hMax, false)
+    const stageTitle = div('tw-hsec', hcol)
+    const stageCol = div('col gy4', hcol)
+    const stages = [0, 1, 2].map(() => div('tw-hrow', stageCol))
+    const evoTitle = div('tw-hsec', hcol)
+    const evoCol = div('col gy4', hcol)
+    this.ham = { title: hTitle, desc: hDesc, bar: hBar, watch: hWatch, maxTag: hMax, stageTitle, stages, evoTitle, evoCol, evos: [] }
+    show(this.hamBody, false)
+    // 底栏（第 432–440 行：说明 + 「返回」，上边线紫色）
+    const sfoot = div('row tw-foot tw-supfoot', this.sup.card)
+    this.supNote = span('grow ell', sfoot, '')
+    this.supNote.style.cssText += `font-size:${pt(12)};color:${C.textDim};`
+    const back = button('返回', 'ghost', 'md', sact('back'), sfoot)
+    back.root.id = 'tower_super_back'
+    back.root.style.cssText += 'min-width:120px;margin-left:10px;'
+    show(this.sup.layer, false)
 
     // ================================================================ 通关卡（tower_win：620 宽）
     const W = this.w
@@ -298,14 +381,18 @@ export class TowerLayer {
     show(this.loading, false)
   }
 
-  /** 有没有开着的爬塔弹层（DomUi 用：藏触控面板、开箱加倍卡片） */
+  /** 有没有开着的爬塔弹层（DomUi 用：藏触控面板、开箱加倍卡片）；超武面板也在 prep 里（共用「开着」） */
   isOpen(prep: TowerPrepView | null | undefined, cards: TowerCardsView | null | undefined): boolean {
     return !!prep || !!cards
   }
 
   update(prep: TowerPrepView | null | undefined, cards: TowerCardsView | null | undefined, loading: string | null | undefined) {
-    show(this.prep.layer, !!prep)
+    // ≈ TowerPanel applyView：开着时按 view_ 只显示整备或超武一块
+    const which = !prep ? null : prep.panel === 'super' && prep.super ? 'super' : 'prep'
+    show(this.prep.layer, which === 'prep')
+    show(this.sup.layer, which === 'super')
     if (prep) this.updatePrep(prep)
+    if (prep && prep.super) this.updateSuper(prep.super)
     show(this.win.layer, !!cards && cards.winOpen)
     show(this.fail.layer, !!cards && cards.failOpen)
     show(this.starter.layer, !!cards && cards.starterOpen)
@@ -316,11 +403,15 @@ export class TowerLayer {
   }
 
   // -------------------------------------------------------------------------- 整备
-  private weaponRow(r: TowerWeaponRowView): WeaponRowEl {
-    let e = this.wRows.get(r.id)
+  /** 武器行（≈ TowerPanel.lua buildWeaponRow：整备武器页和超武「超级武器」页共用同一种行，按钮回调各走各的） */
+  private weaponRow(r: TowerWeaponRowView, inSuper = false): WeaponRowEl {
+    const rows = inSuper ? this.swRows : this.wRows
+    let e = rows.get(r.id)
     if (e) return e
-    const a = (x: string) => () => this.cb.onTowerPrepAction?.(x, r.id)
-    const root = div('row bv bvs tw-wrow', this.weaponsBody)
+    const a = inSuper
+      ? (x: string) => () => this.cb.onTowerSuperAction?.(x, r.id)
+      : (x: string) => () => this.cb.onTowerPrepAction?.(x, r.id)
+    const root = div('row bv bvs tw-wrow', inSuper ? this.supList : this.weaponsBody)
     root.id = 'tower_w_' + r.id
     const icon = img(toolIcon(r.id), 42, root)
     icon.style.flexShrink = '0'
@@ -352,8 +443,23 @@ export class TowerLayer {
     const watch = adButton('看视频解锁', 'sm', a('watch'), btns, 'tw-b36')
     watch.root.id = 'tower_watch_' + r.id
     e = { root, icon, name, lv, desc, stat, pin, free, up, act: actB, watch }
-    this.wRows.set(r.id, e)
+    rows.set(r.id, e)
     return e
+  }
+
+  /** 一行武器的可变部分（≈ refreshWeaponRow 的结果） */
+  private applyWeaponRow(e: WeaponRowEl, r: TowerWeaponRowView) {
+    setText(e.lv, r.lv)
+    css(e.lv, 'color', themeColor(r.lvColor, C.yellow))
+    setText(e.desc, r.desc)
+    setText(e.stat, r.stat)
+    applyBtn(e.pin, r.pin)
+    applyBtn(e.free, r.free)
+    applyBtn(e.up, r.up)
+    applyBtn(e.act, r.act)
+    applyAdBtn(e.watch, r.watch)
+    if (r.watch.visible) e.watch.setLoading(false)
+    css(e.root, '--bd', r.equipped ? C.yellow : C.edge)
   }
 
   private skillRow(r: TowerSkillRowView): SkillRowEl {
@@ -401,7 +507,7 @@ export class TowerLayer {
     setText(this.buffLine, v.buffLine)
     setText(this.pinSummary, v.pinSummary)
     this.startBtn.setText(v.startText)
-    this.superBtn.setVisible(!!v.superBtn)
+    show(this.superBtn, !!v.superBtn)
     const od = v.overdrive
     show(this.odBar, !!od)
     if (od) {
@@ -411,20 +517,7 @@ export class TowerLayer {
       this.odTrial.setVisible(!!od.trial)
       if (od.trial) { this.odTrial.setText(od.trial); this.odTrial.setLoading(false) }
     }
-    for (const r of v.weapons) {
-      const e = this.weaponRow(r)
-      setText(e.lv, r.lv)
-      css(e.lv, 'color', themeColor(r.lvColor, C.yellow))
-      setText(e.desc, r.desc)
-      setText(e.stat, r.stat)
-      applyBtn(e.pin, r.pin)
-      applyBtn(e.free, r.free)
-      applyBtn(e.up, r.up)
-      applyBtn(e.act, r.act)
-      applyAdBtn(e.watch, r.watch)
-      if (r.watch.visible) e.watch.setLoading(false)
-      css(e.root, '--bd', r.equipped ? C.yellow : C.edge)
-    }
+    for (const r of v.weapons) this.applyWeaponRow(this.weaponRow(r), r)
     for (const r of v.skills) {
       const e = this.skillRow(r)
       setText(e.lv, r.lv)
@@ -434,6 +527,56 @@ export class TowerLayer {
       applyBtn(e.free, r.free)
       applyBtn(e.up, r.up)
     }
+  }
+
+  // -------------------------------------------------------------------------- 超武（≈ TowerPanel showSuperTab + Refresh 超武那块）
+  private updateSuper(v: TowerSuperView) {
+    if (v.openSeq !== this.supSeq) {
+      this.supSeq = v.openSeq
+      this.supRev = -1
+      this.supList.scrollTop = 0
+      this.hamBody.scrollTop = 0
+    }
+    if (v.rev === this.supRev) return
+    this.supRev = v.rev
+    this.supTabs.select(v.tab)
+    show(this.supList, v.tab === 'supers')
+    show(this.hamBody, v.tab === 'hammer')
+    setText(this.supCoin, Math.floor(v.coins).toLocaleString('en-US'))
+    show(this.supIntro, v.intro != null)
+    setText(this.supIntroText, v.intro || '')
+    setText(this.supNote, v.note)
+    // 超级武器页：没在数据里的行藏起来（≈ Refresh 第 716–720 行隐藏已注销的行）
+    const seen = new Set<string>()
+    for (const r of v.rows) {
+      const e = this.weaponRow(r, true)
+      seen.add(r.id)
+      show(e.root, true)
+      this.applyWeaponRow(e, r)
+    }
+    this.swRows.forEach((e, id) => { if (!seen.has(id)) show(e.root, false) })
+    // 巨锤进阶页
+    const h = v.hammer, H = this.ham
+    setText(H.title, h.title)
+    setText(H.desc, h.desc)
+    H.bar.set(h.progress)
+    applyAdBtn(H.watch, h.watch)
+    if (h.watch.visible) H.watch.setLoading(false)
+    show(H.maxTag, h.maxTag)
+    setText(H.stageTitle, h.stageTitle)
+    h.stages.forEach((s, i) => {
+      const el = H.stages[i]
+      if (!el) return
+      setText(el, s.text)
+      css(el, 'color', s.on ? C.good : C.textDim)
+    })
+    setText(H.evoTitle, h.evoTitle)
+    h.evos.forEach((s, i) => {
+      let el = H.evos[i]
+      if (!el) { el = div('tw-hrow', H.evoCol); H.evos.push(el) }
+      setText(el, s.text)
+      css(el, 'color', s.on ? C.good : C.textDim)
+    })
   }
 
   // -------------------------------------------------------------------------- 卡片
