@@ -134,9 +134,10 @@ const t = {
   async crashAndNewPage() {
     const old = page
     try { const s = await old.target().createCDPSession(); await s.send('Page.crash') } catch { /* 崩溃时 CDP 会断开 */ }
-    await old.close().catch(() => {})
+    // 先开新页面再关崩掉的旧页面：浏览器里一个页面都不剩时无头 Chrome 会直接退出（第二次崩会断连）
     page = await setupPage()
     t.page = page
+    await old.close().catch(() => {})
   },
   async open(query = '') { await page.goto(`http://127.0.0.1:${port}/index.html${query}`, { waitUntil: 'load' }) },
   async reload() { await page.reload({ waitUntil: 'load' }) },

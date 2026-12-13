@@ -165,7 +165,8 @@ export default async function (t) {
   await enterTower()
   await t.ev(() => globalThis.__chailou.towerStart(2))
   await waitFloor(2)
-  await t.ev(() => globalThis.__chailou.towerFail())
+  await t.ev(() => globalThis.__chailou.setTimeLeft(0.2)) // 工期真的走完（续时是在剩余工期上加 30 秒）
+  await until(t, () => globalThis.__chailou.tower.phase() === 'fail', 15000)
   await t.wait(600)
   const fail = await t.ev(() => globalThis.__chailou.glue.build(() => null).towerCards.fail.reviveBtn)
   assert.equal(fail.visible, true, '失败卡有「看视频续 30 秒」')
