@@ -98,6 +98,41 @@ export function buildArsenalMeshView(spec: any, parent: ModelNode, P: Palette, d
 }
 
 /**
+ * ≈ 原版 P.MakeGlow(rgb, mult) → Tools.MakeGlowMat（Tools.lua 第 1100–1110 行）：M4b 四把 BuildView 的 glow 槽（自建调色板，不走 BuildMeshView）。
+ * 底色 = rgb、MatSpecColor = rgb × 0.25（原版运行时 F0 取最大分量）、金属 0.05、粗糙 0.32；自发光走通道 '<id>.glow'，之后每帧 colors.glow × 呼吸
+ */
+export function m4bGlowMat(id: string, rgb: readonly number[], mult: number): MatSpec {
+  return opaqueGlow(glowChannel(arsenalGlowKey(id), rgb, mult), rgb[0], rgb[1], rgb[2], 0.32, 0.05, Math.max(rgb[0], rgb[1], rgb[2]) * 0.25)
+}
+
+/**
+ * ≈ 原版 _shared.lua Shared.BuildWeaponView（第 217–230 行，M4b 四把用）：parent 下建 <id> 节点——MeshData.BuildNode(n, "Body", data, pal)
+ * （Body 不透明槽 / Body_Glow glow 槽 / muzzle）+ 手套：主手 (0, -0.008, 0) 转 (-14, 0, 0) × 0.96，前手 foreGrip 转 (12, 14, 0) × 0.90。
+ * pal = 各武器模块自己的调色板（槽名 → 材质），调色板里没有的 glow_* 槽按 MeshData GLOW_PRESETS 不受光
+ */
+export function buildM4bWeaponView(id: string, parent: ModelNode, P: Palette, data: WeaponMeshData, pal: Record<string, MatSpec>,
+  foreGrip: { x: number; y: number; z: number } | null): ModelNode {
+  const n = child(parent, id)
+  const body = node('Body')
+  body.castShadows = false
+  if (data.body.length) body.mesh = { parts: data.body.map(s => flatPart(s, resolveMat(s.name, pal))) }
+  n.children.push(body)
+  if (data.glow.length) {
+    const g = node('Body_Glow')
+    g.castShadows = false
+    g.mesh = { parts: data.glow.map(s => flatPart(s, resolveMat(s.name, pal))) }
+    n.children.push(g)
+  }
+  const mp = data.muzzle
+  if (mp) child(n, 'muzzle', [mp[0], mp[1], mp[2]])
+  const hb = new Builder()
+  addGripHand(hb, P, v3(0, -0.008, 0.0), euler(-14, 0, 0), 0.96)
+  if (foreGrip) addGripHand(hb, P, v3(foreGrip.x, foreGrip.y, foreGrip.z), euler(12, 14, 0), 0.90)
+  meshChild(n, 'Hands', hb, false)
+  return n
+}
+
+/**
  * ≈ Tools.lua buildFallbackModel（第 1166–1182 行）：模型还没读到 / 读失败时的占位（黑钢长方块 + 一只手套 + muzzle）。
  * 233 浏览器里 .glb 是第一次装备时才读（懒加载），读到之前先用它
  */

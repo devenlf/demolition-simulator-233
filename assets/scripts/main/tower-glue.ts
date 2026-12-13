@@ -10,8 +10,8 @@
 // onTransitFinished / onTeleportNext / PlotRegion / IsInRegion / IsNearTargetPlot，原版 2bf27d7 第 4834–4979 行），场景那一半在 game.ts。
 // M5：81–120 层「全城加固」（lot / park / town 交替，整图 cleared 键 reinforce_<图>）和 121 层起的无限层（按 81–120 循环、耐久 ×2.5^圈数、
 // cleared 键 endless_<圈>_<图>、存档只留当前圈和上一圈）走的是同一套回调：区段 / 图 / cleared 键三样都一样才同图换层（Tower.startFloor canReuse），
-// 原版 1ffe03b 起 onLoadFloor 带 opts.clearedKey，game.ts loadTowerFloor 照用。90 / 100 / 110 / 120 层 Boss 卡「解锁<武器>」同样指向 M4 未移植的武器，
-// 照旧拦下提示「暂未实装」（blockUnported）。
+// 原版 1ffe03b 起 onLoadFloor 带 opts.clearedKey，game.ts loadTowerFloor 照用。
+// 爬塔 M4b 起 9 把超级武器都已移植：Boss 卡「解锁<武器>」、失败卡 / 整备战前助推「试用<武器>」、超武面板「视频解锁」/「装备」不再拦「暂未实装」。
 import type { MainGame } from './game'
 import { Tower } from '../game/tower/tower'
 import { TowerSave } from '../game/tower/tower-save'
@@ -20,7 +20,6 @@ import { TowerGrowth } from '../game/tower/tower-growth'
 import { TowerBuffs } from '../game/tower/tower-buffs'
 import { towerToolDef } from '../game/tower/tower-weapons'
 import { TowerFx } from '../game/art/tower-fx'
-import { towerSuperPorted } from './tower-views'
 import { AdService } from '../game/ads'
 import { Buffs } from '../game/buffs'
 import { Collapse } from '../game/collapse'
@@ -257,8 +256,7 @@ export class TowerGlue {
   /**
    * 超武面板上的按钮：武器行（pin / free / up / act / watch，≈ buildWeaponRow 各 onClick，同整备走 prepAction）、
    * hammerWatch（巨锤进阶页看视频，≈ 第 254–259 行 Tower.WatchStarter）、back（返回 / ✕）。
-   * 兜底：M4 九把超级武器（不在 M2_SUPER_IDS、也不是破城巨锤）武器本身还没移植——「视频解锁」/「装备」拦下，提示「暂未实装」，
-   * 不拉视频（M1–M2 只开放 1–20 层，正常走不到这里）
+   * （M1–M4a 时没移植的超级武器在这里拦「暂未实装」；M4b 起 9 把都移植了，兜底去掉）
    */
   superAction(action: string, id?: string) {
     switch (action) {
@@ -269,11 +267,6 @@ export class TowerGlue {
       case 'hammerWatch':
         Tower.watchStarter(() => { this.prepRev++ })
         return
-    }
-    if ((action === 'watch' || action === 'act') && id && !towerSuperPorted(id)) {
-      this.g.hud.showToast('暂未实装', 'warn', 1.6)
-      this.prepRev++
-      return
     }
     this.prepAction(action, id)
   }
@@ -300,12 +293,9 @@ export class TowerGlue {
       case 'skillFree': if (id) Tower.upgradeSkill(id, true); break
       case 'skillUp': if (id) Tower.upgradeSkill(id, false); break
       case 'frenzy': Tower.watchOverdrive('frenzy', () => { this.prepRev++ }); break
-      case 'trial': {
-        const next = Tower.nextLockedSuperWeapon()
-        if (this.blockUnported(next ? next.id : null)) break
+      case 'trial':
         Tower.watchOverdrive('trial', () => { this.prepRev++ })
         break
-      }
       case 'start':
         // ≈ startBtn：TowerPanel.Close(); Tower.RequestStartFloor(nil, { deferLoad = true })
         this.closePanel()
@@ -329,27 +319,10 @@ export class TowerGlue {
   }
 
   /**
-   * M4 的 9 把超级武器本身还没移植（第 30 / 50 / 60 / 70 / 80 层、M5 开放后再加 90 / 100 / 110 / 120 层 Boss 卡的「解锁<武器>」、
-   * 失败卡 / 整备战前助推的「试用<武器>」都可能指向它们）：拦下提示「暂未实装」、不拉视频（同 M2 超武面板的兜底）。
-   * 原版 2bf27d7 九把都已实装，看视频解锁后直接装备；233 武器本身 M4 才移植，这里一律拦下（PLAN §6）
+   * 卡片按钮（TowerCards.act[action]）；buffCard 带卡下标（0 基）、buffReplace 带槽位（1..4）。
+   * （Boss 卡「解锁<武器>」/ 失败卡「试用<武器>」M1–M4a 时指向没移植的超级武器要拦「暂未实装」，M4b 起 9 把都移植了，直接照原版）
    */
-  private blockUnported(id: string | null | undefined): boolean {
-    if (!id || towerSuperPorted(id)) return false
-    this.g.hud.showToast('暂未实装', 'warn', 1.6)
-    this.cardsRev++
-    this.prepRev++
-    return true
-  }
-
-  /** 卡片按钮（TowerCards.act[action]）；buffCard 带卡下标（0 基）、buffReplace 带槽位（1..4） */
   cardAction(action: string, arg?: number) {
-    if (action === 'winWeapon') {
-      const info = Tower.lastWinCardInfo()
-      if (this.blockUnported(info && info.bossWeapon ? info.bossWeapon.id : null)) return
-    } else if (action === 'failTrial') {
-      const next = Tower.nextLockedSuperWeapon()
-      if (this.blockUnported(next ? next.id : null)) return
-    }
     const act = (TowerCards.act as Record<string, (a?: number) => void>)[action]
     if (typeof act === 'function') act(arg)
   }

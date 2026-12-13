@@ -8,7 +8,9 @@
 //   · ars_.clear(true)（第 1430–1482 行，换层 / 进出塔）；
 //   · 准星文字 AimText（第 5923–5934 行）、第一人称模型（TowerArsenal.BuildMeshView，.glb 懒加载）和 glow 呼吸（Tools.lua arsenalGlows_）、
 //     武器自己挂的场景节点（TowerFx.Root → ArsenalFxRoot，世界模型）。
-// 纯逻辑部分在 game/tower/arsenal/*（settle / damage / ctx / 各武器）、game/tower/arsenal-frame.ts（预算 / 配额）。
+//   · 爬塔 M4b：ctx.PullDebris（第 2494–2514 行 → game/debris.ts pullSphere）、四把双模武器的 _shared.lua 场景接口（arsenal/shared.ts setM4bEnv：
+//     特效节点树 Scene_、IsPaused 读的爬塔状态）、它们自己挂的特效节点（arsenal/fx-scene.ts）每帧并进 drawFx('towerfx')、自建调色板的模型（W.BuildView）。
+// 纯逻辑部分在 game/tower/arsenal/*（settle / damage / ctx / shared / 各武器）、game/tower/arsenal-frame.ts（预算 / 配额）。
 import type { MainGame } from './game'
 import type { Handle } from '../world-api'
 import type { Wall, WallCellRef } from '../game/wall'
@@ -34,7 +36,11 @@ import { createArsenalCtx } from '../game/tower/arsenal/ctx'
 import { ArsenalFxRoot } from '../game/tower/arsenal/fx-root'
 import { arsenalPorted } from '../game/tower/arsenal/index'
 import { arsenalGlowChannels, buildArsenalFallback, buildArsenalMeshView } from '../game/tower/arsenal/view'
+import { setM4bEnv } from '../game/tower/arsenal/shared'
+import { FxScene } from '../game/tower/arsenal/fx-scene'
 import type { ArsenalCtx, ArsenalFx, V3 } from '../game/tower/arsenal/util'
+import type { FxInst } from '../game/art/fx-common'
+import { Debris } from '../game/debris'
 import { TowerFx } from '../game/art/tower-fx'
 import { setGlowPulse, WEAPON_GLB, WeaponMeshData } from '../game/art/tower-weapon-model'
 import type { ModelNode } from '../game/art/meshkit'
@@ -70,9 +76,23 @@ export class ArsenalGlue {
   private muzzleVec: V3 = { x: 0, y: 0, z: 0 }
   /** 已经开始读的超武 .glb（懒加载：第一次要建模型时才读） */
   private meshReq = new Set<string>()
+  /** M4b 四把自己挂的特效节点（≈ 原版 Scene_ 下的 ArsenalM4bFx）：每帧算成世界坐标 FxInst，并进 drawFx('towerfx') */
+  readonly m4bScene = new FxScene()
+  private m4bShown = false
+  private readonly towerFxBuf: FxInst[] = []
+  /** M4b 特效节点实例峰值（调试 / 性能统计） */
+  m4bPeak = 0
 
   constructor(private g: MainGame) {
     ArsenalSettle.setHost(this.settleHost())
+    setM4bEnv({
+      scene: this.m4bScene,
+      // ≈ Shared.IsPaused 读的 Tower.Active / IsPaused / InTransit / Phase、TowerCards.IsWinOpen、AdService.IsBusy、PauseMenu.IsOpen
+      towerState: () => (Tower.active() ? {
+        towerActive: true, towerPaused: Tower.isPaused(), inTransit: Tower.inTransit(), phase: Tower.phase(),
+        winCardOpen: TowerCards.view().winOpen, adBusy: AdService.isBusy(), pauseOpen: g.popups.isOpen('pause'),
+      } : null),
+    })
     this.ctx = createArsenalCtx({
       damage: this.damageHost(),
       state: this.st,
@@ -89,7 +109,30 @@ export class ArsenalGlue {
       toast: (text, color, dur) => g.hud.showToast(text, cssColor(color ?? 'gold'), dur),
       float: (pos, text, color, size) => g.hud.float(pos, text, cssColor(color ?? 'gold'), size),
       now: () => this.time,
+      pullDebris: (center, radius, strength) => this.pullDebris(center, radius, strength),
     })
+  }
+
+  /**
+   * ≈ ctx.PullDebris（原版 main.lua 第 2494–2514 行）：球形吸碎渣（黑洞 / 龙卷风）。没给中心就取准星 16 米内打到的点，
+   * 打不到取枪口，再没有取眼睛 → Debris.PullSphere（game/debris.ts pullSphere）→ [本次卷入, 吸附中总数]
+   */
+  private pullDebris(center: V3 | null, radius: number, strength: number): [number, number] {
+    const g = this.g
+    let cx: number | undefined, cy: number | undefined, cz: number | undefined
+    if (center != null) { cx = center.x; cy = center.y; cz = center.z }
+    if (cx == null || cy == null || cz == null) {
+      const hit = g.aimRay(16.0)
+      const eye = g.eye()
+      if (hit.wall && hit.t != null) {
+        const d = g.aimDir()
+        cx = eye.x + d.x * hit.t; cy = eye.y + d.y * hit.t; cz = eye.z + d.z * hit.t
+      } else {
+        const wp = g.muzzleWorldPos()
+        if (wp) { cx = wp.x; cy = wp.y; cz = wp.z } else { cx = eye.x; cy = eye.y; cz = eye.z }
+      }
+    }
+    return Debris.pullSphere(cx, cy, cz, radius ?? 8.0, strength ?? 24.0)
   }
 
   // ================================================================== 场景接口
@@ -413,16 +456,33 @@ export class ArsenalGlue {
     ArsenalSettle.flushSlicedSettle()
   }
 
-  /** 武器自己挂的场景节点每帧同步（粘弹 / 甩球残影；没有东西时藏起来） */
+  /**
+   * 武器自己挂的场景节点每帧同步（粘弹 / 甩球残影；没有东西时藏起来）。
+   * M4b 四把的特效节点（黑洞 / 龙卷风柱 / 空袭信标与航弹 / 蘑菇云 …，全是叠加 / 不透明的内置模型和圆环）算成世界坐标 FxInst，
+   * 接在这一帧 TowerFx 的实例后面重新交一次 drawFx('towerfx')（主循环刚交过 TowerFx.list()；同一层合成一份网格，叠加 / 不透明各一次绘制、
+   * 圆环用 TowerFx 的躺平圆环），不另开一层、不动渲染层
+   */
   syncFx() {
     const g = this.g
     const root = this.fxRoot
     const has = root.count() > 0
-    if (!has && !this.fxShown) return
-    if (!this.fxHandle) this.fxHandle = g.world.addModel(root.node, 'world')
-    if (has !== this.fxShown) { g.world.setVisible(this.fxHandle, has); this.fxShown = has }
-    if (has || root.dirty) g.world.updateModel(this.fxHandle, root.node)
-    root.dirty = false
+    if (has || this.fxShown) {
+      if (!this.fxHandle) this.fxHandle = g.world.addModel(root.node, 'world')
+      if (has !== this.fxShown) { g.world.setVisible(this.fxHandle, has); this.fxShown = has }
+      if (has || root.dirty) g.world.updateModel(this.fxHandle, root.node)
+      root.dirty = false
+    }
+    const m4b = !this.m4bScene.empty()
+    if (m4b || this.m4bShown) {
+      const list = this.m4bScene.collect()
+      const buf = this.towerFxBuf
+      buf.length = 0
+      for (const i of TowerFx.list()) buf.push(i)
+      for (const i of list) buf.push(i)
+      g.world.drawFx('towerfx', buf)
+      this.m4bShown = m4b
+      if (list.length > this.m4bPeak) this.m4bPeak = list.length
+    }
   }
 
   // ================================================================== 爬塔模式统一进分帧队列的几处
@@ -538,6 +598,7 @@ export class ArsenalGlue {
     this.muzzleToolId = null
     this.muzzleValid = false
     this.fxRoot.clear()
+    this.m4bScene.clear() // 各武器 Clear 已经删了自己的节点（Shared.removeFxNode），这里兜底
     this.syncFx()
   }
 
@@ -564,6 +625,8 @@ export class ArsenalGlue {
     const W = TowerArsenal.get(id)
     if (!W) return null
     if (data && W.viewSpec) return { model: buildArsenalMeshView(W.viewSpec, holder, P, data), fallback: false }
+    // M4b 四把：自建调色板 + Shared.BuildWeaponView（原版 W.BuildView，不走 BuildMeshView）
+    if (data && typeof W.BuildView === 'function') return { model: W.BuildView(holder, P, data), fallback: false }
     if (!data && WEAPON_GLB[id] && !this.meshReq.has(id)) {
       this.meshReq.add(id)
       this.g.loadWeaponMesh(id)
@@ -585,7 +648,7 @@ export class ArsenalGlue {
     return {
       frameCellsUsed: ArsenalFrame.frameCellsUsed, maxSlicedCells: ArsenalFrame.maxSlicedCells, simStep: ArsenalFrame.simStep,
       sliced: ArsenalSettle.jobs().length, deferred: k.deferred, hitSeqKeys: k.hitSeq, settledSeqKeys: k.settledSeq,
-      fxNodes: this.fxRoot.count(), time: this.time,
+      fxNodes: this.fxRoot.count(), m4bPeak: this.m4bPeak, time: this.time,
       bossQuotaUsed: ArsenalFrame.lastBossQuota ? ArsenalFrame.lastBossQuota.used : 0, bossQuotaCap: ArsenalFrame.lastBossQuota ? ArsenalFrame.lastBossQuota.cap : 0,
     }
   }

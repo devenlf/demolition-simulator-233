@@ -18,7 +18,10 @@
 > ctx 公共接口（Damage / DamageBox / Settle / Raycast / RaycastAll / FindSolidCells / Fx / Root …）、出错自动停用、爬塔塌落 / 范围伤害 / 塌落砸击改走分帧队列；
 > 链锤 / 集束枪 / 链枷 / 轨道炮 / 打桩机（.glb 模型、普攻、Lv10 / 20 / 30、冷却、按住型 / 蓄力型手感）能解锁、装备、试用；接入点见 §2.4，
 > M4b（空袭 / 黑洞 / 核爆 / 龙卷风）怎么接见 §11，验收见 PLAN 第 7 节末「爬塔 M4a」。
-> 原版爬塔数值还在调（M5tune 第四轮、T6 用实测拆速给 9 把新武器定 `WEAPON_TUNE`）：**出包前 `npm run export-tower <新提交>` 重导一次、跑 `npm test`**。
+> **M4b 双模清屏超武已完成（port/tower-m4b，2026-12-14）——M4 完成，9 把超级武器齐了**：黑洞坍缩器 / 空袭信标 / 龙卷风发生器 / 微型核爆弹
+> （普攻 + 大招 W.Skill、持续体、Lv10 / 20 / 30、Boss 60%、自建调色板 .glb 模型）、碎渣球形吸附 PullSphere（ctx.PullDebris）、它们自己挂的特效节点并进 TowerFx 合批；
+> 解锁 / 试用 / Boss 卡 / 超武面板 9 把全部打通，「暂未实装」兜底去掉。接入点见 §2.6，验收见 PLAN 第 7 节末「爬塔 M4b」。
+> 原版爬塔数值还在调（M5tune 第四轮、T6 用实测拆速给 9 把新武器定 `WEAPON_TUNE`，M4b 四把 2bf27d7 还是 1.0）：**出包前 `npm run export-tower <新提交>` 重导一次、跑 `npm test`**。
 
 ## 1. 现状：这一轮做完的
 
@@ -45,11 +48,12 @@
 | `TowerPanel.lua` 超武那块、Hud 超武方块 / main.lua 武器档位 | `ui/tower.ts`、`main/tower-views.ts`、`main/tower-glue.ts`、`main/game.ts` | **M2 完成**（port/tower-m2，§2.2） | `game-tower-m2`、ui-preview、浏览器 tower-shots / tower-m2-shots / masks |
 | `LevelSite.lua` 整图（LoadTowerWorld / SwitchTowerPlot / PlotInfo / MarkTowerPlotCleared / SetTowerBeacon）、`District.lua` 爬塔模式、main.lua 21–80 层接入 | `game/level-site.ts`、`game/district.ts`、`game/art/tower-beacon.ts`、`main/game.ts` / `tower-glue.ts`、`ui/hud.ts`、`render/render-dist.ts` | **M3 完成**（port/tower-m3，§2.3） | `level-site-tower.test`：厂区 + 小镇整图清单 / 换层 / 光柱 / District 爬塔模式 34 步对拍 2bf27d7；整局 `game-tower-m3` |
 | 1ffe03b 81–120 / 121+ 无限（逻辑 M0 已带）、`Dev/tower_fullrun_test.lua` / `tower_m5floors_test.lua` | `main/game.ts`、`main/tower-glue.ts`、`game/records.ts towerLoopOf`、`tools/tests/game-tower-fullrun.test.mjs` | **M5 前半完成**（port/tower-m5，§2.4） | 整局 `game-tower-fullrun`：1–240 层逐层 + 81–120 真拆压测；浏览器 tower-m5-shots / perf-tower --set m5 / masks / analytics |
-| `Arsenal/*.lua`（5.4k）/ main.lua 其余接入（超武分帧框架） | — | M4 | — |
+| `Arsenal/*.lua`（5.4k）/ main.lua 其余接入（超武分帧框架） | 见下面三行 | **M4 完成**（M4a + M4b） | 见下面三行 |
 
 | main.lua ars_ 分帧塌落队列（1062–2040）、ctx（2042–2645）、damageWallSelective、onImpact / onSwing / onRelease / 大招超武分支、每帧持续体 / 队列 | `game/tower/arsenal/settle.ts` / `damage.ts` / `ctx.ts` / `fx-root.ts` / `view.ts`、`main/arsenal-glue.ts` | **M4a 完成**（port/tower-m4a，§2.4） | `tower-arsenal-m4a.test`：原版真墙 + 抠出来的 ars_ / ctx + 真武器模块整条链对拍 |
 | `Arsenal/chain_hammer / cluster_gun / flail / railgun / quake_piler.lua` | `game/tower/arsenal/<id>.ts`（装进注册表） | **M4a 完成** | 同上（5 把 × 56–156 步逐步一致）+ 整局 `game-tower-m4a` |
-| `Arsenal/_shared.lua`（ctx 辅助、Boss 60% 配额、收尾塌方）/ `airstrike / black_hole / nuke / tornado.lua` | `arsenal-frame.ts` ArsenalShared（M0）/ — | 共用部分 M0 已有；四把 M4b | `tower-arsenal-frame.test` |
+| `Arsenal/_shared.lua`（ctx 辅助、Boss 60% 配额、收尾塌方、特效节点、闪白）/ `airstrike / black_hole / nuke / tornado.lua` | `game/tower/arsenal/shared.ts`（ArsenalShared M0 起，M4b 从 arsenal-frame 挪来 + Shared）/ `fx-scene.ts` / `<id>.ts` | **M4b 完成**（port/tower-m4b，§2.6） | `tower-arsenal-m4b.test`：原版真墙 + ars_ / ctx + 真 _shared.lua + 真武器模块整条链 4 把 181–234 步 + 龙卷风遇保留楼 50 步逐步一致（含特效节点世界变换）；`tower-arsenal-frame.test`；整局 `game-tower-m4b` |
+| `Debris.lua` 2bf27d7 PullSphere + Update 球形吸附 | `game/debris.ts pullSphere` | **M4b 完成**（合同模式不调） | `debris-pullsphere.test`：35 步 9 次摘要对拍 2bf27d7；`collapse.test` 照旧 |
 
 数据一条命令重导：`npm run export-tower [提交号]`（`tools/export-tower.mjs` → `tools/export-tower.lua`；不碰 `export-lua.lua`）。
 新 `.ts` 的 Cocos `.meta` 是手工生成的（uuid4，格式同现有），没走构建；合并后统一构建一次确认导入无误。
@@ -77,7 +81,7 @@ arsenal-frame.ts（预算 / 配额 / 冷却；监听注册表的「模块停用�
 | D 金币 | 4727 碎渣生成即折现（`Debris.onTowerSpawn`）、4294–4298 切层 / 退塔前 `Collapse.FlushPendingCoins(Tower.settleDeferredCoins)`、423–436 保留楼误伤扣钱、471–481 / 927–932 / 4743 保险箱 / 道具 / 开箱现金进塔钱包、爬塔免炸药费 / 免耗材 / 跳过粉碎机 | game/debris.ts、collapse.ts、crates.ts 加爬塔回调（**都是 game/ 下的现有模块，要动**） | tower.ts（onDebrisSpawn / settleDeferredCoins / onProtectedHurt / addCoins / addStat / maxStat） |
 | E 拆平才过关 | `TowerTune.FULL_CLEAR = 0.96`（def.target）、Contract 达标 → 5839–5849 `crumbleTowerRest()` 再 `Tower.onReached()`；超时 `Tower.onTimeout()`；单栋 `onMainCleared`（剩 ≤4% 自动全塌，合同同口径）；Hud 刻度 ≥0.955 显示 100% | game.ts 每帧：`Tower.tick(realDt)`，达标 → 塌光（多栋用 `crumbleRestTargets`）→ `onReached`，超时 → `onTimeout` | tower-hud.ts、tower.ts |
 | F Boss / special | 735–747 分段起爆写 `Contract.seqDone`（**2bf27d7 新字段，合同线同步 Contract 时要带上**）、555–589 定向倒塌、766–787 保留楼 / 允许炸药、整图里 keep 地块设 protected | 沿用合同模式实现；`Tower.onReached` 读 `toppled === 'zone' / seqDone` 算 ×1.4 / ×0.7 | tower.ts |
-| G 超武框架 | 1062–1951 ars_ 预算 / 配额 / 分帧塌落队列（sliced / deferred / hitSeq）、1496–1594 damageWallSelective、2042–2645 ctx（Damage / DamageBox / Settle / Raycast / FindSolidCells / Fx / PullDebris / BeginQuota …）、2648 fireUltimate、5500 每帧 beginFrame、5663 冷却冻结、5670–5720 持续体 Update 与分帧结算 | **M4a 完成**（§2.4）：分析器在 wall.ts，队列 / ctx / 墙体接口在 game/tower/arsenal/*，主循环接线 main/arsenal-glue.ts；M4a 五把在 game/tower/arsenal/<id>.ts，M4b 四把照 §11 接 | arsenal-frame.ts、tower-arsenal.ts、arsenal/* |
+| G 超武框架 | 1062–1951 ars_ 预算 / 配额 / 分帧塌落队列（sliced / deferred / hitSeq）、1496–1594 damageWallSelective、2042–2645 ctx（Damage / DamageBox / Settle / Raycast / FindSolidCells / Fx / PullDebris / BeginQuota …）、2648 fireUltimate、5500 每帧 beginFrame、5663 冷却冻结、5670–5720 持续体 Update 与分帧结算 | **M4a 完成**（§2.4）：分析器在 wall.ts，队列 / ctx / 墙体接口在 game/tower/arsenal/*，主循环接线 main/arsenal-glue.ts；M4a 五把在 game/tower/arsenal/<id>.ts；**M4b 完成**（§2.6）：四把双模 + PullDebris + 特效节点 | arsenal-frame.ts、tower-arsenal.ts、arsenal/* |
 | H HUD / 工具栏 / 按键 | 4317 工具栏 `Tower.toolbarIds()`、`canEquip`；5605 出手速度 ×`swingMul`、攻击键冷却倒计时；6011–6047 顶栏 cinfo；B / Tab 开整备、Esc 弹层栈 | ui-glue / views 加爬塔分支 | tower-hud.ts（towerHudInfo / towerHudLine） |
 | I 广告 | main.lua 里 0 处直接调用；全部在 Tower.lua，按钮在 TowerPanel / TowerCards | 见 §5 | tower.ts、tower-cards.ts |
 | J 存档 / Tick / 退出 | 3786 爬塔中不存合同中途存档；5839 每帧 `Tower.tick`；5425 `Tower.onStop()` 先于合同存档；切后台无专门逻辑 | 233 切后台 / 关页面时调 `Tower.onStop()` 还是只 `TowerSave.save()`：**要看 233 前后台策略**（建议：切后台只存，关页面才 onStop） | tower.ts、tower-save.ts |
@@ -160,7 +164,22 @@ M5 这一轮主要是把它们在主循环里整局打通、补测试和验收�
 | Tools.lua 1100–1230 MakeGlowMat / AttachHands / collectArsenalGlows / ensureArsenalModel / buildFallbackModel、1573–1600 resolvePoses / viewFit、1672–1680 glow 呼吸、1820–1878 hold / holding / return_strike、1536–1553 CancelAction | `game/tools.ts`（arsenalOf / onRelease / cancelAction）、`game/tower/arsenal/view.ts`、`arsenal-glue.ts buildView / syncGlow`、`game.ts viewModel / loadWeaponMesh` | 完成，tools 对拍 |
 | TowerArsenal.lua 332–384 BuildMeshView、TowerFx.Root | `arsenal/view.ts buildArsenalMeshView`、`arsenal/fx-root.ts ArsenalFxRoot`（世界模型） | 完成 |
 | Arsenal/chain_hammer / cluster_gun / flail / railgun / quake_piler.lua | `game/tower/arsenal/<id>.ts`（install 到注册表模块） | 完成，对拍 |
-| main.lua 2068 / 2494 PullDebris（Debris.PullSphere） | ctx.PullDebris 走 CtxEnv.pullDebris（233 Debris 还没有球形吸附） | M4b 补 |
+| main.lua 2068 / 2494 PullDebris（Debris.PullSphere） | ctx.PullDebris 走 CtxEnv.pullDebris → `arsenal-glue.ts pullDebris` → `game/debris.ts pullSphere` | M4b 完成（§2.6） |
+
+### 2.6 M4b 接入点对照（port/tower-m4b）
+
+| 原版（2bf27d7） | 233 | 状态 |
+|---|---|---|
+| Debris.lua 第 541–591 行 PullSphere、Update 球形吸附（碎块 0.65 米到、爬塔 onTowerSpawn 折现；碎屑 0.55 米消失）、release 清字段 | `game/debris.ts pullSphere / update / release` | 完成，对拍（debris-pullsphere） |
+| main.lua 第 2494–2514 行 ctx.PullDebris（没给中心取准星 16 米 / 枪口 / 眼睛） | `arsenal-glue.ts pullDebris`（createArsenalCtx 的 CtxEnv.pullDebris） | 完成 |
+| Arsenal/_shared.lua：ResolveCtx / Damage / DamageBox / Settle / Raycast / PullDebris / PlaySfx / Shake / Hitstop / Slowmo / SpawnChips / SpawnDust / MergeWalls / AppendAffectedWalls / CollectAffectedWalls / IsProtectedAt / RemainingTargetCells / Boss 配额 / FinishOrQueueBossSettle / TickTailSettles / TriggerFlash / UpdateFlash / ClearFlash / HasFlash / IsPaused / EnsureFxNode / RemoveFxNode / MakeAddMat / GetRingModel | `game/tower/arsenal/shared.ts`（Shared + ArsenalShared，场景 / 平台走 setM4bEnv）、`fx-scene.ts`（FxNode / FxScene，圆环 = TowerFx 躺平圆环） | 完成，对拍（tower-arsenal-m4b） |
+| _shared.lua 第 217–230 行 BuildWeaponView + 各模块 BuildView（自建调色板、P.MakeGlow = Tools.MakeGlowMat、两只手套） | `arsenal/view.ts buildM4bWeaponView / m4bGlowMat`、各模块 `W.BuildView(parent, P, glb 几何)`、`arsenal-glue.ts buildView` | 完成；glow 每帧 colors.glow × 呼吸（syncGlow 照旧） |
+| Arsenal/black_hole / airstrike / tornado / nuke.lua | `game/tower/arsenal/<id>.ts`（install 到注册表模块，ARSENAL_IMPLS 加四行） | 完成，对拍 + 整局 game-tower-m4b |
+| ctx.scene = Scene_（makeCtx 第 2601 行）、ArsenalM4bFx 节点（StaticModel + NoTextureAdd / PBR 纯色） | `setM4bEnv({ scene })` 的 FxScene；`arsenal-glue.ts syncFx` 每帧 collect() → 接在 TowerFx.list() 后面重新交 drawFx('towerfx')（不另开层、不动渲染层） | 完成 |
+| Shared.IsPaused 读 Tower.IsPaused / InTransit / Phase、TowerCards.IsWinOpen、AdService.IsBusy、PauseMenu.IsOpen | `setM4bEnv({ towerState })`（arsenal-glue 构造时接） | 完成 |
+| main.lua 2659–2677 fireUltimate 超武分支（M4a 已接） | 照旧：技能键 / 电脑按钮 → `arsenal.fireSkill` → W.Skill，冷却 = Tower.skillCooldown → W.SkillCooldown × ultCdMul × 极速装填 | 完成 |
+| TowerPanel / TowerCards 对 9 把「视频解锁」/「装备」/「解锁<短名>」/「试用<武器>」（M1–M4a 233 拦「暂未实装」） | `tower-glue.ts`：superAction / cardAction / prepAction trial 的拦截去掉 | 完成 |
+| Tools.lua ensureArsenalModel（.glb：black_hole / airstrike / tornado / nuke） | `tower-weapon-model.ts WEAPON_GLB` 加四行，`assets/resources/weapons/<id>.glb`（gltf 导入） | 完成 |
 
 ## 3. world-api 要新增的接口（渲染能力）
 
@@ -269,7 +288,7 @@ M5 这一轮主要是把它们在主循环里整局打通、补测试和验收�
 | **M2 武器与升级（完成，port/tower-m2）** | 破城巨锤（模型 glb、F1 试用、三段、冲击波 / 震裂区、蓄力发光）、现成三把（脉冲 / 火箭 / 蓝焰）爬塔档位、金币工具线、Lv1–30、9 技能、超武面板、通用技能键、`tower_free_up` / `tower_overdrive`；另加爬塔称号 13 个（§9.1） | ① 巨锤 1 段 power 5、2/3 段 6，无冷却手感录屏；② 升级价 / 效果对拍 TowerTune；③ 广告成功 / 关闭 / 无填充三分支（场景测试 `--ad complete/cancel/fail`）；④ 技能键驱动蓝焰炮大招、冷却显示 |
 | **M3 区段与规则（完成，port/tower-m3）** | 21–80 层：大地块（lot）+ 整图（park / town）`LoadTowerWorld` 无缝换层、过图行走 + 直达下一栋、Boss 规则、词缀生效（危楼支撑、防爆、重压、限时、金币楼、宝箱楼、开局加速）、黄金屋 / 极脆层（`setTowerFragile`、每帧 `Wall.beginFrame()`）、三选一 + 换一批、结构疲软、夜间层 | ① 每区段抽 3 层实打；② 41–80 同区段不重载；③ 手机预览帧率 ≥30、可拆格 ≤10 万；④ 词缀互斥 / 奖惩 / 保留楼不折现测试锁定；⑤ 合同地块进度零污染 |
 | **M4a 框架 + 5 把单发（完成，port/tower-m4a）** | Wall 分析器、分帧塌落队列、ctx、出错停用、爬塔塌落改分帧；链锤 / 集束枪 / 链枷 / 轨道炮 / 打桩机（模型 glb、普攻、Lv10 / 20 / 30、冷却）、解锁 / 装备 / 试用 | ① 每把和原版截图对照；② 整条链对拍原版（tower-arsenal-m4a）+ 整局测试锁伤害 / 范围 / 冷却 / 强化；③ 单帧 ≤3000 格、Boss ≤60%；④ 满屏特效帧率（Mac 三档，见 PLAN §7） |
-| **M4b 双模清屏武器** | 空袭 / 黑洞 / 核爆 / 龙卷风（双模普攻 + 大招 W.Skill、持续体、自建调色板 + Shared.BuildWeaponView） | ① 每把和原版截图 / 录屏对照（§3.3 美术标准）；② 对拍：照 tower-arsenal-m4a 的做法把 Arsenal/<id>.lua + _shared.lua 跑起来；③ 核爆 0.4 秒 5 圈、单帧 ≤3000 格、Boss ≤60%；④ 满屏特效帧率 ≥30（低端机实测） |
+| **M4b 双模清屏武器（完成，port/tower-m4b）** | 空袭 / 黑洞 / 核爆 / 龙卷风（双模普攻 + 大招 W.Skill、持续体、自建调色板 + Shared.BuildWeaponView）、碎渣球形吸附 PullSphere | ① 每把和原版截图 / 录屏对照（§3.3 美术标准）；② 对拍：照 tower-arsenal-m4a 的做法把 Arsenal/<id>.lua + _shared.lua 跑起来；③ 核爆 0.4 秒 5 圈、单帧 ≤3000 格、Boss ≤60%；④ 满屏特效帧率 ≥30（低端机实测：主会话真机） |
 | **M5 收尾**（前半完成，port/tower-m5） | 81–120 + 无限、`npm run export-tower <最新>` 同步原版调参、成绩 / 称号墙加爬塔、百度埋点、全流程打磨、低端机性能 | ① 1–120 抽测 + 无限 3 圈（node 全流程测试，对照原版 `tower_fullrun_test`）；② 埋点在百度后台可见；③ 合同 + 爬塔全部回归；④ 提交预览给用户。**前半已做**：①（逐层 1–240 + 真拆压测）、③、埋点本地核对、整图分画质性能（Mac）；**留到后面**：同步原版数值（主会话打包前）、百度后台实看、真机性能、提交预览 |
 
 ## 9. 要用户拍板的事
@@ -322,13 +341,17 @@ M5 这一轮主要是把它们在主循环里整局打通、补测试和验收�
 - ~~武器 glb 还没在 Cocos 里导入过~~ → M2 已导入 titan_hammer 并在运行时读到（§6）；其余 9 把 M4 照办。
 - **M5 前半之后**：
   - 81–120 层 lot / park / town 交替，整图重装频繁（一路打到 240 层共 64 次，每次 150–370 ms + 「搬运中…」），低端机上读楼型 + 建 District 的停顿要真机看；Mac 三档 60 帧、JS 堆小镇整图 ≤212 MB（PLAN 7.1 末）。
-  - 90–120 层的 Boss 武器（空袭信标 / 打桩机 / 龙卷风 / 核爆弹）和 30 / 50–80 层的一样还拦着「暂未实装」：玩家打到 120 层也只有破城巨锤 + 脉冲 / 火箭 / 蓝焰四把超武，
-    后期耐久（第 120 层墙耐久倍率约 2600（含加固词缀）、无限每圈再 ×2.5）全靠升级和技能顶，**M4 没合进来之前别对外放 81 层以后**（或者先确认原版数值在只有四把时打得动）。
+  - ~~90–120 层的 Boss 武器还拦着「暂未实装」~~ → M4a / M4b 起 9 把都已移植、能解锁。原版 M4b 汇报（docs/爬塔-M4b-汇报.md）实测四把在 2bf27d7（WEAPON_TUNE 1.0）下拆速远超节奏
+    （F70 黑洞 2437、F120 核爆 9021 格/秒，tower_sim C2 / C12 FAIL），原版建议下调 WEAPON_TUNE 还没落地：**出包前同步原版最新数值**（§10 第一条）。
+- **M4b 之后**：满屏大招（核爆叠放、两个黑洞）期间分帧塌落每帧压在 3000 格内，但塌落块 / 碎渣多时 JS 和绘制次数上去（PLAN 7.1 末「爬塔 M4b」），**低端机要主会话真机测**。
   - 全流程测试的独立公式常数取导出数据（出包前重导也能跑），但公式本身照抄原版测试；原版要是改了 TowerTune 的公式（不只是常数），tower-tune 对拍会先挂，跟着改这里。
   - 原版 e62d4ed 之后 M4 模块短名变了（「空袭标」「风刃枪」），出包前同步数值时 Boss 卡文案会跟着变；全流程测试只核子串「空袭」「风」，两种都过。
 
 
 ## 11. M4b 怎么接这套框架（空袭 / 黑洞 / 核爆 / 龙卷风）
+
+> **已按这里做完（port/tower-m4b，接入点对照 §2.6）**：第 3 条的 PullDebris 已补（debris.ts pullSphere）；第 6 条模型走模块自己的 `W.BuildView`（arsenal-glue buildView 先看 viewSpec、再看 BuildView）；
+> _shared.lua 其余部分（特效节点 / 闪白 / 碎屑 / 受影响墙体 / IsPaused）在 `arsenal/shared.ts`，ArsenalShared 也挪到那里（武器模块 import arsenal-frame 会绕回注册表）。
 
 M4a 已经把框架和 5 把单发武器接通，M4b 四把只需要写模块、加几行登记：
 

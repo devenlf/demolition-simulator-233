@@ -1,7 +1,7 @@
 // ≈ 原版 scripts/Game/TowerArsenal.lua：M4 超级武器模块注册表（9 把：链锤 / 集束枪 / 链枷 / 轨道炮 / 打桩机 / 黑洞 / 空袭 / 龙卷风 / 核爆）。
 // 纯逻辑，不 import 'cc'。模块的数据字段由 tools/export-tower.lua 从原版导出到 game/data/tower-arsenal.ts，ensureLoaded() 按原版 MODULES 顺序
-// 逐个建模块对象并 register；已移植的武器（game/tower/arsenal/index.ts 的 ARSENAL_IMPLS，M4a 五把）在建模块对象时把 Fire / Swing / Update /
-// HasActive / Release / Clear / SyncStats / AimText 挂上（同原版 require 进来的 W），没移植的只有数据（M4b 四把，界面层拦下）。
+// 逐个建模块对象并 register；已移植的武器（game/tower/arsenal/index.ts 的 ARSENAL_IMPLS：M4a 五把 + M4b 四把）在建模块对象时把 Fire / Swing / Skill /
+// Update / HasActive / Release / Clear / SyncStats / AimText / BuildView 挂上（同原版 require 进来的 W）。
 //
 // 和原版的差别：
 //   · 原版 EnsureLoaded 是 pcall(require, 路径)；这里是从导出数据建模块对象 + 按 id 装函数。注册顺序、_seq、排序规则不变。
@@ -85,7 +85,8 @@ export interface ArsenalWeapon {
   Release?: (ctx: any) => any
   Clear?: (ctx?: any) => any
   SkillCooldown?: (lv: number) => number
-  BuildView?: (parent: any, P: any) => any
+  /** M4b 四把自建调色板的模型（≈ W.BuildView(parent, P)；233 多一个 .glb 读出来的几何） */
+  BuildView?: (parent: any, P: any, data?: any) => any
   [k: string]: any
 }
 
