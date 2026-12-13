@@ -305,8 +305,8 @@ export class Wall {
   private palHp = new Float64Array(64)
   private palCrack = new Float64Array(64)
   private palLoss = new Int32Array(64)
-  private palSlot = new Float64Array(64)
   private palSlotSkin = new Float64Array(64)
+  private palNt = new Uint8Array(64)
   private palAlpha = new Uint8Array(64)
   private seenStamp: Int32Array | null = null
   private seenGen = 0
@@ -494,8 +494,8 @@ export class Wall {
       this.palCrack[k] = def.hp * this.hpMul * CONFIG.CRACK_RATIO
       this.palLoss[k] = lossOf(m, this.cs)
       const kb = keyBytes(m)
-      this.palSlot[k] = (kb.len * 1000 + kb.first) * 100
       this.palSlotSkin[k] = (kb.len * 1000 + kb.first + kb.last * 7) * 100
+      this.palNt[k] = def.tones.length
       this.palAlpha[k] = def.alpha ? 1 : 0
     }
   }
@@ -1288,9 +1288,12 @@ export class Wall {
           if (!(h > 0)) continue
           const b = cb[i], k = b >> 2
           const cracked = h < this.palCrack[k]
-          const tone = (b & 3) + 1
-          // 原版槽号：(#m*1000 + m:byte(1))*100 + tone*2 + 开裂（不同材质可能撞号，撞了用先出现的那种的颜色，同原版）
-          const slot = this.palSlot[k] + tone * 2 + (cracked ? 1 : 0)
+          let tone = (b & 3) + 1
+          if (tone > this.palNt[k]) tone = 1   // 原版 slotStyle(…, wrapTone = false)：超出用第 1 个色调
+          // 槽号：原版 2bf27d7 起普通楼也带末字节 (#m*1000 + 首字节 + 末字节*7)*100 + 色调*2 + 开裂（4b7df89 只看长度和首字节，
+          // 铁皮 sheet / 钢梁 steel 撞号串色；现在不撞了）。撞了号的用这一块里先出现的那种的颜色（见 PLAN 第 6 节）
+          let slot = this.palSlotSkin[k] + tone * 2 + (cracked ? 1 : 0)
+          if (!Wall.slotCollide) slot = slot * 64 + k
           let g = groups.get(slot)
           if (!g) {
             const m = this.pal[k]!
@@ -1350,6 +1353,7 @@ export class Wall {
             const nt = def.tones.length
             if (tone > nt) tone = (tone - 1) % nt + 1
             let slot = base + tone * 2 + (cracked ? 1 : 0)
+            if (!Wall.slotCollide) slot = slot * 64 + (useInner ? 63 : k)
             if (roomSide) slot += 0.5
             let g = groups.get(slot)
             if (!g) {
@@ -1392,6 +1396,13 @@ export class Wall {
 
   /** ≈ Wall.SlotMaterial（实现在 mat.ts） */
   static slotMaterial = slotMaterial
+
+  /**
+   * 分块网格按槽号分组、撞号的材质共用颜色（原版 4b7df89 的做法，233 版照这个）。测试里设 false：每种材质各自一组，
+   * 用来和原版 2bf27d7 关掉槽号缓存后的颜色逐面比（原版 2bf27d7 的槽号缓存是整个进程一份，撞号时谁先画出来用谁的颜色，
+   * 先后跟着它 14 格分块的遍历顺序走，233 版 8 格分块没法逐面复现，见 PLAN 第 6 节）
+   */
+  static slotCollide = true
   /** ≈ Wall.EmitFaces */
   static emitFaces: typeof emitFaces
 }

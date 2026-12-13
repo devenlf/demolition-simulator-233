@@ -190,6 +190,13 @@ function isClearForDecor(lv: any, lx: number, lz: number, pad?: number): boolean
 }
 
 //////////////////////////////////////////////////////////////// 场景清单的小工具
+/** 材质的缓存键（≈ Mat.Color 的 string.format("o%.3f_%.3f_%.3f_%.2f_%.2f", …)：同参数 = 同一个材质） */
+function matKey(m: MatSpec): string {
+  if (m.kind === 'color') return `o${m.r.toFixed(3)}_${m.g.toFixed(3)}_${m.b.toFixed(3)}_${m.rough.toFixed(2)}_${m.metal.toFixed(2)}`
+  if (m.kind === 'alpha') return `a${m.r.toFixed(3)}_${m.g.toFixed(3)}_${m.b.toFixed(3)}_${m.a.toFixed(3)}`
+  return `u${m.r.toFixed(3)}_${m.g.toFixed(3)}_${m.b.toFixed(3)}`
+}
+
 class SceneBuilder {
   s: SceneSpec = emptyScene()
   /** 拆除区光墙（警示条顺手立的，原版 LightWall.Build owner = "level"） */
@@ -204,6 +211,29 @@ class SceneBuilder {
     this.s.parts.push({ model, pos, size, mat, castShadows, group })
   }
   batch(b: BatchSpec) { this.s.batches.push(b) }
+  /**
+   * 原版 2bf27d7：地面 / 路 / 标线这些薄板不再一块一个零件，按材质攒进一个合批（ParkRoads / TownRoads / LotRoads，
+   * Mat.Color 同参数是同一个材质 → 同一组）；长方体和原来的 slab 一样（顶面在 y、0.1 米厚、不投影）
+   */
+  private roadGroups: { boxes: Box6[], mat: MatSpec }[] = []
+  private roadByKey = new Map<string, Box6[]>()
+  road(x0: number, z0: number, x1: number, z1: number, y: number, mat: MatSpec) {
+    if (x1 <= x0 || z1 <= z0) return
+    const key = matKey(mat)
+    let list = this.roadByKey.get(key)
+    if (!list) {
+      list = []
+      this.roadByKey.set(key, list)
+      this.roadGroups.push({ boxes: list, mat })
+    }
+    list.push([LEVEL_OX + x0, y - 0.10, LEVEL_OZ + z0, LEVEL_OX + x1, y, LEVEL_OZ + z1])
+  }
+  /** 攒好的薄板合成一批（≈ emitBatchedBoxes(root_, name, groups)） */
+  flushRoads(name: string) {
+    if (this.roadGroups.length > 0) this.batch({ name, groups: this.roadGroups, group: 'site' })
+    this.roadGroups = []
+    this.roadByKey = new Map()
+  }
   decor(model: string, x: number, z: number, yaw: number, scale: number, castShadows: boolean, group = 'site') {
     this.s.decor.push({ model, x, y: 0, z, yaw, scale, castShadows, group })
   }
@@ -296,15 +326,22 @@ const BLD_POOLS: Record<string, string[]> = {
 }
 const TREES = ['SM_Env_Generic_Tree_01', 'SM_Env_Generic_Tree_03', 'SM_Env_Generic_Tree_05']
 
-/** 黄色倒塌落区 + 警示条（三张图共用的那一段） */
+/**
+ * 黄色倒塌落区 + 警示条（三张图共用的那一段）。第三章（tapeFirst）：先警示条后落区，方形落区攒进薄板合批、圆形落区不投影
+ * （原版 2bf27d7 buildLotWorld）；第四 / 五章是原版 buildPlotOverlay：落区是零件、圆形照旧投影
+ */
 function zonesAndTape(sb: SceneBuilder, lv: any, yellow: MatSpec, tapeFirst: boolean, skip?: (x: number, z: number) => boolean) {
   const OX = LEVEL_OX, OZ = LEVEL_OZ
   const r = lv.region
   const rx0 = r[0], rz0 = r[1], rx1 = r[0] + r[2], rz1 = r[1] + r[3]
   const zones = () => {
     for (const z of arr<any[]>(lv.zones)) {
-      if (z[0] === 'rect') sb.slab(z[1], z[2], z[1] + z[3], z[2] + z[4], 0.032, yellow)
-      else sb.part('Cylinder', [OX + z[1], 0.0, OZ + z[2]], [z[3] * 2, 0.06, z[3] * 2], yellow, true)
+      if (z[0] === 'rect') {
+        if (tapeFirst) sb.road(z[1], z[2], z[1] + z[3], z[2] + z[4], 0.032, yellow)
+        else sb.slab(z[1], z[2], z[1] + z[3], z[2] + z[4], 0.032, yellow)
+      } else {
+        sb.part('Cylinder', [OX + z[1], 0.0, OZ + z[2]], [z[3] * 2, 0.06, z[3] * 2], yellow, !tapeFirst)
+      }
     }
   }
   const tape = () => {
@@ -342,27 +379,29 @@ function buildParkWorld(sb: SceneBuilder, lv: any, clearedSet: Record<string, an
     '地标': matColor(0.60, 0.51, 0.47, 0.95),
   }
   const slab = sb.slab.bind(sb)
+  const road = sb.road.bind(sb)   // 原版 2bf27d7 addParkSlab：路网薄板攒成一批 ParkRoads
   // 郊外草地 + 整座老厂区底坪 + 南侧厂外公路
-  slab(-90, -90, PARK_W + 90, PARK_H + 90, -0.04, grass)
-  slab(0, -4, PARK_W, PARK_H + 4, -0.01, yardBase)
-  slab(-80, -14, PARK_W + 80, -4, 0.0, asphalt)
-  slab(-80, -16.4, PARK_W + 80, -14, 0.035, walk)
-  slab(-80, -9.15, PARK_W + 80, -8.85, 0.014, white)
+  road(-90, -90, PARK_W + 90, PARK_H + 90, -0.04, grass)
+  road(0, -4, PARK_W, PARK_H + 4, -0.01, yardBase)
+  road(-80, -14, PARK_W + 80, -4, 0.0, asphalt)
+  road(-80, -16.4, PARK_W + 80, -14, 0.035, walk)
+  road(-80, -9.15, PARK_W + 80, -8.85, 0.014, white)
   // 厂区内部十字主干道（5 列 4 行地块间的 8m 宽通道）
   for (let i = 0; i < PCOLS.length - 1; i++) {
     const gx0 = PCOLS[i] + PW, gx1 = PCOLS[i + 1]
-    slab(gx0, -4, gx1, PARK_H + 4, 0.002, asphalt)
+    road(gx0, -4, gx1, PARK_H + 4, 0.002, asphalt)
     const xm = (gx0 + gx1) * 0.5
-    slab(xm - 0.08, 2, xm + 0.08, PARK_H - 2, 0.014, yellow)
+    road(xm - 0.08, 2, xm + 0.08, PARK_H - 2, 0.014, yellow)
   }
   for (let j = 0; j < PROWS.length - 1; j++) {
     const gz0 = PROWS[j] + PH, gz1 = PROWS[j + 1]
-    slab(0, gz0, PARK_W - 10, gz1, 0.002, asphalt)
+    road(0, gz0, PARK_W - 10, gz1, 0.002, asphalt)
     const zm = (gz0 + gz1) * 0.5
-    slab(4, zm - 0.08, PARK_W - 12, zm + 0.08, 0.014, yellow)
+    road(4, zm - 0.08, PARK_W - 12, zm + 0.08, 0.014, yellow)
   }
   // 厂门前东西环道
-  slab(0, -4, PARK_W - 10, 9.5, 0.001, asphalt)
+  road(0, -4, PARK_W - 10, 9.5, 0.001, asphalt)
+  sb.flushRoads('ParkRoads')
   // 全部 20 个功能区地块底坪（已拆平地块显示深碎石空地色！）
   for (const c of LEVEL_LIST) {
     if (c.map === 'park') {
@@ -448,44 +487,46 @@ function buildTownWorld(sb: SceneBuilder, lv: any, clearedSet: Record<string, an
   const waterMat = matColor(0.18, 0.50, 0.66, 0.25, 0.15)
   const bankMat = matColor(0.60, 0.58, 0.52, 0.9)
   const slab = sb.slab.bind(sb)
+  const roadSlab = sb.road.bind(sb)   // 原版 2bf27d7 addTownSlab：路网 / 巷道薄板攒成一批 TownRoads
   // 全镇郊野绿地 + 南侧进镇国道（z ∈ [-14, -4]）
-  slab(-90, -90, TOWN_W + 90, TOWN_H + 90, -0.04, grass)
-  slab(-80, -14, TOWN_W + 80, -4, 0.0, road)
-  slab(-80, -16.4, TOWN_W + 80, -14, 0.035, walk)
-  slab(-80, -4, TOWN_W + 80, -1.6, 0.035, walk)
-  slab(-80, -9.15, TOWN_W + 80, -8.85, 0.014, white)
+  roadSlab(-90, -90, TOWN_W + 90, TOWN_H + 90, -0.04, grass)
+  roadSlab(-80, -14, TOWN_W + 80, -4, 0.0, road)
+  roadSlab(-80, -16.4, TOWN_W + 80, -14, 0.035, walk)
+  roadSlab(-80, -4, TOWN_W + 80, -1.6, 0.035, walk)
+  roadSlab(-80, -9.15, TOWN_W + 80, -8.85, 0.014, white)
   // 镇区纵横干道（与 maps.py town_ground 完全对应）
   const southTop = TROWS[TROWS.length - 1] + TH
   for (let i = 0; i < TCOLS.length - 1; i++) {
     const gx0 = TCOLS[i] + TW, gx1 = TCOLS[i + 1]
-    slab(gx0, -4, gx1, southTop + 6, 0.002, townRoad)
-    slab(gx0, TNORTH - 2, gx1, TNORTH + TH + 2, 0.002, townRoad)
+    roadSlab(gx0, -4, gx1, southTop + 6, 0.002, townRoad)
+    roadSlab(gx0, TNORTH - 2, gx1, TNORTH + TH + 2, 0.002, townRoad)
     const xm = (gx0 + gx1) * 0.5
-    slab(xm - 0.08, 4, xm + 0.08, southTop + 2, 0.014, yellow)
+    roadSlab(xm - 0.08, 4, xm + 0.08, southTop + 2, 0.014, yellow)
   }
   for (let j = 0; j < TROWS.length; j++) {
     const gy0 = TROWS[j] + TH
     const gy1 = TROWS[j + 1] ?? (gy0 + 8)
-    slab(0, gy0, TOWN_W, gy1, 0.002, townRoad)
+    roadSlab(0, gy0, TOWN_W, gy1, 0.002, townRoad)
     const zm = (gy0 + gy1) * 0.5
-    slab(4, zm - 0.08, TOWN_W - 4, zm + 0.08, 0.014, yellow)
+    roadSlab(4, zm - 0.08, TOWN_W - 4, zm + 0.08, 0.014, yellow)
   }
   // 河北岸滨河大道
-  slab(0, TNORTH - 10, TOWN_W, TNORTH - 2, 0.002, townRoad)
-  slab(4, TNORTH - 6.1, TOWN_W - 4, TNORTH - 5.9, 0.014, yellow)
+  roadSlab(0, TNORTH - 10, TOWN_W, TNORTH - 2, 0.002, townRoad)
+  roadSlab(4, TNORTH - 6.1, TOWN_W - 4, TNORTH - 5.9, 0.014, yellow)
   // 进镇南北接驳路
-  slab(0, -4, TOWN_W, 11.5, 0.001, townRoad)
-  // 全部 20 个片区底坪 + 内部巷道（已拆平片区永久呈碎石空地色！）
+  roadSlab(0, -4, TOWN_W, 11.5, 0.001, townRoad)
+  // 全部 20 个片区底坪（零件）+ 内部巷道（进合批）（已拆平片区永久呈碎石空地色！）
   for (const c of LEVEL_LIST) {
     if (c.map === 'town' && c.no !== 79) {
       const cr = c.region
       const cleared = (c.no !== lv.no) && isPlotCleared(c.no, clearedSet)
       slab(cr[0], cr[1], cr[0] + cr[2], cr[1] + cr[3], 0.008, cleared ? clearedMat : plotMat)
       if (c.no === lv.no || !cleared) {
-        for (const ln of arr<number[]>(c.lanes)) slab(ln[0], ln[1], ln[0] + ln[2], ln[1] + ln[3], 0.015, laneMat)
+        for (const ln of arr<number[]>(c.lanes)) roadSlab(ln[0], ln[1], ln[0] + ln[2], ln[1] + ln[3], 0.015, laneMat)
       }
     }
   }
+  sb.flushRoads('TownRoads')
   // 536m 蜿蜒清河水面 + 石砌两岸护岸（合批）
   const waterBoxes: Box6[] = [], bankBoxes: Box6[] = []
   const step = 22
@@ -519,7 +560,7 @@ function buildTownWorld(sb: SceneBuilder, lv: any, clearedSet: Record<string, an
   // 清河两岸视野范围内的树列（避开老石桥 x ∈ [246, 290]）
   const tx0 = Math.max(6, Math.floor(rx0 - 80))
   const tx1 = Math.min(TOWN_W - 6, Math.floor(rx1 + 80))
-  for (let x = tx0; x <= tx1; x += 18) {
+  for (let x = tx0; x <= tx1; x += 20) {   // 原版 2bf27d7 树距 18 → 20 米
     if (x < 246 || x > 290) {
       const rc = riverCenterAt(x)
       if (rc) {
@@ -558,7 +599,7 @@ function buildLotWorld(sb: SceneBuilder, lv: any) {
   const lane = matColor(0.62, 0.59, 0.52, 0.95)
   const yellow = matColor(0.95, 0.78, 0.15, 0.65)
   const white = matColor(0.92, 0.92, 0.90, 0.65)
-  const slab = sb.slab.bind(sb)
+  const slab = sb.road.bind(sb)   // 原版 2bf27d7 buildLotWorld：所有薄板（含方形落区）攒成一批 LotRoads
   const m = 65
   slab(b[0] - m, b[1] - m, b[2] + m, b[3] + m, -0.03, grass)
   const sRoad0 = -11, sRoad1 = -3
@@ -598,8 +639,9 @@ function buildLotWorld(sb: SceneBuilder, lv: any) {
   }
   slab(rx0, rz0, rx1, rz1, 0.005, dirt)
   for (const ln of arr<number[]>(lv.lanes)) slab(ln[0], ln[1], ln[0] + ln[2], ln[1] + ln[3], 0.015, lane)
-  // 第三章先画警示条、后画落区
+  // 第三章先画警示条、后画落区；薄板合批在落区之后才出（原版 emitBatchedBoxes(root_, "LotRoads", …) 的位置）
   zonesAndTape(sb, lv, yellow, true)
+  sb.flushRoads('LotRoads')
   const pool = BLD_POOLS.lot
   const seed = lv.no * 97 + 13
   const placeDecorBld = (lx: number, lz: number, yaw: number, idx: number) => {

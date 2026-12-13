@@ -59,6 +59,7 @@ local function info(d)
   r.skinVerts, r.skinPos, r.skinNrm, r.skinUv = #gv.v // 3, sp, sn, su
   r.wallColor, r.roofColor, r.cell, r.recolored = d.wallColor, d.roofColor, d.cell, d.recolored
   r.served = d.served
+  r.floors = d.floors
   if d.xf then r.xf = d.xf end
   return r
 end
@@ -149,6 +150,7 @@ for (let i = 0; i < cases.length; i++) {
   if (L.recolored !== undefined) assert.equal(d.recolored, L.recolored, name + ' recolored')
   if (L.xf) assert.deepEqual(d.xf, L.xf, name + ' xf')
   assert.deepEqual(d.served, Array.isArray(L.served) ? L.served : [], name + ' served')  // Lua 空表编码成 {}
+  assert.equal(d.floors, L.floors ?? undefined, name + ' floors')  // 片区：楼梯能上去的层数（原版 0d4b045）
   console.log(`  ${name}: ${T.nx}x${T.ny}x${T.nz} 实心 ${T.nsolid} 碎块 ${T.npieces} 顶点 ${T.nverts} 三角 ${T.ntri} 外壳顶点 ${T.skinVerts}` +
     (d.recolored ? ` 换色三角 ${d.recolored}` : ''))
 }

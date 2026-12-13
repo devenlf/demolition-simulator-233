@@ -2,7 +2,7 @@
 // 逐步比：射线命中（t、格子、法线）、伤害（destroyed 格子集合、damaged、blocked、命中材质）、每次伤害后 SolveSupport
 // 掉下来的格子集合、剩余实心格、Progress、DestroyBox 打断支撑后的塌落集合、AnchorLoose 钉住的格子、跨楼支撑（elevated + attach）、
 // TakeAbove / LayerStats / LoadAbove / TopBelow / OverlapsAABB / IsSolidAt / CrumbleAll / Fill，
-// 以及分块网格（每块断面数、顶点位置和、材质颜色和、外壳顶点数和位置和）。
+// 以及网格（整栋合计的断面数、顶点位置和、材质颜色和、外壳顶点数和位置和；原版 2bf27d7 分块 14 格、233 版 8 格，不逐块比）。
 // 最后打印性能基线：5 万格的楼建完整网格、100 次伤害 + 求支撑。
 import assert from 'node:assert/strict'
 import { runLua } from '../parity/run-lua.mjs'
@@ -10,6 +10,7 @@ import { loadVoxel, LUA_PRE, lcg, near, ms } from './_voxel.mjs'
 
 const S = await loadVoxel(['assets/scripts/game/wall'])
 const { Wall } = S
+Wall.slotCollide = false   // 每种材质各自一组（见 LUA_RUN 开头：原版那边关掉槽号颜色缓存）
 
 // Buildings.lua 第 319–345 行的材质组（测试里照抄，两边一样）
 const MAT_BRICK = {
@@ -58,6 +59,20 @@ const LUA_RUN = `
 local Synty = require('Game.Synty')
 local Wall = require('Game.Wall')
 local Buildings = require('Game.Buildings')
+-- 原版 2bf27d7 的断面颜色缓存（Wall.lua slotStyle 的 styleCache_，按槽号、整个进程一份）关掉：每次都按这格自己的材质算颜色，
+-- 和 TS 这边 Wall.slotCollide = false（每种材质各自一组）逐面比；撞号串色的差别见 PLAN 第 6 节
+do
+  local function upval(f, name)
+    for i = 1, 200 do
+      local n, v = debug.getupvalue(f, i)
+      if not n then return nil end
+      if n == name then return v, i end
+    end
+  end
+  local slotStyle = upval(Wall.BuildChunkSkin, 'slotStyle')
+  local _, ci = upval(slotStyle, 'styleCache_')
+  debug.setupvalue(slotStyle, ci, setmetatable({}, { __newindex = function() end }))
+end
 local scene = NewNode('scene')
 local function cellsSorted(w, list)
   local t = {}
@@ -65,15 +80,24 @@ local function cellsSorted(w, list)
   table.sort(t)
   return t
 end
+-- 原版 2bf27d7 分块从 8 格改成 14 格（Urho 合批，233 版仍 8 格）：网格按整栋楼合计比（每个面只出现在它所在的那一块里，合计和分块大小无关）
 local function meshSummary(w)
-  local out = {}
+  local faces, fpos, fcol, skinV, skinPos = 0, 0.0, 0.0, 0, 0.0
   for ci, ch in ipairs(w.chunks) do
     local g = ch.geom
-    local faces, fpos, fcol, skinV, skinPos = 0, 0.0, 0.0, 0, 0.0
     for gi = 0, (g.n or 0) - 1 do
       local G = g.geoms[gi]
       if G and #G.v > 0 then
-        if #G.uv > 0 then
+        if G.col then
+          -- 原版 2bf27d7：断面按不透明 / 半透明合成一批，颜色是顶点色（每面 6 个顶点同色）；按面累加和老算法一样
+          local nf = #G.v // 18
+          faces = faces + nf
+          for i = 1, #G.v, 3 do fpos = fpos + G.v[i] + 2 * G.v[i + 1] + 3 * G.v[i + 2] end
+          for f = 0, nf - 1 do
+            local c = G.col[f * 6 + 1]
+            fcol = fcol + (c.r + 2 * c.g + 3 * c.b + 5 * c.a)
+          end
+        elseif #G.uv > 0 then
           skinV = skinV + #G.v // 3
           for i = 1, #G.v, 3 do skinPos = skinPos + G.v[i] + 2 * G.v[i + 1] + 3 * G.v[i + 2] end
         else
@@ -85,9 +109,8 @@ local function meshSummary(w)
         end
       end
     end
-    out[ci] = { faces, fpos, fcol, skinV, skinPos }
   end
-  return out
+  return { faces, fpos, fcol, skinV, skinPos }
 end
 local function info(w)
   local s = 0
@@ -165,9 +188,9 @@ function cellsSorted(w, list) {
 }
 function meshSummary(w, cache) {
   for (const m of w.rebuildDirty()) cache[m.chunk.index] = m
-  return w.chunks.map(ch => {
+  let faces = 0, fpos = 0, fcol = 0, skinV = 0, skinPos = 0
+  for (const ch of w.chunks) {
     const m = cache[ch.index]
-    let faces = 0, fpos = 0, fcol = 0, skinV = 0, skinPos = 0
     for (const part of [m && m.solid, m && m.alpha]) {
       if (!part) continue
       for (let k = 0; k < part.indexCount; k++) {
@@ -184,11 +207,12 @@ function meshSummary(w, cache) {
       }
     }
     if (m && m.skin) {
-      skinV = m.skin.vertexCount
-      for (let v = 0; v < skinV; v++) skinPos += m.skin.positions[v * 3] + 2 * m.skin.positions[v * 3 + 1] + 3 * m.skin.positions[v * 3 + 2]
+      const n = m.skin.vertexCount
+      skinV += n
+      for (let v = 0; v < n; v++) skinPos += m.skin.positions[v * 3] + 2 * m.skin.positions[v * 3 + 1] + 3 * m.skin.positions[v * 3 + 2]
     }
-    return [faces, fpos, fcol, skinV, skinPos]
-  })
+  }
+  return [faces, fpos, fcol, skinV, skinPos]
 }
 function info(w) {
   let s = 0
@@ -300,7 +324,7 @@ const setups = [
     name: 'oldhouse（box 蓝图）', box: 'oldhouse', seed: 101,
   },
   {
-    name: 'factory（box 蓝图，铁皮 / 钢梁同槽号）', box: 'factory', seed: 102,
+    name: 'factory（box 蓝图，铁皮 / 钢梁）', box: 'factory', seed: 102,
   },
   {
     name: 'syn_shack（House_01 外壳）', seed: 103,
@@ -356,7 +380,7 @@ inf.anchored = anchored
 local res = runOps(w, ${lua(ops)})
 print(json({ info = inf, res = res }))`))
   const I = info(w)
-  for (const k of ['total', 'solid', 'cellb', 'nchunks', 'hasStairs']) assert.equal(I[k], L.info[k], `${st.name} ${k}`)
+  for (const k of ['total', 'solid', 'cellb', 'hasStairs']) assert.equal(I[k], L.info[k], `${st.name} ${k}`)   // nchunks 不比：原版 2bf27d7 分块 14 格
   assert.equal(anchored, L.info.anchored, st.name + ' AnchorLoose 钉住格数')
   assert.deepEqual(I.anchors, L.info.anchors, st.name + ' 钉住的格子')
   assert.deepEqual(I.pal, L.info.pal, st.name + ' 调色板')

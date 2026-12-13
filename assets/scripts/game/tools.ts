@@ -207,7 +207,9 @@ export class Tools {
       this.t += dt
       this.charge = Math.min(this.t / cur.charge, 1)
       const f = Math.min(this.t / cur.windup, 1)
-      const shake = this.charge >= 1 ? 0.006 : 0.002 * this.charge
+      // 原版 2bf27d7（31116c6）：蓄力没满时抖动 = 满蓄力抖动 × 0.4 × 蓄力（原来 0.002 × 蓄力）
+      const baseShake = 0.006
+      const shake = this.charge >= 1 ? baseShake : baseShake * 0.4 * this.charge
       const b = poses.windup
       const hi = [b[0], b[1] + 0.06 * this.charge, b[2] - 0.04 * this.charge, b[3] - 18 * this.charge, b[4], b[5]]
       this.applyPose(poses.idle, hi, easeOut(f), swayX + (this.rand() - 0.5) * shake, swayY + (this.rand() - 0.5) * shake, 0, 0)

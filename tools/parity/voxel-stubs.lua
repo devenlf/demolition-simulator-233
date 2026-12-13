@@ -14,6 +14,14 @@ cache = {
         f:close()
         return { ReadString = function() return s end }
     end,
+    -- 原版 2bf27d7 Synty 分片读取：先问磁盘路径，能直接 io.open 就按块读（读出来和 ReadString 一样）
+    GetResourceFileName = function(_, p)
+        local path = MAKER .. "/assets/" .. p
+        local f = io.open(path, "rb")
+        if not f then return "" end
+        f:close()
+        return path
+    end,
     GetResource = function() return nil end,
 }
 
@@ -21,6 +29,8 @@ local MatMT = { __index = {
     SetTechnique = function() end,
     SetTexture = function() end,
     SetShaderParameter = function(self, k, v) self.params[k] = v end,
+    -- 原版 2bf27d7 墙体合批材质 Mat.VoxelVertexPBR / VoxelVertexAlpha（assert 要返回真）
+    SetSurfaceShader = function(self, path) self.surface = path; return true end,
 } }
 Material = { new = function() return setmetatable({ params = {} }, MatMT) end }
 Variant = function(v) return v end
@@ -41,6 +51,8 @@ function G:BeginGeometry(gi) self.cur = { v = {}, nrm = {}, uv = {} }; self.geom
 function G:DefineVertex(p) local v = self.cur.v; v[#v + 1] = p.x; v[#v + 1] = p.y; v[#v + 1] = p.z end
 function G:DefineNormal(p) local v = self.cur.nrm; v[#v + 1] = p.x; v[#v + 1] = p.y; v[#v + 1] = p.z end
 function G:DefineTexCoord(p) local v = self.cur.uv; v[#v + 1] = p.x; v[#v + 1] = p.y end
+-- 原版 2bf27d7 墙体 VoxelPBR 合批：顶点色（底色）记下来，233 版不比（材质颜色走自己的分组）
+function G:DefineColor(c) local v = self.cur.col or {}; self.cur.col = v; v[#v + 1] = c end
 function G:SetMaterial(gi, m) self.mats[gi] = m end
 function G:Commit() end
 function G:Clear() self.geoms = {}; self.mats = {}; self.n = 0 end

@@ -83,7 +83,8 @@ Tools.Init(cam, function() end, function() end)
 print(json(DumpNode(cam:GetChild('ViewModel', false))))`)
   const { root, models } = A.buildViewModels()
   assert.equal(A.VIEWMODEL_IDS.length, 18)
-  const kids = arr(lua.kids)
+  // 原版 2bf27d7 起 Tools.Init 还会建爬塔的破城巨锤（tower_hammer，Blender 网格），合同模式用不上，这里不比（爬塔另行移植）
+  const kids = arr(lua.kids).filter(c => c.name !== 'tower_hammer')
   assert.equal(root.children.map(c => c.name).join(','), kids.map(c => c.name).join(','), 'ViewModel 下 18 把工具顺序')
   const lines = []
   let total = 0

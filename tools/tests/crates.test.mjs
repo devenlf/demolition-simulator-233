@@ -308,6 +308,9 @@ for (let i = 0; i < plansTs.length; i++) {
   const a = plansTs[i], b = plansLua[i]
   if (!Array.isArray(b.crates)) b.crates = []
   if (!Array.isArray(b.plan.order)) b.plan.order = []
+  // 原版 2bf27d7 的计划多了爬塔用的 tower / noGold / luckLv（合同里恒为 false / false / 0，233 合同版不带；爬塔另行移植）
+  assert.ok(b.plan.tower === false && b.plan.noGold === false && b.plan.luckLv === 0, `计划 #${i} 爬塔字段在合同里应是中性值`)
+  delete b.plan.tower; delete b.plan.noGold; delete b.plan.luckLv
   // 原版的 plan 里 counted / safeSpots 是附带的；TS 的 safeSpots 一样带着
   close(a.plan, b.plan, `计划 #${i}`)
   close(a.crates, b.crates, `摆放 #${i}`)

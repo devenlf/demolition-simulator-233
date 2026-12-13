@@ -2117,16 +2117,16 @@ export const CONFIG: any = {
     "pullPer": 0.1,
     "rangePer": 0.05
   },
-  "ToolPowerOrder": ["fist","hammer","crowbar","sledge","drill","jackhammer","cutter","shears","excavator","longarm","ball","ad_pulse","ad_rocket","ad_plasma","dynamite","vac_basic","vac_mid","vac_pro"],
+  "ToolPowerOrder": ["fist","hammer","crowbar","sledge","drill","jackhammer","cutter","shears","excavator","longarm","ball","tower_hammer","ad_pulse","ad_rocket","ad_plasma","dynamite","vac_basic","vac_mid","vac_pro"],
   "ToolPowerRank": {
-    "ad_plasma": 14,
-    "ad_pulse": 12,
-    "ad_rocket": 13,
+    "ad_plasma": 15,
+    "ad_pulse": 13,
+    "ad_rocket": 14,
     "ball": 11,
     "crowbar": 3,
     "cutter": 7,
     "drill": 5,
-    "dynamite": 15,
+    "dynamite": 16,
     "excavator": 9,
     "fist": 1,
     "hammer": 2,
@@ -2134,9 +2134,10 @@ export const CONFIG: any = {
     "longarm": 10,
     "shears": 8,
     "sledge": 4,
-    "vac_basic": 16,
-    "vac_mid": 17,
-    "vac_pro": 18
+    "tower_hammer": 12,
+    "vac_basic": 17,
+    "vac_mid": 18,
+    "vac_pro": 19
   },
   "Tools": [
     {
@@ -2572,6 +2573,11 @@ export const CONFIG: any = {
       "radius": 1,
       "range": 36,
       "shake": 0.09,
+      "skill": {
+        "cd": 10,
+        "icon": "tool_ad_plasma",
+        "name": "奇点炮"
+      },
       "sparks": true,
       "ultDamage": 85,
       "ultRadius": 4.6,

@@ -28,7 +28,7 @@ function powerSorted(ids) {
   return true
 }
 // Config.SortByPower：吸渣机最右、炸药在武器后面、不认识的排在武器后吸渣机前、同名次保持原顺序
-assert.deepEqual(sortByPower(['vac_basic', 'dynamite', 'ball', 'hammer', 'xx', 'yy', 'fist']), ['fist', 'hammer', 'ball', 'dynamite', 'xx', 'yy', 'vac_basic'])
+assert.deepEqual(sortByPower(['vac_basic', 'dynamite', 'ball', 'hammer', 'xx', 'yy', 'fist']), ['fist', 'hammer', 'ball', 'xx', 'yy', 'dynamite', 'vac_basic'])   // 不认识的工具按 15.5 排：原版 2bf27d7 排序表多了爬塔巨锤，炸药变 16，就排到炸药前面了（同原版）
 const full = () => ({ total: 1000, gone: 950, mainTotal: 1000, mainGone: 950 })
 function start(id) {
   Flow.prepareContract(id)

@@ -110,8 +110,9 @@ export function buildStreet(): ModelNode {
   part(shed, 'Box', [1.1, 1.0, 1.21], [0.8, 2.0, 0.04], door)
   part(shed, 'Box', [-0.8, 1.5, 1.21], [1.4, 0.8, 0.04], win)
   part(shed, 'Box', [0, 2.85, 1.25], [2.6, 0.5, 0.06], color(0.95, 0.75, 0.15, 0.6))
-  // 粉碎机旁的黄线
-  part(root, 'Box', [STREET_GRINDER_POS[0] + 2.6, 0.015, STREET_GRINDER_POS[2]], [0.12, 0.01, 4.0], yellow)
+  // 粉碎机旁的黄线（原版 2bf27d7 放进子节点 GrinderLine：爬塔里整个藏起来，合同里照常显示）
+  const line = child(root, 'GrinderLine', [0, 0, 0])
+  part(line, 'Box', [STREET_GRINDER_POS[0] + 2.6, 0.015, STREET_GRINDER_POS[2]], [0.12, 0.01, 4.0], yellow)
   return root
 }
 

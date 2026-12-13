@@ -98,6 +98,8 @@ export interface SyntyData {
   nz: number
   /** 楼梯连通的各层地面高度（格） */
   served: number[]
+  /** 拼起来的片区（combine）：楼梯能走上去的层数（几栋里最多的；原版 0d4b045，只给开工「先拆上层」提醒用） */
+  floors?: number
   wallColor: number[]
   roofColor: number[]
   /** 每格 1 字节的种类，下标 x + nx*(y + ny*z)（y 朝上） */
@@ -482,8 +484,11 @@ export function combine(key: string, parts: [string, number, number][]): SyntyDa
     vertBase += nv
     triBase += Math.floor(d.tri.length / 3)
   }
+  // 楼梯能走上去的层数：取几栋里最多的那栋（原版 0d4b045 Synty.Combine：只给开工「先拆上层」提醒用；不设 served，开箱摆放照旧不按层限制）
+  let floors = 1
+  for (const e of list) floors = Math.max(floors, (e.d.served || []).length)
   const out: SyntyData = {
-    name: ck, ver: 2, nx, ny, nz, served: [], wallColor: first.wallColor, roofColor: first.roofColor,
+    name: ck, ver: 2, nx, ny, nz, served: [], floors, wallColor: first.wallColor, roofColor: first.roofColor,
     kinds, pieceOf, pieceAnchor, pieceTriStart, pieceTriCount, vx, vy, vz, vu, vv, tri, regions,
   }
   cache_.set(ck, out)

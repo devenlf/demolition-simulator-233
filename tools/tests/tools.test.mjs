@@ -38,6 +38,12 @@ local function stub()
 end
 package.loaded['Game.MeshKit'] = stub()
 package.loaded['Game.Mat'] = stub()
+-- 原版 2bf27d7：Tools.Init 顺带建爬塔的破城巨锤（MeshData 网格 + 自发光材质），这里全换成空壳，不影响出手节奏
+package.loaded['Game.MeshData'] = stub()
+package.loaded['Data.WeaponMeshes.titan_hammer'] = {}
+Material = stub()
+Variant = function(v) return v end
+cache = stub()
 local Tools = require('Game.Tools')
 local frame = 0
 local ev = {}

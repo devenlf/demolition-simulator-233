@@ -17,6 +17,14 @@ cache = {
         f:close()
         return setmetatable({ txt = txt }, File)
     end,
+    -- 原版 2bf27d7 Synty 分片读取：先问磁盘路径，能直接 io.open 就按块读
+    GetResourceFileName = function(_, path)
+        local full = MAKER_DIR .. "/assets/" .. path
+        local f = io.open(full, "rb")
+        if not f then return "" end
+        f:close()
+        return full
+    end,
     GetResource = function() return {} end,
 }
 
@@ -47,6 +55,7 @@ function Node:CreateComponent(t)
         c.DefineVertex = function(self2, v) local t2 = self2.cur.verts; t2[#t2 + 1] = { v.x, v.y, v.z } end
         c.DefineNormal = function() end
         c.DefineTexCoord = function() end
+        c.DefineColor = function() end
         c.SetMaterial = function(self2, gi, m) self2.geoms[gi + 1].mat = m end
         c.Commit = function() end
         c.FillModel = function() end
