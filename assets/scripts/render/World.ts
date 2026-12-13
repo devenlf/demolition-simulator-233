@@ -1,6 +1,6 @@
 // 3D 场景（≈ 原版 main.lua CreateScene / applyLighting 的渲染部分）：实现 world-api.ts 的 GameWorld。
 // 逻辑都在 game/ 里（原版坐标）；这里只负责「照逻辑的状态摆东西」，坐标换算统一 z 取反（coords.ts）。
-//   相机、天色 / 雾 / 光照（light.ts 烘进顶点色；夜班压暗 + 头灯走材质）
+//   相机、天色 / 雾 / 光照（参数表 look.ts；材质 chailou.effect：高 / 中逐像素 PBR + 太阳阴影 + 泛光，低画质顶点里算烘焙公式）
 //   格子楼（WallView：分块转好按 4×4×4 拼组）、塌落整块（CollapseView）、碎渣（DebrisView，每帧合批）
 //   场景清单 / 城市包摆放 / 整栋外壳（SceneView：静态的按 64 米格子合成大网格）
 //   程序模型（ModelView：节点树 1:1，网格按混合方式合并）、特效实例（FxView：每层每帧合批）
@@ -11,13 +11,13 @@
 //      给出一份清单要的 decor / proxy；按栋激活的楼型要 bld + proxy）。World 自己管表并 Synty.setLoader，
 //      别处再 setLoader 会把它顶掉（旧 Boot 里那份 bins / setLoader 可以删）；每次 preload 会重新挂上。
 //   2. world.loadScene(streetBuild(), 'street') / loadScene(levelSiteLoad(no).scene, 'level')；换单 unloadScene(tag)。
-//   3. world.setNight(level.special === 'night')：只换色调、雾和头灯，先后都行。
+//   3. world.setNight(level.special === 'night')：换光照（太阳、环境、雾、头灯），只改材质参数，先后都行。
 //   4. 按栋激活：district.init(makeDistrictHost(world), walls)（render/district-host.ts），代理、分帧建楼、冻结都接好了。
 //   5. 街边道具：props.ts 的 placeProp → placeSynty({ kind: 'decor', model, x, y, z, yaw, scale, group: 'props' })，
 //      晃动 / 碎片移动 → placeModel(h, pos, quat)，碎片 → placeSynty({ …, piece })；换单 removeGroup('props')。
 //   6. 手持工具：addModel(viewModelRoot, 'camera')，每帧 poseViewModel 之后 updateModel(h, root)。
 //   7. 特效：每帧 drawFx('vacuum', fx.all()) / drawFx('adfx', [...])；最后 sync(dt)。
-import { BufferAsset, Camera, Color, Mesh, MeshRenderer, Node, Scene, director, game, renderer } from 'cc'
+import { BufferAsset, Camera, Color, DirectionalLight, Mesh, MeshRenderer, Node, Scene, Vec3, director, game, gfx, renderer, rendering } from 'cc'
 import type { Wall, ChunkMesh } from '../game/wall'
 import type { CollapseSystem } from '../game/collapse'
 import type { DebrisSystem } from '../game/debris'
@@ -37,8 +37,12 @@ import { SceneView, NodeHandle } from './SceneView'
 import { ModelInst } from './ModelView'
 import { FxView } from './FxView'
 import { LightWallView } from './LightWallView'
-import { applyRig, getMaterial, loadRenderRes, loadRes, materialCount, meshFromMerged } from './meshes'
-import { LIGHT_DAY, LIGHT_NIGHT, LightRig, lightRig, setLightRig } from './light'
+import { applyLook, currentLook, getMaterial, loadRenderRes, loadRes, materialCount, meshFromMerged, onRenderResReady, refreshRenderers, RenderRes, setRenderMode, setShadowFlags } from './meshes'
+import { clearColorOf, Look, LOOK_DAY, LOOK_NIGHT, QUALITY, QualityName, sunFromUrhoDir } from './look'
+import { PostChain } from './post'
+import { fromSceneMat } from './light'
+import { BuilderSet, xform } from './merge'
+import { primGeo } from './prims'
 import { projectToScreen } from './proj'
 import { flattenModel } from './model-geo'
 import { SceneBuildStats } from './scene-build'
@@ -79,6 +83,11 @@ export class World implements GameWorld {
   collapse: CollapseView | null = null
   debris: DebrisView | null = null
   night = false
+  /** 太阳（只用来出阴影图：方向跟着 look.ts，光照本身在 chailou.effect 里按表算） */
+  readonly sunNode: Node
+  readonly sun: DirectionalLight
+  /** 泛光 + 合成（Builtin 管线里的自定义 pass） */
+  readonly post = new PostChain()
   /** 城市包取数据的函数由 World 自己挂（预览模式）；主循环接管后设 false，preload 不再覆盖它的 loader */
   ownLoader = true
   /** 上一帧墙网格重建花的毫秒 */
@@ -97,11 +106,20 @@ export class World implements GameWorld {
     this.cam.clearFlags = Camera.ClearFlag.SOLID_COLOR
     this.scene = new SceneView(this.root)
     this.fx = new FxView(this.root)
+    this.sunNode = new Node('Sun')
+    this.sunNode.setParent(this.root)
+    this.sun = this.sunNode.addComponent(DirectionalLight)
+    this.sun.shadowEnabled = false
     Synty.setLoader(syntyLoader)
-    // HDR 关掉：不受光材质不走色调映射，顶点色就是屏幕色
+    // 引擎的 HDR / 雾都关掉：色调映射、雾在 chailou.effect 里按原版算（雾色是线性 HDR 值、混在 ACES 之前）
     const sc = director.getScene() as Scene | null
     const sky = sc?.globals?.skybox
     if (sky) sky.useHDR = false
+    const fog = sc?.globals?.fog
+    if (fog) fog.enabled = false
+    this.post.bind(this.cam.camera)
+    onRenderResReady(() => { this.post.init(RenderRes.post); this.applyQuality(); refreshRenderers(this.root) })
+    this.setQuality('high')
     this.setNight(false)
     void loadRenderRes()
   }
@@ -140,42 +158,76 @@ export class World implements GameWorld {
   }
 
   /**
-   * 原版 applyLighting(isNight)：天色 / 雾、夜班整体压暗偏蓝 + 头灯。
-   * 白天和夜班的烘焙参数一样，只换材质色调和雾（不用重烘，先摆场景后调也对）。
+   * 原版 applyLighting(isNight)：白天 / 夜班换太阳、环境光、雾、头灯（look.ts 的 LOOK_DAY / LOOK_NIGHT）。
+   * 只改材质参数，不重建网格；不受光 / 发光的东西不受影响（原来整体乘色调会把火球、闪灯也压暗）。
    */
   setNight(night: boolean) {
     this.night = night
-    this.applyLight(night ? LIGHT_NIGHT : LIGHT_DAY, false)
+    this.applyLook(night ? LOOK_NIGHT : LOOK_DAY)
   }
 
-  /** 换一套光照参数（预览调参用；rebake = 已建的墙按新的烘焙参数整栋重建，场景清单要重新 loadScene） */
-  applyLight(rig: LightRig, rebake = true) {
-    setLightRig(rig)
-    const c = rig.clear, f = rig.fog
-    this.cam.clearColor = new Color(c[0] * 255, c[1] * 255, c[2] * 255, 255)
+  /** 换一套光照参数（预览调参、手机校色用；立刻生效） */
+  applyLook(look: Look) {
+    applyLook(look)
+    this.applyClear()
+    // 阴影图方向 = 太阳光线前进方向（DirectionalLight 照向节点的 -Z）
+    const s = sunFromUrhoDir(look.sunDirUrho)
+    this.sunNode.forward = new Vec3(-s[0], -s[1], -s[2])
+  }
+
+  get look(): Look { return currentLook() }
+
+  private applyClear() {
+    const c = clearColorOf(currentLook())
+    this.cam.clearColor = new Color(Math.round(c[0] * 255), Math.round(c[1] * 255), Math.round(c[2] * 255), 255)
+  }
+
+  /**
+   * 画质 ≈ Prefs.ApplyQuality（look.ts QUALITY）：高 = 逐像素 PBR + 2 级级联阴影（每级 512）+ 泛光（WebGL2 再开 2×MSAA）；
+   * 中 = 逐像素 PBR + 阴影图减半（1 级 30 米），不开泛光（前向直接上屏）；低 = 逐顶点光照、无阴影无泛光，前向直接上屏。
+   * 只换材质 define、阴影和后处理开关，不重建网格。
+   */
+  quality: QualityName = 'high'
+  private appliedKey = ''
+  setQuality(q: QualityName) {
+    this.quality = q
+    this.applyQuality()
+  }
+
+  /** 生效（同一档、后处理材质也没变就不重来：偏好每改一项都会走 Prefs.onApply，调音量不该让管线重建缓冲） */
+  private applyQuality() {
+    const key = this.quality + '|' + (this.post.pass.material ? 1 : 0)
+    if (key === this.appliedKey) return
+    this.appliedKey = key
+    const t = QUALITY[this.quality] || QUALITY.high
+    if (setRenderMode(t.lit)) refreshRenderers(this.root)
     const scene = director.getScene() as Scene | null
-    const fog = scene?.globals?.fog
-    if (fog) {
-      fog.enabled = true
-      // 逐片元算雾：几百米的地面 / 马路长方体只有 4 个角点，逐顶点雾会把整块染成雾色
-      fog.accurate = true
-      fog.type = renderer.scene.FogType.LINEAR
-      fog.fogColor = new Color(f[0] * 255, f[1] * 255, f[2] * 255, 255)
-      fog.fogStart = rig.fogStart
-      fog.fogEnd = rig.fogEnd
+    const sh = scene?.globals?.shadows
+    if (sh) {
+      sh.enabled = t.shadows
+      sh.type = renderer.scene.ShadowType.ShadowMap
+      sh.shadowMapSize = t.shadowMapSize
     }
-    applyRig(rig)
-    if (rebake) for (const [, v] of this.walls) v.rebuildAll()
+    const L = this.sun as any
+    L.shadowEnabled = t.shadows
+    L.shadowPcf = t.pcf
+    L.shadowDistance = Math.max(1, t.shadowDistance)
+    L.shadowInvisibleOcclusionRange = Math.max(1, t.shadowOccluderRange)
+    L.shadowFixedArea = false
+    L.csmLevel = t.cascades
+    L.csmLayerLambda = t.cascadeLambda
+    L.shadowSaturation = 1
+    L.shadowBias = 0.0005
+    L.shadowNormalBias = 0.02
+    const webgl2 = (director.root as any)?.device?.gfxAPI === gfx.API.WEBGL2
+    this.post.pass.levels = t.bloomLevels
+    this.post.configure(t.bloom && !!this.post.pass.material, webgl2 ? t.msaa : 0)
+    this.applyClear()
+    // Builtin 管线只在窗口尺寸变化时读阴影开关 / 阴影图大小、建离屏缓冲：换画质后让它重读
+    try { rendering?.forceResizeAllWindows() } catch { /* 管线还没起来：第一帧会自己读 */ }
   }
-
-  get light(): LightRig { return lightRig() }
 
   /** 世界点 → 屏幕 CSS 像素（左上角原点）；在相机背后返回 null */
-  /** 画质 ≈ Prefs.ApplyQuality（原版只开关阴影 / 阴影贴图大小）。这里不做实时阴影，画质只记下来，留给以后调渲染分辨率 */
-  quality: 'low' | 'mid' | 'high' = 'high'
-  setQuality(q: 'low' | 'mid' | 'high') {
-    this.quality = q
-  }
 
   worldToScreen(x: number, y: number, z: number): { x: number; y: number } | null {
     const canvas = game.canvas as HTMLCanvasElement | null
@@ -283,7 +335,8 @@ export class World implements GameWorld {
   // ---------------------------------------------------------------- 程序模型
 
   addModel(node: ModelNode, parent: 'world' | 'camera' = 'world'): Handle {
-    const m = new ModelInst(parent === 'camera' ? this.camNode : this.root, node)
+    // 第一人称手持模型（挂镜头）不投影（原版同）
+    const m = new ModelInst(parent === 'camera' ? this.camNode : this.root, node, parent !== 'camera')
     this.models.add(m)
     return m
   }
@@ -325,10 +378,30 @@ export class World implements GameWorld {
       const r = c.addComponent(MeshRenderer)
       r.mesh = m
       r.material = getMaterial(g.blend)
-      r.shadowCastingMode = 0
-      r.receiveShadow = 0
+      setShadowFlags(r, false, g.blend !== 'add')
     }
     const h: NodeHandle = { kind: 'builtmesh', node: n, group, owned }
+    this.scene.adopt(h)
+    return h
+  }
+
+  /** （加的）垫底的大地面（Boot 用；原来是引擎的纯色不受光材质，现在和别的东西一样受光、收影）：size 米见方、顶面在 y */
+  addGround(r: number, g: number, b: number, size: number, y: number): Handle {
+    const set = new BuilderSet()
+    set.add('g', false, primGeo('Box'), xform(0, y - 0.05, 0, null, size, 0.1, size), fromSceneMat({ kind: 'color', r, g, b, rough: 1, metal: 0 }))
+    const n = new Node('Ground')
+    const owned: Mesh[] = []
+    for (const { geo } of set.finish()) {
+      const m = meshFromMerged(geo)
+      owned.push(m)
+      const c = new Node('m')
+      c.setParent(n)
+      const mr = c.addComponent(MeshRenderer)
+      mr.mesh = m
+      mr.material = getMaterial('opaque')
+      setShadowFlags(mr, false, true)
+    }
+    const h: NodeHandle = { kind: 'builtmesh', node: n, group: 'ground', owned }
     this.scene.adopt(h)
     return h
   }
@@ -362,8 +435,8 @@ export class World implements GameWorld {
       const r = c.addComponent(MeshRenderer)
       r.mesh = m
       r.material = getMaterial(g.blend)
-      r.shadowCastingMode = 0
-      r.receiveShadow = 0
+      // 不动的程序模型（场地标记、街道方块）：不透明的投影（原版 Mat.Part 默认 castShadows = true）
+      setShadowFlags(r, g.blend === 'opaque', g.blend !== 'add')
     }
     const h: NodeHandle = { kind: 'builtmesh', node: n, group, owned }
     this.scene.adopt(h)
@@ -384,7 +457,7 @@ export class World implements GameWorld {
     for (const [, v] of this.walls) if (v.node.active) v.sync()
     this.rebuildMs = performance.now() - t0
     this.collapse?.sync()
-    this.debris?.sync()
+    this.debris?.sync(this.pose)
     this.fx.sync(this.pose)
     for (const v of this.lightWalls) v.face(this.pose.x, this.pose.z)
   }

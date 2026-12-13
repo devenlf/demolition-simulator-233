@@ -1,5 +1,5 @@
 // 渲染预览截图：静态服务 build/web-mobile，用本机 Chrome 打开 ?preview=…，摆相机截图，量帧率 / 绘制次数，和原版截图拼成对照图。
-//   node tools/render-preview/shots.mjs [组名…] [--size 1280x720] [--out .cache/render-shots] [--cpu 4] [--light '{"exposure":1.1}']
+//   node tools/render-preview/shots.mjs [组名…] [--size 1280x720] [--out .cache/render-shots] [--cpu 4] [--light '{"exposure":1.1}'] [--quality low|mid|high]
 //   组名：street level train models（不给 = 全部）；--cpu N 模拟慢 N 倍的手机 CPU；--only 名字片段 只截名字里带它的
 // 输出：<out>/<名字>.png（我们的）、<out>/cmp_<名字>.png（左原版 / 右我们，同尺寸），<out>/report.json（每张的统计）。
 import { createServer } from 'node:http'
@@ -19,6 +19,7 @@ const [W, H] = opt('size', '1280x720').split('x').map(Number)
 const cpu = Number(opt('cpu', '0'))
 const only = opt('only', '')
 const light = opt('light', '')
+const quality = opt('quality', '')
 const ORIG = resolve(root, '..')
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.json': 'application/json', '.png': 'image/png',
   '.jpg': 'image/jpeg', '.webp': 'image/webp', '.mp3': 'audio/mpeg', '.bin': 'application/octet-stream', '.css': 'text/css', '.wasm': 'application/wasm' }
@@ -93,7 +94,7 @@ async function open(url) {
   await page.setRequestInterception(true)
   page.on('request', r => (/233xyx|233leyuan|baidu/.test(r.url()) ? r.abort() : r.continue()))
   if (cpu > 1) { const c = await page.createCDPSession(); await c.send('Emulation.setCPUThrottlingRate', { rate: cpu }) }
-  const full = `http://localhost:${port}/index.html?${url}&hud=0${light ? '&light=' + encodeURIComponent(light) : ''}`
+  const full = `http://localhost:${port}/index.html?${url}&hud=0${light ? '&light=' + encodeURIComponent(light) : ''}${quality ? '&quality=' + quality : ''}`
   const t0 = Date.now()
   await page.goto(full, { waitUntil: 'load' })
   try {

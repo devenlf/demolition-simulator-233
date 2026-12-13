@@ -1,8 +1,9 @@
 // 场景清单（game/scene-spec.ts 的 SceneSpec）→ 合批好的静态网格（纯计算，不 import 'cc'；World.loadScene 再建节点）。
 // 原版每个零件 / 装饰 / 代理一个 StaticModel 节点（街道几百个、大地块上千个）；这里全部摊成世界坐标，
-// 按（分组、混合方式、有没有贴图、所在 64 米格子）合成大网格——同一格同一种材质一次绘制，远处的格子整块被视锥剔除。
-//   parts（内置模型 Box / Cylinder）、batches（合批长方体）：顶点色（按材质颜色烘明暗）
-//   decor（城市包装饰）、proxies（整栋代理）：贴图集 + 顶点色只放光照
+// 按（分组、混合方式、有没有贴图、投不投影、所在 64 米格子）合成大网格——同一格同一种材质一次绘制，远处的格子整块被视锥剔除。
+// 投影照清单里的 castShadows（原版 StaticModel.castShadows；地面、马路、合批长方体、远景剪影不投影），分开合，阴影图里少画一大半。
+//   parts（内置模型 Box / Cylinder）、batches（合批长方体，不投影）：顶点属性写材质颜色 / 粗糙度 / 金属度
+//   decor（城市包装饰）、proxies（整栋代理）：贴图集（底色白，颜色来自贴图）
 import * as Synty from '../game/synty'
 import type { SceneSpec, Box6 } from '../game/scene-spec'
 import { blendOf, BlendMode, fromSceneMat, TEX_MAT } from './light'
@@ -14,6 +15,8 @@ export interface SceneBatch {
   group: string
   blend: BlendMode
   tex: boolean
+  /** 投影（清单里 castShadows） */
+  cast: boolean
   /** 网格中心（Cocos 坐标；顶点已减去它，节点摆在这里——半透明排序、调试都方便） */
   center: [number, number, number]
   geo: MergedGeo
@@ -45,8 +48,8 @@ export function weldedDecor(md: object & SrcGeo): SrcGeo {
 
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now())
 
-function key(group: string, blend: BlendMode, tex: boolean, cx: number, cz: number): string {
-  return `${group}|${blend}|${tex ? 't' : ''}|${Math.floor(cx / CELL)},${Math.floor(cz / CELL)}`
+function key(group: string, blend: BlendMode, tex: boolean, cast: boolean, cx: number, cz: number): string {
+  return `${group}|${blend}|${tex ? 't' : ''}|${cast && blend === 'opaque' ? 'c' : ''}|${Math.floor(cx / CELL)},${Math.floor(cz / CELL)}`
 }
 
 /** 场景清单 → 合批网格（defaultGroup：清单里没写 group 的归哪组） */
@@ -59,7 +62,7 @@ export function buildScene(spec: SceneSpec, defaultGroup = 'scene'): { batches: 
     const m = fromSceneMat(p.mat)
     const blend = blendOf(m)
     const q = p.rot ? eulerQuat(p.rot[0], p.rot[1], p.rot[2]) : null
-    set.add(key(p.group || defaultGroup, blend, false, p.pos[0], p.pos[2]), false, primGeo(p.model),
+    set.add(key(p.group || defaultGroup, blend, false, p.castShadows, p.pos[0], p.pos[2]), false, primGeo(p.model),
       xform(p.pos[0], p.pos[1], p.pos[2], q, p.size[0], p.size[1], p.size[2]), m)
     stats.parts++
   }
@@ -70,7 +73,7 @@ export function buildScene(spec: SceneSpec, defaultGroup = 'scene'): { batches: 
       const blend = blendOf(m)
       const byCell = new Map<string, Box6[]>()
       for (const bx of g.boxes) {
-        const k = key(b.group || defaultGroup, blend, false, (bx[0] + bx[3]) * 0.5, (bx[2] + bx[5]) * 0.5)
+        const k = key(b.group || defaultGroup, blend, false, false, (bx[0] + bx[3]) * 0.5, (bx[2] + bx[5]) * 0.5)
         let l = byCell.get(k)
         if (!l) { l = []; byCell.set(k, l) }
         l.push(bx)
@@ -91,7 +94,7 @@ export function buildScene(spec: SceneSpec, defaultGroup = 'scene'): { batches: 
   for (const d of spec.decor) {
     const md = Synty.decorMesh(d.model)
     if (!md) { stats.missing.push(d.model); continue }
-    set.add(key(d.group || defaultGroup, 'opaque', true, d.x, d.z), true, weldedDecor(md),
+    set.add(key(d.group || defaultGroup, 'opaque', true, d.castShadows, d.x, d.z), true, weldedDecor(md),
       xform(d.x, d.y, d.z, yawQuat(d.yaw), d.scale), TEX_MAT)
     stats.decor++
   }
@@ -100,15 +103,15 @@ export function buildScene(spec: SceneSpec, defaultGroup = 'scene'): { batches: 
     const pl = Synty.proxyPlacement(p.model, p.x, p.z, { rot: p.rot, mirror: p.mirror, pal: p.pal })
     const md = Synty.decorMesh(p.model, null, 'Proxy', pl.mirror, pl.pal)
     if (!md) { stats.missing.push('Proxy/' + p.model); continue }
-    set.add(key(p.group || defaultGroup, 'opaque', true, p.x, p.z), true, weldedDecor(md),
+    set.add(key(p.group || defaultGroup, 'opaque', true, p.castShadows, p.x, p.z), true, weldedDecor(md),
       xform(pl.x, pl.y, pl.z, yawQuat(pl.yaw), pl.scale), TEX_MAT)
     stats.proxies++
   }
   const batches: SceneBatch[] = []
   for (const { key: k, geo } of set.finish()) {
-    const [group, blend, tex] = k.split('|')
+    const [group, blend, tex, cast] = k.split('|')
     const center = recenter(geo)
-    batches.push({ group, blend: blend as BlendMode, tex: tex === 't', center, geo })
+    batches.push({ group, blend: blend as BlendMode, tex: tex === 't', cast: cast === 'c', center, geo })
     stats.verts += geo.positions.length / 3
     stats.tris += geo.indices.length / 3
   }

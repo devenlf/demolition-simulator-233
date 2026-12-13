@@ -72,6 +72,8 @@ Unlit、NoTextureAdd（**几乎所有爆炸 / 光束 / 圆环：纯叠加、颜�
 | 贴图集 512 无 mipmap | 原版 1024 + mipmap | 远处楼面更闪 | synty_atlas.png.meta |
 | 颜色空间 | Cocos gamma 是 x² / sqrt，不是 pow 2.2；原版贴图标了 sRGB | 贴图 / 雾 / 头灯差几个百分点 | effect:151-155，light.ts:105 |
 
+→ 2026-12-13 port/render2 已按画质分档处理上表全部 9 项（做法、剩下的偏差、实测性能见 PLAN 第 4 / 6 / 7 节；参数表 `render/look.ts`）。
+
 性能约束：手机 DPR ≤1.5；墙 4×4×4 块合批、场景 64 米一格合并、每特效层 ≤3 次绘制；大地块几十万三角形（阴影会让顶点量翻倍）；
 Mac 实测引擎出帧 45–60、每帧 JS 1–3 ms、JS 堆 127–171 MB；低端安卓 / iOS 15 真机都没测过。
 

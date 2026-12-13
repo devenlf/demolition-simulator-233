@@ -1,15 +1,16 @@
 // 场景清单 / 城市包摆放 / 整栋代理网格的显示：
 //   loadScene(spec, tag)：scene-build.ts 合好的静态大网格，挂在 tag 节点下（按清单里的 group 分子节点，能整组藏）；unloadScene 整批删（连网格）。
-//   placeSynty：一件城市包模型（装饰、道具、整栋代理、道具碎片）一个节点；同一个模型 + 变体 + 朝向（明暗按朝向烘）共用一份网格。
+//   placeSynty：一件城市包模型（装饰、道具、整栋代理、道具碎片）一个节点；同一个模型 + 变体共用一份网格（明暗在 shader 里按世界法线算）。
 //   placeMesh：生成楼的整栋外壳（≈ Gen.SkinModel），独占网格，删的时候一起释放。
+// 投影：清单里的 castShadows、SyntyPlace.castShadows（没给按投影：原版 Synty.PlaceDecor / PlaceProxy / Props 都开着）。
 import { Mesh, MeshRenderer, Node, Quat, Vec3 } from 'cc'
 import * as Synty from '../game/synty'
 import type { SceneSpec } from '../game/scene-spec'
 import type { MeshData } from '../game/geom'
 import type { SyntyPlace } from '../world-api'
-import { getMaterial, meshFromMerged } from './meshes'
+import { getMaterial, meshFromMerged, setShadowFlags } from './meshes'
 import { buildScene, recenter, SceneBuildStats, weldedDecor } from './scene-build'
-import { GeoBuilder, MAX_VERTS, MergedGeo, yawQuat } from './merge'
+import { GeoBuilder, MAX_VERTS, MergedGeo } from './merge'
 import { TEX_MAT, ShadeMat } from './light'
 import { urhoQuat } from './coords'
 
@@ -26,7 +27,7 @@ export interface NodeHandle {
 
 interface Loaded { tag: string; root: Node; groups: Map<string, Node>; meshes: Mesh[]; stats: SceneBuildStats }
 
-const LIT_DEFAULT: ShadeMat = { kind: 'lit', r: 1, g: 1, b: 1, a: 1, spec: 0.3, metal: 0, rough: 0.8 }
+const LIT_DEFAULT: ShadeMat = { kind: 'lit', r: 1, g: 1, b: 1, a: 1, spec: 0.5, metal: 0, rough: 0.8 }
 
 const q = new Quat()
 const v = new Vec3()
@@ -64,8 +65,7 @@ export class SceneView {
       const r = n.addComponent(MeshRenderer)
       r.mesh = mesh
       r.material = getMaterial(b.blend, b.tex)
-      r.shadowCastingMode = 0
-      r.receiveShadow = 0
+      setShadowFlags(r, b.cast, b.blend !== 'add')
     }
     this.scenes.set(tag, L)
     this.lastStats = stats
@@ -109,12 +109,11 @@ export class SceneView {
 
   // ---------------------------------------------------------------- 城市包摆放
 
-  /** 局部网格（缩放 1、不转），明暗按朝向 yaw 烘；按（目录、模型、碎片、镜像、换色、朝向）缓存 */
-  private syntyMesh(p: SyntyPlace, yaw: number): Mesh | null {
+  /** 局部网格（缩放 1、不转）；按（目录、模型、碎片、镜像、换色）缓存 */
+  private syntyMesh(p: SyntyPlace): Mesh | null {
     const dir = p.kind === 'proxy' ? 'Proxy' : null
     const piece = p.piece ?? null
-    const yk = Math.round(((yaw % 360) + 360) % 360)
-    const key = `${dir || ''}|${p.model}|${piece ?? ''}|${p.mirror ? 1 : 0}|${p.pal || 0}|${yk}`
+    const key = `${dir || ''}|${p.model}|${piece ?? ''}|${p.mirror ? 1 : 0}|${p.pal || 0}`
     if (this.syntyMeshes.has(key)) return this.syntyMeshes.get(key)!
     const md = Synty.decorMesh(p.model, piece, dir, !!p.mirror, p.pal || 0)
     let mesh: Mesh | null = null
@@ -122,7 +121,7 @@ export class SceneView {
       // 合并重复顶点后一件城市包模型不会超过 65535 顶点（最大的整栋代理也就一两万）
       const src = weldedDecor(md)
       const b = new GeoBuilder(true, Math.min(MAX_VERTS, src.vertexCount ?? 1024), src.indexCount ?? 1536)
-      if (b.add(src, null, TEX_MAT, yawQuat(yk)) > 0) {
+      if (b.add(src, null, TEX_MAT) > 0) {
         const g = b.finish()
         mesh = g ? meshFromMerged(g) : null
       }
@@ -131,13 +130,13 @@ export class SceneView {
     return mesh
   }
 
-  /** 原版网格 → 合批网格（局部坐标；shadeQ 是明暗用的朝向） */
-  private bake(md: MeshData, textured: boolean, mat: ShadeMat, shadeQ: number[] | null = null): MergedGeo[] {
+  /** 原版网格 → 合批网格（局部坐标） */
+  private bake(md: MeshData, textured: boolean, mat: ShadeMat): MergedGeo[] {
     const out: MergedGeo[] = []
     let b = new GeoBuilder(textured, Math.min(MAX_VERTS, md.vertexCount), md.indexCount)
     const src = { positions: md.positions, normals: md.normals, uvs: textured ? md.uvs : null, colors: textured ? null : md.colors, indices: md.indices, vertexCount: md.vertexCount, indexCount: md.indexCount }
     if (md.vertexCount <= MAX_VERTS) {
-      b.add(src, null, textured ? TEX_MAT : mat, shadeQ)
+      b.add(src, null, textured ? TEX_MAT : mat)
       const g = b.finish()
       if (g) out.push(g)
       return out
@@ -166,7 +165,7 @@ export class SceneView {
         if (C) C.set(md.colors!.subarray(vv * 4, vv * 4 + 4), j * 4)
       }
       b = new GeoBuilder(textured, n, idx.length)
-      b.add({ positions: P, normals: N, uvs: U, colors: C, indices: idx }, null, textured ? TEX_MAT : mat, shadeQ)
+      b.add({ positions: P, normals: N, uvs: U, colors: C, indices: idx }, null, textured ? TEX_MAT : mat)
       const g = b.finish()
       if (g) out.push(g)
     }
@@ -176,7 +175,7 @@ export class SceneView {
   placeSynty(p: SyntyPlace): NodeHandle | null {
     let x = p.x, z = p.z, yaw = p.yaw, scale = p.scale
     if (p.kind === 'proxy' && !(scale > 0)) scale = 6.5
-    const mesh = this.syntyMesh(p, yaw)
+    const mesh = this.syntyMesh(p)
     if (!mesh) return null
     const group = p.group || (p.kind === 'proxy' ? 'proxy' : 'decor')
     const n = new Node(p.model)
@@ -187,8 +186,7 @@ export class SceneView {
     const r = n.addComponent(MeshRenderer)
     r.mesh = mesh
     r.material = getMaterial('opaque', true)
-    r.shadowCastingMode = 0
-    r.receiveShadow = 0
+    setShadowFlags(r, p.castShadows !== false)
     const h: NodeHandle = { kind: 'synty', node: n, group }
     this.handles.add(h)
     return h
@@ -208,8 +206,7 @@ export class SceneView {
       const r = c.addComponent(MeshRenderer)
       r.mesh = m
       r.material = getMaterial('opaque', textured && !!mesh.uvs)
-      r.shadowCastingMode = 0
-      r.receiveShadow = 0
+      setShadowFlags(r, true)
     }
     const h: NodeHandle = { kind: 'mesh', node: n, group, owned }
     this.handles.add(h)

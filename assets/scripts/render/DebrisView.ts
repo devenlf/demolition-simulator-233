@@ -1,7 +1,8 @@
 // 碎渣 / 碎屑 / 粉尘 / 金币 / 倒料飞块（game/debris.ts）的显示。
 // 原版每块一个 StaticModel 节点；H5 上几百个节点太贵，这里每帧把所有碎块按各自的位置 / 旋转 / 缩放 / 颜色
 // 合并成动态网格（不透明一份、半透明粉尘一份；超过 65535 顶点再开一份），一共 2 次左右绘制。
-// 明暗按每块当前的世界朝向烘（每帧重算，转起来亮面会跟着变）。
+// 法线按每块当前的世界朝向写（每帧重算），明暗在 shader 里算。碎渣不投影（原版 Debris.lua sm.castShadows = false）。
+// 粉尘是半透明的：每帧按离镜头从远到近排好再合（原版每块一个节点，引擎按距离排序；合成一份以后要自己排，不然叠在一起会穿插）。
 import { Node } from 'cc'
 import type { DebrisSystem, Particle } from '../game/debris'
 import { rockMesh, ROCK_COUNT } from '../game/debris'
@@ -38,7 +39,7 @@ class Layer {
     const n = this.builders[0] && this.builders[0].ni > 0 ? this.used + 1 : 0
     for (let i = 0; i < Math.max(n, this.slots.length); i++) {
       if (i < n) {
-        if (!this.slots[i]) this.slots[i] = new DynamicMeshSlot(this.parent, `${this.name}${i}`, getMaterial(this.transparent ? 'alpha' : 'opaque'))
+        if (!this.slots[i]) this.slots[i] = new DynamicMeshSlot(this.parent, `${this.name}${i}`, getMaterial(this.transparent ? 'alpha' : 'opaque'), false, true)
         this.slots[i].set(this.builders[i].view())
       } else if (this.slots[i]) this.slots[i].set(null)
     }
@@ -79,8 +80,11 @@ export class DebrisView {
     this.dust = new Layer(this.node, 'dust', true)
   }
 
-  /** 每帧（Debris.update 之后） */
-  sync() {
+  private keys = new Float64Array(256)
+  private idx = new Uint32Array(256)
+
+  /** 每帧（Debris.update 之后）；cam = 镜头位置（原版坐标），粉尘按它从远到近排 */
+  sync(cam?: { x: number; y: number; z: number } | null) {
     const s = this.solid, d = this.dust
     s.begin()
     d.begin()
@@ -89,7 +93,22 @@ export class DebrisView {
     for (const p of sys.chips) this.emit(s, p)
     for (const p of sys.coins) this.emit(s, p)
     for (const p of sys.flyers) this.emit(s, p)
-    for (const p of sys.dust) this.emit(d, p)
+    const dust = sys.dust
+    const n = dust.length
+    if (cam && n > 1) {
+      if (this.keys.length < n) { this.keys = new Float64Array(n * 2); this.idx = new Uint32Array(n * 2) }
+      const keys = this.keys
+      for (let i = 0; i < n; i++) {
+        const p = dust[i]
+        keys[i] = (p.rx - cam.x) ** 2 + (p.ry - cam.y) ** 2 + (p.rz - cam.z) ** 2
+        this.idx[i] = i
+      }
+      const ord = this.idx.subarray(0, n)
+      ord.sort((a, b) => keys[b] - keys[a])
+      for (let i = 0; i < n; i++) this.emit(d, dust[ord[i]])
+    } else {
+      for (const p of dust) this.emit(d, p)
+    }
     s.flush()
     d.flush()
   }

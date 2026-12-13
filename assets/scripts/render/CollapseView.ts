@@ -1,13 +1,17 @@
 // 塌落整块 / 倾倒体（game/collapse.ts）的显示：每个 body 一个节点（实心 / 玻璃 / 外壳最多三份网格），每帧照 rx/ry/rz + rot 摆。
 // ≈ 原版 Collapse.lua 里给每个 FallingChunk / ToppleBody 建的 CustomGeometry 节点。
-// 明暗在建的时候按当时的朝向烘（之后跟着整块转，倒下去的楼顶面还是亮的——一两秒的事，看不出来）。
+// 明暗在 shader 里按世界法线实时算（整块翻滚时亮面跟着变）；塌落块投影（原版 Collapse.lua g.castShadows = true）。
+// 整栋塌的时候同时有上百块，每块要在 2 级阴影图里各画一遍（实测 #10 起爆后绘制 500 → 1200 次）：同时在场的前 MAX_CAST 块投影，后来的不投。
 import { MeshRenderer, Node, Quat } from 'cc'
 import type { CollapseSystem, FallingChunk, ToppleBody } from '../game/collapse'
-import { meshFromMerged } from './meshes'
+import { meshFromMerged, setShadowFlags } from './meshes'
 import { wallMaterials } from './WallView'
 import { chunkGeo, concatGeos } from './wallgeo'
 
 type Body = FallingChunk | ToppleBody
+
+/** 同时投影的塌落块上限（倾倒体都是整栋的大块，先来的一般就是它们） */
+export const MAX_CAST = 24
 
 const q = new Quat()
 
@@ -26,6 +30,7 @@ export class CollapseView {
     const n = new Node(`${b.kind}_${b.id}`)
     n.setParent(this.node)
     const m = wallMaterials()
+    const cast = this.nodes.size < MAX_CAST
     const parts: [any, any, boolean][] = [[b.mesh.solid, m.solid, false], [b.mesh.alpha, m.alpha, false], [b.mesh.skin, m.skin, true]]
     for (const [md, mat, tex] of parts) {
       if (!md) continue
@@ -35,8 +40,7 @@ export class CollapseView {
         const r = c.addComponent(MeshRenderer)
         r.mesh = meshFromMerged(g)
         r.material = mat
-        r.shadowCastingMode = 0
-        r.receiveShadow = 0
+        setShadowFlags(r, cast && mat !== m.alpha)
       }
     }
     this.nodes.set(b.id, n)

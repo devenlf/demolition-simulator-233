@@ -5,7 +5,7 @@ import { readFileSync, existsSync } from 'node:fs'
 import { load } from './_bundle.mjs'
 
 const R = await load([
-  'assets/scripts/render/light', 'assets/scripts/render/merge', 'assets/scripts/render/prims', 'assets/scripts/render/wallgeo',
+  'assets/scripts/render/light', 'assets/scripts/render/look', 'assets/scripts/render/merge', 'assets/scripts/render/prims', 'assets/scripts/render/wallgeo',
   'assets/scripts/render/scene-build', 'assets/scripts/render/model-geo',
   'assets/scripts/game/synty', 'assets/scripts/game/street', 'assets/scripts/game/level-site', 'assets/scripts/game/scene-spec',
   'assets/scripts/game/art/index', 'assets/scripts/game/geom',
@@ -14,38 +14,89 @@ R.setLoader((dir, name) => { const p = `assets/resources/synty/${dir}/${name}.bi
 const close = (a, b, e = 1e-6, msg = '') => assert.ok(Math.abs(a - b) <= e, `${msg} ${a} ≠ ${b}`)
 const report = []
 
-// ---------------------------------------------------------------- 光照
+// ---------------------------------------------------------------- 顶点属性编码（light.ts）+ 低画质烘焙公式（和 chailou.effect 顶点着色器同一个公式）
 for (const v of [0, 0.001, 0.2, 0.5, 0.73, 1]) close(R.srgbToLin(R.linToSrgb(v)), v, 1e-9)
 assert.equal(R.linToSrgb(2), 1)
 assert.equal(R.linToSrgb(-1), 0)
 {
   const m = R.fromSceneMat(R.matColor(0.5, 0.4, 0.3))
-  const up = R.litLinear(m, 0, 1, 0, [0, 0, 0]), down = R.litLinear(m, 0, -1, 0, [0, 0, 0])
-  const sun = R.LIGHT_DAY.sun
-  const toSun = R.litLinear(m, sun[0], sun[1], sun[2], [0, 0, 0]), away = R.litLinear(m, -sun[0], 0, -sun[2], [0, 0, 0])
+  const L = R.LOOK_DAY
+  const up = R.lowLinear(m, 0, 1, 0, [0, 0, 0]), down = R.lowLinear(m, 0, -1, 0, [0, 0, 0])
+  const sun = R.sunFromUrhoDir(L.sunDirUrho)
+  const toSun = R.lowLinear(m, sun[0], sun[1], sun[2], [0, 0, 0]), away = R.lowLinear(m, -sun[0], 0, -sun[2], [0, 0, 0])
   assert.ok(up[0] > down[0] && toSun[0] > away[0], '朝上 / 朝太阳的面更亮')
   const u = R.fromSceneMat(R.matUnlit(0.2, 0.3, 0.4))
-  assert.deepEqual(R.litLinear(u, 0, -1, 0, [0, 0, 0]), [0.2, 0.3, 0.4])
-  // 贴图集：和底色无关，只有光照
-  const t1 = R.litLinear(R.TEX_MAT, 0, 1, 0, [0, 0, 0])
-  close(t1[0], R.LIGHT_DAY.sky[0] + R.LIGHT_DAY.sunColor[0] * sun[1], 1e-9)
-  // 金属：底色乘环境反射，比同色非金属的阴影面亮
-  const metal = R.fromArtMat(R.color(0.78, 0.81, 0.85, 0.18, 0.94)), dull = R.fromArtMat(R.color(0.78, 0.81, 0.85, 0.9, 0))
-  assert.ok(R.litLinear(metal, -sun[0], 0, -sun[2], [0, 0, 0])[2] > 0)
-  void dull
-  // 字节
-  const u8 = new Uint8Array(4)
-  R.bakeU8(u8, 0, R.fromSceneMat(R.matAlpha(1, 1, 1, 0.5)), 0, 1, 0)
-  assert.equal(u8[3], 128)
-  // 混合方式
-  // 叠加发光按半透明淡彩画（见 light.ts ADD_LOOK）：颜色往白提、透明度 0.7
-  const add = R.fromArtMat(R.additive(0.52, 0.28, 1.0))
-  assert.equal(R.blendOf(add), 'alpha')
-  assert.equal(add.a, R.ADD_LOOK.alpha)
-  assert.ok(add.g > 0.28 && add.b <= 1.0001)
+  const ul = R.lowLinear(u, 0, -1, 0, [0, 0, 0])
+  ul.forEach((v, i) => close(v, [0.2, 0.3, 0.4][i], 0.004))
+  // 金属：底色乘环境反射，背光面也不是黑的
+  const metal = R.fromArtMat(R.color(0.78, 0.81, 0.85, 0.18, 0.94))
+  assert.ok(R.lowLinear(metal, -sun[0], 0, -sun[2], [0, 0, 0])[2] > 0)
+  // 夜班比白天暗（同一个面）
+  const night = R.lowLinear(m, 0, 1, 0, [0, 0, 0], R.LOOK_NIGHT)
+  assert.ok(night[1] < up[1] * 0.7, '夜班暗')
+  const road = R.lowScreen(R.fromSceneMat(R.matColor(0.25, 0.26, 0.29)), 0, 1, 0)
+  const walk = R.lowScreen(R.fromSceneMat(R.matColor(0.71, 0.69, 0.65)), 0, 1, 0)
+  report.push(`低画质（逐顶点，同一张参数表）：马路朝上 ${road.join(', ')}、人行道 ${walk.join(', ')}（原版电脑截图 158/170/182、215/217/219，有 SSAO + LUT）`)
+  // 顶点属性：法线 + 粗糙度、√底色 + 透明度、材质（金属 / 高光 / 自发光 / 种类）
+  const col = new Uint8Array(4), nrm = new Uint8Array(4), mat = new Uint8Array(4)
+  R.encodeVertex(col, nrm, mat, 0, R.fromSceneMat(R.matAlpha(0.25, 1, 1, 0.5)), 0, 1, 0)
+  assert.equal(col[3], 128)
+  assert.equal(col[0], 128, '底色开平方存：0.25 → 0.5')
+  assert.equal(nrm[1], 255); assert.equal(nrm[3], 255, '粗糙度 1')
+  assert.equal(mat[1], Math.round(0.1 * 255), 'Mat.Alpha 高光 0.1')
+  R.encodeVertex(col, nrm, mat, 0, R.fromArtMat(R.glow(1, 0.5, 0.2, 0.6)), 0, 1, 0)
+  assert.equal(mat[3], R.KIND_GLOW * 64, 'Mat.Glow：种类 2（自发光 = 底色 ×(1.1, 0.75, 0.3)）')
+  R.encodeVertex(col, nrm, mat, 0, R.fromArtMat(R.emissiveAlpha(0.2, 0.9, 1.0, 0.5, 0.2 * 1.6, 0.9 * 1.6, 1.0 * 1.6)), 0, 1, 0)
+  assert.equal(mat[3], R.KIND_EMIT * 64); close(mat[2] / 255 * 8, 1.6, 0.04)
+  R.encodeVertex(col, nrm, mat, 0, R.fromArtMat(R.additive(0.52, 0.28, 1.0)), 0, 1, 0)
+  assert.equal(mat[3], R.KIND_UNLIT * 64, '叠加不受光')
+  R.encodeVertex(col, nrm, mat, 0, R.TEX_MAT, 0, 1, 0)
+  assert.deepEqual([...col], [255, 255, 255, 255], '贴图集底色白')
+  // 格子墙：VoxelPBR 高光 0.5、粗糙度下限 0.04
+  const wm = R.fromCellMat({ kind: 'color', r: 0.5, g: 0.5, b: 0.5, a: 1, roughness: 0.01, metallic: 0.55, spec: 0.3, emissive: null }, true)
+  assert.equal(wm.spec, 0.5); assert.equal(wm.rough, 0.04)
+  // 混合方式：叠加是真叠加（原版 NoTextureAdd），不再改成半透明
+  assert.equal(R.blendOf(R.fromArtMat(R.additive(0.52, 0.28, 1.0))), 'add')
   assert.equal(R.blendOf(R.fromArtMat(R.alpha(1, 0, 0, 0.4))), 'alpha')
   assert.equal(R.blendOf(R.fromArtMat(R.glow(1, 0, 0, 0.6))), 'alpha')
   assert.equal(R.blendOf(R.fromArtMat(R.unlit(1, 0, 0))), 'opaque')
+}
+
+// ---------------------------------------------------------------- 参数表（look.ts）：SH 搬到 Cocos 坐标、ACES 反函数、天色
+{
+  const sh = R.DAYTIME_SH
+  assert.equal(sh.length, 27)
+  close(sh[0], 0.6882, 1e-4); close(sh[18], 0.8220, 1e-4)
+  const U = R.shUniforms()
+  // 随机方向：打包后的二次型（Cocos 法线）= 原版求值（z 取反、转环境角）
+  const a = R.DAYTIME_ENV_ANGLE * Math.PI / 180, S = Math.sin(a), C = Math.cos(a)
+  for (let i = 0; i < 50; i++) {
+    let x = Math.sin(i * 1.7), y = Math.cos(i * 0.9), z = Math.sin(i * 2.3 + 1)
+    const l = Math.hypot(x, y, z); x /= l; y /= l; z /= l
+    const zu = -z
+    const ref = R.shEvalUrho(sh, zu * S + x * C, y, zu * C - x * S)
+    const got = R.shEvalPacked(U, x, y, z)
+    for (let k = 0; k < 3; k++) close(got[k], ref[k], 1e-5, 'SH')
+  }
+  // 朝上：偏蓝的天（≈ 0.84, 1.05, 1.24），朝下：暗的暖地面
+  const upE = R.shEvalPacked(U, 0, 1, 0), dnE = R.shEvalPacked(U, 0, -1, 0)
+  assert.ok(upE[2] > upE[0] && upE[1] > 0.9 && dnE[1] < 0.5, 'SH 朝上亮蓝、朝下暗')
+  for (const y of [0, 0.05, 0.3, 0.8, 0.95, 0.99]) close(R.aces(R.acesInv(y)), y, 1e-6, 'ACES 反函数')
+  assert.equal(R.acesInv(1), 8)
+  // 天色 = ACES(雾色)：白天 ≈ (218, 225, 230)、夜班 ≈ (93, 112, 156)
+  const sky = R.clearColorOf(R.LOOK_DAY).map(v => Math.round(v * 255))
+  const night = R.clearColorOf(R.LOOK_NIGHT).map(v => Math.round(v * 255))
+  assert.ok(Math.abs(sky[0] - 218) <= 2 && Math.abs(sky[2] - 230) <= 2, `白天天色 ${sky}`)
+  assert.ok(Math.abs(night[0] - 93) <= 2 && Math.abs(night[2] - 156) <= 2, `夜班天色 ${night}`)
+  // 高画质马路朝上（不算阴影、高光）：(SH × 0.9 + 太阳 1.6/π × N·L) × 底色 → ACES → sRGB
+  const road = [0.25, 0.26, 0.29]
+  const sun = R.sunFromUrhoDir(R.LOOK_DAY.sunDirUrho)
+  const lin = road.map((c, i) => c * (upE[i] * 0.9 + R.LOOK_DAY.sunColor[i] * 1.6 / Math.PI * sun[1]))
+  report.push(`高画质预测：马路朝上 ${R.toScreen(lin).map(v => Math.round(v * 255)).join(', ')}（电脑截图有 SSAO + LUT，手机应更亮更平）；白天天色 ${sky}、夜班 ${night}`)
+  const u = R.lookUniforms(R.LOOK_NIGHT)
+  assert.ok(u.lampParams[0] > 0 && u.envParams[0] === 0.48, '夜班：头灯开、环境 0.48')
+  assert.equal(R.lookUniforms(R.LOOK_DAY).lampParams[0], 0)
+  assert.equal(R.QUALITY.low.lit, false); assert.equal(R.QUALITY.mid.shadowMapSize * 2, R.QUALITY.high.shadowMapSize)
 }
 
 // ---------------------------------------------------------------- 分份：一份 ≤ 65535 顶点

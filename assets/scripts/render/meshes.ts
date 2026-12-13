@@ -1,16 +1,19 @@
 // 渲染层的网格与材质工具（Cocos 部分）：
-//   - 材质：全部是不受光 + 顶点色（明暗按 light.ts 烘好），按（混合方式、有没有贴图、双面）缓存，整个游戏一共几个材质；
-//     用自己的 effect（resources/effects/chailou-unlit：多一个夜班头灯），读不到就退回引擎的 builtin-unlit。
-//   - 网格：合批结果（merge.ts 的 MergedGeo：Float32 位置 + RGBA8 顶点色 + 可选 uv + 16 位索引）建 Cocos 网格；
+//   - 材质：全部用自己的 effect（resources/effects/chailou.effect），按（混合方式、有没有贴图、双面）缓存，整个游戏一共几个材质；
+//     画质决定 define：低画质 CHAILOU_LIT=0（顶点着色器里算烘焙公式），高 / 中 CHAILOU_LIT=1（逐像素 PBR + 阴影）。
+//     换画质 / 换昼夜只改 define 和参数（look.ts），不重建网格。effect 读到之前先用 builtin-unlit 顶着（只有加载页那一下）。
+//   - 网格：合批结果（merge.ts 的 MergedGeo：Float32 位置 + RGBA8 底色 / 法线 / 材质 + 可选 uv + 16 位索引）建 Cocos 网格；
 //     DynamicMeshSlot 是频繁重建的网格槽（格子墙分块、碎渣、特效），容量不够自动换大的。
 // 坐标约定见 coords.ts：传进来的数据已经是 Cocos 坐标（z 已取反、绕序已翻）。
 import { Color, EffectAsset, Material, Mesh, MeshRenderer, Node, Texture2D, Vec4, gfx, resources, utils } from 'cc'
-import { BlendMode, LightRig, TEX_SCALE, lightRig, linToSrgb } from './light'
+import type { BlendMode } from './light'
 import type { MergedGeo } from './merge'
+import { Look, LOOK_DAY, lookUniforms } from './look'
 
 // ---------------------------------------------------------------- 资源（effect、贴图集）
 
-export const RenderRes: { effect: EffectAsset | null; atlas: Texture2D | null; ready: Promise<void> | null } = { effect: null, atlas: null, ready: null }
+export const RenderRes: { effect: EffectAsset | null; post: EffectAsset | null; atlas: Texture2D | null; ready: Promise<void> | null } =
+  { effect: null, post: null, atlas: null, ready: null }
 
 export function loadRes<T>(path: string, type: any): Promise<T | null> {
   return new Promise(res => resources.load(path, type, (err: any, a: any) => {
@@ -23,94 +26,155 @@ export function loadRes<T>(path: string, type: any): Promise<T | null> {
 export function loadRenderRes(): Promise<void> {
   if (!RenderRes.ready) {
     RenderRes.ready = (async () => {
-      const [eff, atlas] = await Promise.all([
-        loadRes<EffectAsset>('effects/chailou-unlit', EffectAsset),
+      const [eff, post, atlas] = await Promise.all([
+        loadRes<EffectAsset>('effects/chailou', EffectAsset),
+        loadRes<EffectAsset>('effects/chailou-post', EffectAsset),
         RenderRes.atlas ? Promise.resolve(RenderRes.atlas) : loadRes<Texture2D>('textures/synty_atlas/texture', Texture2D),
       ])
       RenderRes.effect = eff
+      RenderRes.post = post
       if (atlas) RenderRes.atlas = atlas
-      // effect 读到之前用 builtin 建过的材质，换成自己的；贴图集晚到的补上
+      // effect 读到之前用 builtin 建过的材质，换成自己的（已经挂上的 MeshRenderer 由 readyHooks 里的 World 刷新）；贴图集晚到的补上
       for (const [, e] of mats_) {
-        if (e.fixed) continue
-        if (eff && !e.custom) initMaterial(e)
+        if (eff && !e.custom) rebuildEntry(e)
         else if (e.tex && RenderRes.atlas) e.mat.setProperty('mainTexture', RenderRes.atlas)
       }
+      for (const f of readyHooks_) f()
     })()
   }
   return RenderRes.ready
 }
 
+const readyHooks_: (() => void)[] = []
+/** effect 读到以后（字的材质、后处理用） */
+export function onRenderResReady(f: () => void) { readyHooks_.push(f) }
+
+// ---------------------------------------------------------------- 画质 / 光照状态（所有共享材质一起换）
+
+export interface RenderMode {
+  /** 逐像素 PBR（高 / 中）；false = 低画质烘焙公式 */
+  lit: boolean
+}
+
+let mode_: RenderMode = { lit: false }
+let look_: Look = LOOK_DAY
+
+export function renderMode(): RenderMode { return mode_ }
+export function currentLook(): Look { return look_ }
+
 // ---------------------------------------------------------------- 材质
 
-interface MatEntry { key: string; blend: BlendMode; tex: boolean; twoSided: boolean; mat: Material; custom: boolean; fixed?: boolean }
+interface MatEntry { key: string; blend: BlendMode; tex: boolean; twoSided: boolean; simple: boolean; mat: Material; custom: boolean; lit: boolean; texture?: Texture2D }
 const mats_ = new Map<string, MatEntry>()
+/** 重建过的材质：旧 → 新（Material 初始化以后不能再改 define，换画质 / effect 晚到时整个换一个新的；refreshRenderers 把渲染器换过去） */
+const replaced_ = new Map<Material, Material>()
+
+function rebuildEntry(e: MatEntry) {
+  const old = e.mat
+  e.mat = new Material()
+  initMaterial(e)
+  replaced_.set(old, e.mat)
+}
 
 function initMaterial(e: MatEntry) {
   const custom = !!RenderRes.effect
   const m = e.mat
-  const defines: Record<string, boolean> = { USE_VERTEX_COLOR: true, USE_TEXTURE: e.tex }
-  if (custom) defines.USE_LAMP = true
-  // 技术：0 不透明、1 半透明、2 叠加（自己的 effect 和 builtin-unlit 顺序一样）
+  // 技术：0 不透明、1 半透明、2 叠加
   const technique = e.blend === 'opaque' ? 0 : e.blend === 'alpha' ? 1 : 2
   const states = e.twoSided && e.blend !== 'add' ? { rasterizerState: { cullMode: gfx.CullMode.NONE } } : undefined
-  if (custom) m.initialize({ effectAsset: RenderRes.effect!, technique, defines, states })
-  else m.initialize({ effectName: 'builtin-unlit', technique, defines, states })
+  if (custom) {
+    const defines: Record<string, boolean> = { CHAILOU_LIT: mode_.lit, USE_TEXTURE: e.tex || e.simple, CHAILOU_SIMPLE: e.simple }
+    m.initialize({ effectAsset: RenderRes.effect!, technique, defines, states })
+  } else {
+    // effect 还没读到（只有启动那一下）：先用引擎的不受光材质顶着，网格的顶点格式它不认，画出来是白的
+    m.initialize({ effectName: 'builtin-unlit', technique: Math.min(technique, 1), defines: { USE_TEXTURE: e.tex || e.simple }, states })
+  }
   e.custom = custom
-  if (e.tex && RenderRes.atlas) m.setProperty('mainTexture', RenderRes.atlas)
-  applyRigTo(e, lightRig())
+  e.lit = mode_.lit
+  if ((e.tex || e.simple) && RenderRes.atlas && !e.simple) m.setProperty('mainTexture', RenderRes.atlas)
+  applyLookTo(e)
 }
 
 /**
- * 顶点色、不受光、带雾的共享材质。
+ * 共享材质（顶点格式见 light.ts）。
  * blend：opaque / alpha（半透明，不写深度）/ add（叠加，双面）；tex：乘城市包贴图集；twoSided：不剔背面。
  */
 export function getMaterial(blend: BlendMode, tex = false, twoSided = false): Material {
   const key = `${blend}|${tex ? 't' : ''}|${twoSided ? 'd' : ''}`
   let e = mats_.get(key)
   if (e) return e.mat
-  e = { key, blend, tex, twoSided, mat: new Material(), custom: false }
+  e = { key, blend, tex, twoSided, simple: false, mat: new Material(), custom: false, lit: false }
   mats_.set(key, e)
   initMaterial(e)
   return e.mat
 }
 
-const v4 = new Vec4()
-const col = new Color()
-
-function applyRigTo(e: MatEntry, rig: LightRig) {
-  if (e.fixed) return
-  const m = e.mat
-  // mainColor 是 sRGB 颜色（属性标了 linear，shader 里是线性值）：夜班整体压暗用
-  col.set(Math.round(linToSrgb(rig.tint[0]) * 255), Math.round(linToSrgb(rig.tint[1]) * 255), Math.round(linToSrgb(rig.tint[2]) * 255), 255)
-  m.setProperty('mainColor', col)
-  if (e.tex) m.setProperty('colorScale', new Vec4(TEX_SCALE, TEX_SCALE, TEX_SCALE, 0) as any)
-  if (e.custom) {
-    const L = rig.lamp
-    const cosO = Math.cos(L.outer * Math.PI / 360), cosI = Math.cos(L.inner * Math.PI / 360)
-    m.setProperty('lampParams', v4.set(L.on ? L.intensity : 0, 1 / Math.max(1, L.range), cosO, cosI))
-    m.setProperty('lampColor', v4.set(L.color[0], L.color[1], L.color[2], 1))
-  }
+const simple_ = new WeakMap<Texture2D, MatEntry>()
+/** 只有位置 + 贴图坐标的面片材质（拆除区光墙的字）：mainColor × 贴图，不受光；半透明。换画质后返回新的那个 */
+export function simpleTexMaterial(tex: Texture2D): Material {
+  let e = simple_.get(tex)
+  if (e) return e.mat
+  e = { key: 'simple|' + mats_.size, blend: 'alpha', tex: false, twoSided: false, simple: true, mat: new Material(), custom: false, lit: false, texture: tex }
+  mats_.set(e.key, e)
+  simple_.set(tex, e)
+  initMaterial(e)
+  return e.mat
 }
 
-/** 换光照（setNight）：所有共享材质的色调 / 头灯一起换 */
-export function applyRig(rig: LightRig) {
-  for (const [, e] of mats_) applyRigTo(e, rig)
+const v4 = new Vec4()
+
+function applyLookTo(e: MatEntry) {
+  if (!e.custom) return
+  const m = e.mat
+  const u = lookUniforms(look_)
+  for (const k in u) {
+    const a = u[k]
+    m.setProperty(k, v4.set(a[0], a[1], a[2], a[3]))
+  }
+  if (e.simple && e.texture) m.setProperty('mainTexture', e.texture)
+}
+
+/**
+ * 换画质（低 ↔ 高 / 中）：所有共享材质换 define 重编；同一画质只改参数。返回变没变。
+ * 重编会换掉材质里的 pass，已经挂着这个材质的 MeshRenderer 不会自己知道：调用方要接着 refreshRenderers(场景根)。
+ */
+export function setRenderMode(lit: boolean): boolean {
+  const changed = mode_.lit !== lit
+  mode_ = { lit }
+  if (!changed) return false
+  for (const [, e] of mats_) if (e.custom) rebuildEntry(e)
+  return true
+}
+
+/** 共享材质换成新的以后，把场景里还挂着旧材质的 MeshRenderer 换过去（之后释放旧材质） */
+export function refreshRenderers(root: Node | null) {
+  if (!replaced_.size) return
+  if (root) {
+    for (const r of root.getComponentsInChildren(MeshRenderer)) {
+      const n = r.sharedMaterials.length
+      for (let i = 0; i < n; i++) {
+        const m = r.sharedMaterials[i]
+        const nm = m ? replaced_.get(m) : undefined
+        if (nm) r.setSharedMaterial(nm, i)
+      }
+    }
+  }
+  for (const [old] of replaced_) old.destroy()
+  replaced_.clear()
+}
+
+/** 换光照（白天 / 夜班 / 预览调参）：所有共享材质的参数一起换 */
+export function applyLook(l: Look) {
+  look_ = l
+  for (const [, e] of mats_) applyLookTo(e)
 }
 
 /** 已建的材质数（性能面板） */
 export function materialCount(): number { return mats_.size }
 
-/** 纯色、不受光的材质（旧接口：Boot 的地面用；颜色按 sRGB 原样显示，不跟光照变） */
-export function flatMaterial(r: number, g: number, b: number, a = 1): Material {
-  const key = `flat|${r.toFixed(3)}|${g.toFixed(3)}|${b.toFixed(3)}|${a.toFixed(3)}`
-  let e = mats_.get(key)
-  if (e) return e.mat
-  const m = new Material()
-  m.initialize({ effectName: 'builtin-unlit', technique: a < 1 ? 1 : 0 })
-  m.setProperty('mainColor', new Color(r * 255, g * 255, b * 255, a * 255))
-  e = { key, blend: a < 1 ? 'alpha' : 'opaque', tex: false, twoSided: false, mat: m, custom: true, fixed: true }
-  mats_.set(key, e)
-  return m
+/** 旧接口：纯色材质（Boot 的垫底地面以前用）——现在走共享受光材质 + 网格顶点色，见 World.addGround */
+export function flatMaterial(_r: number, _g: number, _b: number, a = 1): Material {
+  return getMaterial(a < 1 ? 'alpha' : 'opaque')
 }
 
 /** 旧接口：顶点色材质 */
@@ -118,9 +182,13 @@ export function vertexColorMaterial(opts: { texture?: Texture2D; transparent?: b
   return getMaterial(opts.transparent ? 'alpha' : 'opaque', !!opts.texture, !!opts.doubleSided)
 }
 
+void Color
+
 // ---------------------------------------------------------------- 网格
 
-const COLOR_ATTR = new gfx.Attribute(gfx.AttributeName.ATTR_COLOR, gfx.Format.RGBA8, true)
+const ATTR_COLOR = new gfx.Attribute(gfx.AttributeName.ATTR_COLOR, gfx.Format.RGBA8, true)
+const ATTR_NORMAL = new gfx.Attribute(gfx.AttributeName.ATTR_NORMAL, gfx.Format.RGBA8, true)
+const ATTR_MAT = new gfx.Attribute('a_mat', gfx.Format.RGBA8, true)
 
 function dynGeo(g: MergedGeo): any {
   const geo: any = {
@@ -128,7 +196,11 @@ function dynGeo(g: MergedGeo): any {
     indices16: g.indices,
     minPos: { x: g.min[0], y: g.min[1], z: g.min[2] },
     maxPos: { x: g.max[0], y: g.max[1], z: g.max[2] },
-    customAttributes: [{ attr: COLOR_ATTR, values: g.colors }],
+    customAttributes: [
+      { attr: ATTR_NORMAL, values: g.normals },
+      { attr: ATTR_COLOR, values: g.colors },
+      { attr: ATTR_MAT, values: g.mats },
+    ],
   }
   if (g.uvs) geo.uvs = g.uvs
   return geo
@@ -142,15 +214,20 @@ export function meshFromMerged(g: MergedGeo): Mesh {
   })
 }
 
+/** 投影 / 收影（原版：墙块、塌落块、炸药、道具、箱子投影；手持模型、碎渣、特效不投影） */
+export function setShadowFlags(r: MeshRenderer, cast: boolean, receive = true) {
+  r.shadowCastingMode = cast ? 1 : 0
+  r.receiveShadow = receive ? 1 : 0
+}
+
 /** 建一个挂着网格的节点 */
-export function meshNode(parent: Node, name: string, mesh: Mesh, mat: Material, cast = false): MeshRenderer {
+export function meshNode(parent: Node, name: string, mesh: Mesh, mat: Material, cast = false, receive = true): MeshRenderer {
   const n = new Node(name)
   n.setParent(parent)
   const r = n.addComponent(MeshRenderer)
   r.mesh = mesh
   r.material = mat
-  r.shadowCastingMode = cast ? 1 : 0
-  r.receiveShadow = 0
+  setShadowFlags(r, cast, receive)
   return r
 }
 
@@ -166,13 +243,12 @@ export class DynamicMeshSlot {
   verts = 0
   tris = 0
 
-  constructor(parent: Node, name: string, mat: Material) {
+  constructor(parent: Node, name: string, mat: Material, cast = false, receive = true) {
     this.node = new Node(name)
     this.node.setParent(parent)
     this.renderer = this.node.addComponent(MeshRenderer)
     this.renderer.material = mat
-    this.renderer.shadowCastingMode = 0
-    this.renderer.receiveShadow = 0
+    setShadowFlags(this.renderer, cast, receive)
   }
 
   set(g: MergedGeo | null) {

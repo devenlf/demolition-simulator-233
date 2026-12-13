@@ -6,11 +6,10 @@
 // （≈ 原版 GameDebug 的一部分）。加 ?perf=1 打开性能面板（每帧逻辑耗时、帧率）；?pad=1 电脑上用手机按键。
 // 233 版稳定性（迁移验收 P4，照农场 233 版 Boot / Engine）：手机渲染分辨率最多 1.5 倍设备像素；启动失败、连续出错（30 帧且 2 秒以上）、
 // WebGL 上下文丢失 → 停帧、静音、弹「重新加载」（ui/FatalScreen.ts）、上报 flow/fatal/<类型>_<阶段>；单帧出错只记日志。
-import { _decorator, BufferAsset, Component, MeshRenderer, Node, ResolutionPolicy, Texture2D, director, game, primitives, resources, screen, sys, utils, view } from 'cc'
+import { _decorator, BufferAsset, Component, ResolutionPolicy, Texture2D, director, game, resources, screen, sys, view } from 'cc'
 import { World } from './render/World'
 import { previewParams, runPreview } from './render/Preview'
 import { RenderAssets } from './render/WallView'
-import { flatMaterial } from './render/meshes'
 import { Keys, newInputFrame } from './input/Keys'
 import { Debris } from './game/debris'
 import { Collapse } from './game/collapse'
@@ -120,6 +119,8 @@ export class Boot extends Component {
 
     // ---------------------------------------------------------------- 3D 场景、输入、音效、资源
     this.world = new World(this.node)
+    // 存过的画质先生效（Prefs.load 在上面）：低 / 中画质的手机不要先按高画质建一遍离屏缓冲、阴影图
+    this.world.setQuality(Prefs.quality)
     const canvas = typeof document !== 'undefined' ? document.querySelector('canvas') : null
     this.keys = new Keys(canvas as HTMLElement | null)
     const sfx = new Sfx(this.node)
@@ -212,14 +213,9 @@ export class Boot extends Component {
     }, 0)
   }
 
-  /** 垫底的大地面（街道草地、马路在场景清单里；这块防止远处露底） */
+  /** 垫底的大地面（街道草地、马路在场景清单里；这块防止远处露底）：600 米见方、顶面 -0.07 米，颜色是原来屏幕色 (0.40, 0.46, 0.34) 的线性值 */
   private buildGround() {
-    const n = new Node('Ground')
-    n.setParent(this.world.root)
-    const r = n.addComponent(MeshRenderer)
-    r.mesh = utils.MeshUtils.createMesh(primitives.box({ width: 600, height: 0.1, length: 600 }))
-    r.material = flatMaterial(0.40, 0.46, 0.34)
-    n.setPosition(0, -0.12, 0)
+    this.world.addGround(0.133, 0.180, 0.093, 600, -0.07)
   }
 
   /** 每帧输入：电脑键鼠 + 手机触控面板 → GameInput（≈ HandleKeys + 视角 / 移动 / 出手那几段读输入的部分） */
