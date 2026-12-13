@@ -66,9 +66,25 @@ assets/scripts/
 | P4 | 第三至五章 60 单：生成器、大地块、按栋激活、连廊 / 分段起爆 / 夜班等特殊单 | |
 | P5 | 233 平台：激励视频 7 点位、存档（本机）、成绩（按决定）、百度统计、安全区、低内存 | 代码与本地验收完成（port/plat，见第 7 节）；百度站点 ID、appKey / cpId 待填，真机待验 |
 | P6 | 对照验收（截图、对拍、全单通关脚本）、打包、预览、提交预览给用户确认 | 打包 / 233 预览 / 界面验收脚本已有（port/plat）；原版画面对照、提交预览未做 |
-| P7 | 爬塔「拆遍全城」（原版 1.0.23 起，基线 2bf27d7）：方案 `docs/port/TOWER-PLAN.md`，按原版 M1 → M5 分阶段 | M0（数据 + 纯逻辑 + Wall 字段 + 方案）完成（port/tower）；M1 骨架完成（port/tower-m1）：首页进塔、1–20 层、整备 / 四张卡 / 顶栏 / 右上方块 / 搬运中、7 个广告位、塔存档 / 钱包、爬塔最高层成绩；**M2 武器与升级完成（port/tower-m2）**：破城巨锤 .glb 模型 / 三段 / 无冷却 / 点按缓冲 / 冲击波 / 震裂区 / 打击特效、TowerFx、Lv1–30 与 9 技能接进手感、三把档位、技能键 / 攻击键倒计时、超武入口和面板、爬塔称号 13 个；**M3 区段与规则完成（port/tower-m3）**：21–40 层大地块、41–80 层整图（同区段不重载、光柱 / 直达下一栋、过图不计时）、Boss 四规则、词缀、黄金屋 / 极脆层、三选一换一批、结构疲软、夜间层；**M5 前半完成（port/tower-m5）**：81–120 层全城加固 + 4 个 Boss、121 层起无限层（循环 81–120、耐久 ×2.5^圈、存档只留两圈）整局打通，T06–T09 按真实楼层、成绩页写圈数，8 个 tower_* 埋点核对，node 全流程测试 1–240 层 + 真拆压测，整图分画质性能；**M4a 超武框架 + 5 把单发超武完成（port/tower-m4a）**：Wall 只读支撑分析器、分帧塌落队列（每帧 3000 格 / 配额来源 / Boss 60%）、ctx 公共接口、出错停用、爬塔塌落改分帧，链锤 / 集束枪 / 链枷 / 轨道炮 / 打桩机能解锁 / 装备 / 试用；M4b（空袭 / 黑洞 / 核爆 / 龙卷风）、M5 后半（同步原版最新数值、真机性能、提交预览）待做 |
+| P7 | 爬塔「拆遍全城」（原版 1.0.23 起，基线 2bf27d7）：方案 `docs/port/TOWER-PLAN.md`，按原版 M1 → M5 分阶段 | M0（数据 + 纯逻辑 + Wall 字段 + 方案）完成（port/tower）；M1 骨架完成（port/tower-m1）：首页进塔、1–20 层、整备 / 四张卡 / 顶栏 / 右上方块 / 搬运中、7 个广告位、塔存档 / 钱包、爬塔最高层成绩；**M2 武器与升级完成（port/tower-m2）**：破城巨锤 .glb 模型 / 三段 / 无冷却 / 点按缓冲 / 冲击波 / 震裂区 / 打击特效、TowerFx、Lv1–30 与 9 技能接进手感、三把档位、技能键 / 攻击键倒计时、超武入口和面板、爬塔称号 13 个；**M3 区段与规则完成（port/tower-m3）**：21–40 层大地块、41–80 层整图（同区段不重载、光柱 / 直达下一栋、过图不计时）、Boss 四规则、词缀、黄金屋 / 极脆层、三选一换一批、结构疲软、夜间层；**M5 前半完成（port/tower-m5）**：81–120 层全城加固 + 4 个 Boss、121 层起无限层（循环 81–120、耐久 ×2.5^圈、存档只留两圈）整局打通，T06–T09 按真实楼层、成绩页写圈数，8 个 tower_* 埋点核对，node 全流程测试 1–240 层 + 真拆压测，整图分画质性能；**M4a 超武框架 + 5 把单发超武完成（port/tower-m4a）**：Wall 只读支撑分析器、分帧塌落队列（每帧 3000 格 / 配额来源 / Boss 60%）、ctx 公共接口、出错停用、爬塔塌落改分帧，链锤 / 集束枪 / 链枷 / 轨道炮 / 打桩机能解锁 / 装备 / 试用；**M4b 双模清屏超武完成（port/tower-m4b），M4 完成、9 把超级武器齐了**：黑洞 / 空袭 / 龙卷风 / 核爆（普攻 + 大招、持续体、Lv10 / 20 / 30、Boss 60%、.glb 模型）、碎渣球形吸附、解锁 / 试用 / Boss 卡 / 超武面板 9 把打通；M5 后半（同步原版最新数值、真机性能、提交预览）待做 |
 ## 4. 进度记录
 
+- 2026-12-14（port/tower-m4b，从 master 56ecd3f）：**爬塔 M4b：4 把双模清屏超级武器（空袭 / 黑洞 / 核爆 / 龙卷风），M4 完成、9 把超级武器齐了**（TOWER-PLAN §8 M4b 行；原版 2bf27d7；
+  接入点对照 TOWER-PLAN §2.6）。逐项：
+  · 碎渣球形吸附（一，167a62e）：game/debris.ts 加原版 2bf27d7 Debris.PullSphere（第 541–591 行）和 Update 里球形吸附的碎块（飞向漩涡中心、0.65 米算到、爬塔里直接折现）/ 碎屑（0.55 米消失、寿命续 1.2 秒），
+    放回池子时清字段（原版 release）。新对拍 debris-pullsphere：合同模式 + 爬塔折现两段 35 步 9 次摘要逐步一致；合同模式不调，collapse / debris 对拍照旧。
+  · 四把纯逻辑（二，ed8d901）：game/tower/arsenal/black_hole / airstrike / tornado / nuke.ts 照原版 Arsenal/<id>.lua 逐行移植（普攻 Fire + 大招 Skill、持续体 Update / HasActive、Lv10 / 20 / 30、
+    Boss 60% 配额与收尾塌方、W.SkillCooldown、自建调色板 W.BuildView），装进注册表（ARSENAL_IMPLS）；arsenal/shared.ts ≈ _shared.lua（ArsenalShared 从 arsenal-frame 挪过来——武器模块 import arsenal-frame 会绕回注册表；
+    新加 ResolveCtx / Damage / Settle / Raycast / PullDebris 适配、受影响墙体、保护楼判定、碎屑粉尘、核爆闪白计时、IsPaused、特效节点、叠加材质，场景 / 平台走 setM4bEnv 注入）；
+    arsenal/fx-scene.ts：武器自己挂的特效节点树（照 Urho Node）→ 每帧世界坐标 FxInst。新对拍 tower-arsenal-m4b：原版真墙 + ars_ / ctx + 真 _shared.lua + 真武器模块整条链，
+    4 把 181–234 步 + 龙卷风遇保留楼 50 步逐步一致（音效 / 震屏 / 顿帧 / 慢动作 / 闪白 / 每次 Damage / 喷碎渣 / 碎屑粉尘全部参数 / 吸渣 / 分帧塌落批次 + 配额来源 / 剩余格 / 每帧格数 / 队列 /
+    武器统计 / 特效节点的名字、模型、颜色、启用、世界位置 / 四元数 / 缩放）。
+  · 接主循环（三，9343dbb）：arsenal-glue.ts 接 ctx.PullDebris（原版 main.lua 第 2494–2514 行）、setM4bEnv（特效节点树、IsPaused 读的爬塔状态）、特效节点每帧接在 TowerFx 后面重新交 drawFx('towerfx')
+    （不另开层、不动渲染层 / look.ts / chailou.effect / post.ts）、模型走 W.BuildView；WEAPON_GLB 加四行；tower-glue 去掉「暂未实装」兜底（超武面板 / Boss 卡 / 失败卡与整备试用）。game.ts 没加挂钩。
+  · 模型（四，964cb8b）：四把 .glb（tools/weapons 从原版 .blend 导出，逐三角形和 Data/WeaponMeshes 完全一致）+ Cocos 构建生成的 .meta（gltf 导入：Body / Body_Glow / 各槽材质 / 预制体）。
+  · 整局测试（五，c0078c0）：新 game-tower-m4b（见第 7 节末「爬塔 M4b」）；game-tower-m4a 跟着改（M4b 四把不再拦）；全流程 game-tower-fullrun 照原样跑通（按注册表判断，Boss 解锁 12 把、拦下 0 把）。
+  · 验收（六）：截图脚本 tower-m4b-shots、perf-arsenal --set m4b、masks 加超武面板拉到底 + 手上核爆弹的 HUD、ads（--ad none）加 M4b 视频解锁三分支 / 不支持视频；tower-m5-shots 第 90 层那张改名「解锁后」。验收见第 7 节末「爬塔 M4b」。
+  · 没做（留给后面）：同步原版最新 WEAPON_TUNE（原版 M4b 汇报建议下调四把、还没落地，出包前 export-tower）；真机帧率 / 发热（满屏大招）。
 - 2026-12-14（port/tower-m4a，从 master 703cb1f）：**爬塔 M4a：超级武器框架 + 5 把单发超武**（TOWER-PLAN §8 M4a 行；原版 2bf27d7；接入点对照 TOWER-PLAN §2.5，M4b 怎么接 §11）。逐项：
   · Wall 支撑分析器（一，1c5b69c）：wall.ts 加原版 BeginAnalyzeSupport / StepAnalyzeSupport / AnalyzeSupport / DetachCells（只读传播 + excluded 表 + 碎块预演最多两轮，工作量记法照抄）和 damageSeq
     （ApplyDamage 打碎了东西 / DestroyBox +1）。新对拍 tower-wall-analyze：oldhouse / factory / 外壳碎块楼各 1545 步（预算 1 / 120 / 800 / 整层 0.6 倍 / 不限，分析做到一半再打墙，危楼 1.8 / 2.6，
@@ -471,7 +487,7 @@ assets/scripts/
   M4 超级武器的 glow 槽照同一个办法（opaqueGlow + glowChannel + setGlowPulse，见第 4 节 port/fxcolor）。
 - ~~【移植改动】超武分帧塌落队列（ars_.queueTowerSettle / recordCellsUsed）是 M4：爬塔里范围伤害 / 脉冲强化先照合同走 pendingSettle（下一拍结算）。~~ → M4a 已接（爬塔统一进分帧队列，同原版）。
 - 【移植改动】M4 的 9 把超级武器只有数据（注册表照常加载），超武列表照原版显示「第 N 层首领解锁 / 视频解锁」，但点「视频解锁」/「装备」在 glue 里拦下提示「暂未实装」（M1–M2 只开放 1–20 层，正常走不到）。
-  → M4a 起链锤 / 集束枪 / 链枷 / 轨道炮 / 打桩机已移植、不再拦；只剩 M4b 四把（空袭 / 黑洞 / 核爆 / 龙卷风）照旧拦。
+  → M4a 起链锤 / 集束枪 / 链枷 / 轨道炮 / 打桩机已移植、不再拦；只剩 M4b 四把（空袭 / 黑洞 / 核爆 / 龙卷风）照旧拦。→ **M4b 起 9 把都移植了，兜底去掉**。
 - 【移植改动】同步 2bf27d7（合同模式部分）时漏掉的两处，M2 一并补上：火箭弹半径 × 工具范围加成、硬度用 effectivePower；奇点炮伤害 / 半径 × State.UltBoost、硬度用 effectivePower（原版这两处不分模式）。
 - 【移植改动】全屏闪光（Hud.ScreenFlash）做成 DOM 层，在提示 / 加载层之上、黑场之下，不吃点击，按真实时间淡出。
 
@@ -508,7 +524,7 @@ assets/scripts/
 - 【M1 移植错误，M3 修】碎渣 / 塌落折现原版是 `wall.incomeMul or 1`（Lua 里 0 不算假，保留楼 / 整图别的地块 incomeMul = 0 → 不折现），233 写成 `|| 1` 把 0 当成 1，
   爬塔保留楼的碎渣照样进钱。debris.ts / collapse.ts 改成 `?? 1`；合同模式 incomeMul 从不为 0，不受影响（合同测试全过）。
 - 【移植改动】M3 开放到第 80 层后，第 30 / 50 / 60 / 70 / 80 层 Boss 卡的「解锁<武器>」和失败卡 / 整备战前助推的「试用<武器>」会指向 M4 还没移植的超级武器（雷霆链锤、集束爆破枪 …）：
-  tower-glue 拦下提示「暂未实装」、不拉视频（同 M2 超武面板的兜底）；M4 移植完去掉。→ M4a 起这 5 把放行（towerSuperPorted 读注册表的 arsenalPorted），M4b 四把照旧拦。
+  tower-glue 拦下提示「暂未实装」、不拉视频（同 M2 超武面板的兜底）；M4 移植完去掉。→ M4a 起这 5 把放行（towerSuperPorted 读注册表的 arsenalPorted），M4b 四把照旧拦。→ **M4b 起全部放行，拦截代码去掉**。
 - 【移植改动】浏览器里大地块 / 整图开打前先把这块地（整张图上没拆平的地块）用到的楼型二进制读好（「搬运中…」遮罩挡着，算 Tower 的暂停），原版同步读本地文件。
 - 【233 版省内存，原版没有】整图（41–80）冻结楼时：一格没拆的退回代理（样子一样，走近照样重建）、整栋拆空的（emptyDone）不留冻结外观，只有拆了一部分的留冻结外观
   （District.leanFreeze，只在整图模式开）。原因：233 的冻结外观是带 1.5 倍余量的动态网格、JS 里还留一份，实测每栋约 3.5 MB，整图走一个区段冻结上百栋会吃掉几百 MB；
@@ -528,7 +544,7 @@ assets/scripts/
   （第 90 层一栋超高层折出 585 万金币，是原版碎渣公式 value × vol × incomeMul 的正常结果）。M5 截图 / 全流程测试照原版直接 Tower.onReached，通关卡金币和原版截图逐个对上
   （第 90 层 +63,235、第 120 层 +74,331、第 130 层 +89,777）。
 - 【移植改动】第 90 / 100 / 110 / 120 层 Boss 卡「解锁空袭信标 / 打桩机 / 龙卷风 / 核爆弹」同第 30 / 50–80 层：原版 2bf27d7 九把都已实装，看视频解锁后直接装备；
-  233 武器本身 M4 才移植，tower-glue 拦下提示「暂未实装」、不拉视频、不解锁（超武面板对应行同样拦）。M4 移植完去掉。
+  233 武器本身 M4 才移植，tower-glue 拦下提示「暂未实装」、不拉视频、不解锁（超武面板对应行同样拦）。M4 移植完去掉。→ **M4b 已去掉**（看完视频直接到手，同原版）。
 - 【移植改动】原版 F90 / F110 的模块短名在 2bf27d7 之后的 e62d4ed 改成「空袭标」「风刃枪」（M5floors 截图3 的 m5_03 / m5_06 是新版）；233 按 2bf27d7 导出数据写「解锁空袭信标」「解锁龙卷风」，出包前重导数值时跟着变。
 - 【M1 起的界面问题，M5 修】「搬运中…」遮罩的金边面板一直画成屏幕顶上一整条（ui/tower.ts：show() 切显隐时把 display 清成 ''，盖掉了写在遮罩层上的 flex 居中；
   M1 的 16_loading、M3 的 01_f21_loading 截图都是这样，当时没和原版对出来）。原版 Hud.SetLoading 是屏幕正中一个小金边面板（m5_08）。改成遮罩里再套一层绝对定位的 flex，面板居中。
@@ -558,9 +574,28 @@ assets/scripts/
 - 【移植改动】Lua 多返回值：ctx.Damage / DamageBox 返回打碎格数，第二个返回值 { destroyed, damaged, blocked } 放 ctx.lastDamageInfo；ctx.Settle 返回 [掉了几格, 合计]。
 - 【移植改动】超武 .glb 第一次装备时才读（懒加载，巨锤照旧开机读）：读到之前手上是原版 buildFallbackModel 那个占位（黑钢长方块 + 手套），读到换掉（浏览器里通常一两帧）。
 - 【移植改动】Tools.lua 的 W.AnimateView 钩子没搬（原版 9 把都没用到）。
-- 【移植改动】ctx.Toast 的颜色是原版 { r, g, b, a }（0–255）时换成 CSS rgb()；ctx.PullDebris 走 CtxEnv.pullDebris，233 碎渣还没有球形吸附（M4b 黑洞 / 龙卷风要补）。
+- 【移植改动】ctx.Toast 的颜色是原版 { r, g, b, a }（0–255）时换成 CSS rgb()；ctx.PullDebris 走 CtxEnv.pullDebris，233 碎渣还没有球形吸附（M4b 黑洞 / 龙卷风要补）。→ M4b 已补（debris.ts pullSphere）。
 - 【移植改动】M4a 起爬塔塌落 / 范围伤害 / 塌落砸击都进分帧队列（原版如此），整局测试里的随机数序列跟着变：game-tower-m2 的挑格辅助会挑到朝屋里的面 / 背后太薄的墙，
   改成挑站位在楼外的、脉冲强化每级最多换 20 个格子直到出现该级那一下；game-tower-m3 第 30 层 Boss 卡「解锁链锤」从「暂未实装」改成看完到手。
+
+爬塔 M4b（port/tower-m4b，原版 2bf27d7）：
+- 【原版】黑洞 Lv10 的内爆半径 4.5 → 5.5 米（black_hole.lua 第 187 行 `bh.level >= 10 and 5.5`），等级说明只写了「吸附与剥蚀范围扩至 8 米」：说明里没写的加成。照搬。
+- 【原版】核爆 drainSliceQueue 的 settledAdded 恒为 0（第 527 行声明后没再加），返回值第二项、软上限里那一项都没用；tool.frameSoftCap = 1850（第 55 行）没被读（软上限写死 1500 / 最后 3 帧 2400）。无影响，照搬。
+- 【原版】空袭立面上的 4 个预警圈按第 1 / 3 / 6 / 8 枚航弹的落点放（airstrike.lua 第 545 行 `min(bombTotal, idx)`）：Lv10 起 12 枚时只预警左半边的落点，右边 4 枚没有提前的圈（落弹时照样有各自的落点圈）。照搬。
+- 【原版】四把的 W.levels[20 / 10].skillCd 和 W.SkillCooldown 函数各写一份阈值（TowerWeapons.SkillCooldown 有函数就走函数，levels 里那份不起作用；两份现在数值一致）。照搬（M0 已把函数阈值抄在 tower-arsenal.ts，install 再覆盖一次，同值）。
+- 【原版】_shared.lua IsPaused 只在 Tower.IsPaused 时才查过图 / 通关卡背面，而 main.lua 本来就只在「正在打」或「通关卡背面」时调持续体 Update，四把模块里的 IsPaused 正常流程下恒为假（双重保险）。照搬（setM4bEnv 的 towerState）。
+- 【移植改动】特效节点：原版每个零件一个场景节点（Scene_ / ArsenalM4bFx / <武器>Fx 下 StaticModel，叠加 NoTextureAdd 或 PBR 纯色，不投影），233 是纯逻辑节点树（arsenal/fx-scene.ts，字段 / 方法照 Urho Node），
+  主循环每帧按父子变换算成世界坐标的 FxInst，接在 TowerFx 后面同一层合批（叠加一次、不透明一次绘制；圆环 = TowerFx 的躺平圆环，参数同 _shared.lua GetRingModel）。
+  父节点缩放四把里恒为 1，分量相乘和 Urho 的整矩阵一样（对拍逐帧比了世界位置 / 四元数 / 缩放）。不透明零件（黑洞暗核、龙卷风石块、航弹 / 手雷 / 核弹弹体、信标罐）走特效合批的受光材质。
+  叠加颜色同 TowerFx（port/fxcolor 的叠加近似）。
+- 【移植改动】_shared.lua 的 BeginStepTimer / GetStepExtMs / maxStepMs（os.clock 调试统计）不搬，GetStats 里 maxStepMs 恒 0；TriggerFlash 没有 ctx.Fx 时自建 UI 面板的兜底不搬（233 一定走 ctx.Fx.ScreenFlash → 全屏闪光 DOM 层，
+  Hud.ScreenFlash 把时长夹到 0.05–0.45、不透明度 ≤0.85，同原版）。闪白计时（HasActive 用）照搬。
+- 【移植改动】Shared.SpawnChips / SpawnDust 的随机数走 Math.random（原版和 Debris 共用 math.random，233 的 Debris 有自己的 random）：分布一样、参数逐个照抄（对拍时两边装同一个 LCG 逐个比）。
+- 【移植改动】模型：原版运行时三角面表 Data/WeaponMeshes → .glb（tools/weapons 导出，逐三角形一致）；BuildView 照原版自建调色板，glow 槽 P.MakeGlow（Tools.MakeGlowMat）→ opaqueGlow + glowChannel('<id>.glow')，
+  每帧 colors.glow × 呼吸（同 M4a）；两只手套（主手 + foreGrip）。.glb 第一次装备时才读（同 M4a）。
+- 【移植改动】ArsenalShared 从 arsenal-frame.ts 挪到 game/tower/arsenal/shared.ts（arsenal-frame 照旧导出）：武器模块要用 Boss 配额，直接 import arsenal-frame 会经它绕回注册表（tower-arsenal → arsenal/index → 武器 → arsenal-frame → tower-arsenal）。
+- 【移植改动】ctx.scene（makeCtx 第 2601 行 = Scene_）换成 setM4bEnv 注入的 FxScene；Shared.IsPaused 读的爬塔状态同样注入。
+- 【移植改动】M1–M4a 时没移植的超级武器在超武面板「视频解锁」/「装备」、Boss 卡「解锁<短名>」、失败卡 / 整备战前助推「试用<武器>」拦「暂未实装」：9 把都移植了，拦截去掉（同原版直接看视频）。
 
 ## 7. 233 平台验收（port/plat，2026-12-11 夜）
 
@@ -750,6 +785,33 @@ assets/scripts/
   · **手机要主会话真机测**（尤其低端机上大塌方期间的 JS 时间、发热）。
 - 没验：真机触控手感 / 帧率 / 内存；M4b 四把（双模大招、球形吸碎渣）；泛光开关对超武发光件的观感（泛光仍默认关）。
 
+爬塔 M4b 验收（port/tower-m4b，2026-12-14，`sh tools/locked-build.sh` 的 build/web-mobile，369 个文件；新 .ts 的 .meta 是 importer typescript、4 个 .glb 是 gltf（Body / Body_Glow 网格、各槽材质、预制体），构建后没有 `importer: "*"`）：
+- `npm test` 65/65（新 debris-pullsphere、tower-arsenal-m4b、game-tower-m4b；game-tower-m4a 跟着改）；`npx tsc --noEmit`、`-p tsconfig.ui.json`、`npm run check:logic` 全过；
+  合同模式（wall / collapse / debris / game-contract / levels / training …）、M0–M4a 爬塔对拍和整局测试、全流程 game-tower-fullrun（1–240 层，Boss 解锁 12 把、拦下 0 把）全过。
+  · PullSphere 对拍：合同模式 + 爬塔折现两段 35 步 9 次摘要逐步一致（卷入 231 次、合同收集 124 块、爬塔折现 139 块）。
+  · 整条链对拍（tower-arsenal-m4b）：4 把 181–234 步 + 龙卷风遇保留楼 50 步逐步一致——Damage 2325 次、分帧塌落 13299 格、碎屑 1032 块、吸渣 348 次、单帧最多 2551 格，
+    特效节点（ArsenalM4bFx 下每个零件的名字 / 模型 / 颜色 / 启用 / 世界位置 / 四元数 / 缩放）逐步比、峰值 58 个；剧本覆盖 Lv1 / 10 / 20 / 30、暴击、Boss 配额、大招和普攻同时在场、顿帧（dt × 0.05、真实时间照走）、
+    黑洞 / 龙卷风 Lv30 两个、朝天没打中、中途 Clear。
+  · 每把锁住（game-tower-m4b）：普攻伤害 / 半径 = 工具数值 × 爬塔倍率、冷却 × ToolCdMul（按住 3 秒的出手次数）；大招冷却 黑洞 6（Lv20 4）/ 空袭 9（Lv20 6）/ 龙卷风 12 / 核爆 30（Lv10 22）秒，冷却中再按「充能中」；
+    黑洞展开后 3 秒内爆（±1 帧）、最后 0.22 秒压缩、Lv1 吸附 5.5 米 / Lv10 8 米、Lv30 两个、吸碎渣（球形吸附中的碎屑）；空袭扔出去 3 秒才投第一枚、每 0.15 秒一枚、8 枚（Lv10 12、Lv30 + 巨弹）；
+    龙卷风 3.8 米 / 秒、整柱每秒 420°、风带 11.5 米高、每 0.25 秒一批（8 秒 32 批、Lv10 12 秒 48 批）、Lv20 两个、Lv30 终点爆开、切枪后照跑完；
+    核爆闪白 0.34 秒（不透明度 0.78）、0.4 秒内 5 圈（实测 ≤ 0.4 + 1 帧）、蘑菇云 2.1 秒、冲击波到 R 12（Lv20 16）、Lv30 二次冲击波、核爆 + 手雷同时单帧 ≤3000。
+    M4b 出手期间每帧峰值 3000 格（= 预算）；Boss 层（第 10 层）四把 Lv30 大招各自 ≤ 剩余目标格 60%（黑洞 17257 / 空袭 17176 / 龙卷风 9530 / 核爆 17257，上限 17257），大招结束配额句柄放掉。
+  · 解锁和广告：首领层没打不能看；超武面板「视频解锁」看完 → 永久拥有并装上，关闭 / 失败不发奖不计次；免广告卡不覆盖 tower_weapon；Boss 卡（第 90 层）「解锁空袭信标」看完到手；
+    失败卡「试用龙卷风」看完重开本层拿在手上；不支持视频时超武面板没有「视频解锁」和看视频字样、点了不拉视频、拿不到（不给替代）。局内提示全部 ≤10 字，没有「暂未实装」。
+- 浏览器截图：`node tools/browser/run.mjs tools/browser/tower-m4b-shots.mjs --gpu --pc --size 1280x590@1 --port 18541 --out .cache/tower-m4b-shots/pc`（手机 `--size 844x390@2 --port 18540 … /mobile`），各 31 张，
+  0 页面报错（唯一一条 `ERR_FAILED` 是 run.mjs 拦掉的外站统计请求）、0 条超长提示：超武面板拉到底（M4b 四把「视频解锁」）、4 把各 待机 / 普攻 / 大招三个阶段（照原版 M4b截图2 的 ult1 / 2 / 3，
+  按游戏状态截：黑洞刚展开 / 剥蚀中 / 内爆，空袭预警 / 投弹中 / 地毯轰炸，龙卷风放出 / 贯穿 / 走进楼里，核爆弹头飞行 / 闪白引爆 / 蘑菇云升起）、Lv30（两个黑洞、压缩、空袭巨弹 + 落地、龙卷风终点爆开、核爆二次冲击波）、
+  第 90 层 Boss 卡「解锁空袭信标」→ 看完到手、失败卡「试用黑洞器」。对照图 `.cache/tower-m4b-shots/cmp_<id>.png`（左原版 资料/爬塔验收/M4b截图2 / M4全部截图，右 233 电脑）。
+  · 和原版对照：4 把模型的主色 / 发光色 / 手套一致（黑洞紫黑 + 品红、空袭沙黄 + 红灯、龙卷风银 / 青绿 + 薄荷绿、核爆橄榄 / 黄铜 + 辐射黄），出手键动词 脉冲 / 点射 / 风刃 / 投雷、技能键名 黑洞 / 空袭 / 龙卷风 / 核爆同原版；
+    持续体的形状和节奏同原版截图：黑洞品红能量球 + 吸积环 + 绕行碎块、内爆斜环；空袭立面上粉红预警圈 + 红色引导光柱 + 红灯信标，航弹斜向俯冲带白橘烟尾；龙卷风青白螺旋风带 + 白色涡环；核爆闪白、黄色茎 / 帽 + 地面冲击环，
+    Boss 层封顶 60%（原版 nk3_big 同样停在 60%）。差别：原版截图是 1.0.2x 的第 20 层（另一栋高楼、目标 85%），233 按 2bf27d7 数据是「钢筋加固」那栋、目标 100%；叠加特效压在亮背景上偏淡（port/fxcolor 的叠加近似，同 TowerFx）；
+    手机实录里没有这 4 把（只能和电脑预览截图比）。
+- masks（844×390 / 568×320 / 1024×768）：32 个弹层（新加超武面板拉到底的 M4b 四行）全部铺满（四角四边亮度比 0.14–0.57）、0 个按钮出屏 / 被裁 / 进安全区；
+  新加「爬塔 HUD（手上核爆弹放完大招：技能键冷却、出手键「投雷」）」7 个按钮都在安全区外。ads 场景（新加核爆「视频解锁」关闭 / 失败 / 看完）、ads --ad none（超武面板拉到底也没有广告字样、点 M4a / M4b 都不拉视频）全过。
+- 性能：见第 7.1 节末「爬塔 M4b」。Mac 上满屏大招三档都 60 帧，没超预算。
+- 没验：真机触控手感 / 帧率 / 发热（尤其满屏核爆 / 两个黑洞 + 大塌方期间）；泛光开关对超武发光件的观感（泛光仍默认关）；同步原版最新 WEAPON_TUNE 后的复跑（主会话出包前）。
+
 ### 7.1 画面升级分画质实测（port/render2，2026-12-13）
 
 `node tools/browser/run.mjs tools/browser/scenarios/perf.mjs --gpu --size 844x390@3 --port 18534 --quality <high|mid|low>`（画质开机前写进偏好），
@@ -851,3 +913,21 @@ assets/scripts/
 
 未验证项（画面）：Android WebView 80（WebGL1 / WebGL2）、iOS Safari 15 真机上的着色器编译、帧率、发热；iOS WebGL1 片元 uniform 只有 64 个时 Cocos 关 CSM 退回单级阴影（代码按两种都写了，没真机看过）；
 低端机 MSAA / 离屏缓冲的显存（泛光已默认关，只在手动开泛光时有）。手机上 ACES 后的整体色调已和原版实录逐镜对过（port/lookcal，见第 4 节）。
+
+爬塔 M4b：4 把双模超武满屏大招（port/tower-m4b）：`node tools/browser/run.mjs tools/browser/scenarios/perf-arsenal.mjs --gpu --size 844x390@3 --port 18544 --quality <low|mid|high> --set m4b`
+（同一台 Mac、ANGLE Metal 无头 Chrome，画布 1266×585；量的时候别的会话也在跑，负载 6.7–7.1；**不代表手机**）：第 21 层大地块站在最大那栋楼（d2，3.4 万格）前，四把都 Lv30，各打 6 秒满屏大招——
+每 0.6 秒清冷却再放一次大招（黑洞 / 龙卷风场上最多 2 个，空袭信标 / 核爆叠着放）+ 一直按住普攻（每 0.25 秒清出手冷却）。每格「帧率 / 绘制 / 三角形 / 每帧 + gl.finish 中位·95%（ms）/ M4b 特效节点实例峰值 / 每帧掉落峰值格数」：
+
+| 武器 | 低 | 中 | 高 |
+|---|---|---|---|
+| 黑洞 | 59.8 / 74 / 5 万 / 1.6·3.0 / 40 / 3000 | 59.8 / 203 / 16 万 / 2.3·3.5 / 40 / 3000 | 59.7 / 223 / 22 万 / 1.9·2.5 / 40 / 2903 |
+| 空袭 | 59.8 / 137 / 12 万 / 2.4·4.1 / 120 / 2588 | 60.0 / 191 / 26 万 / 2.7·3.8 / 118 / 2570 | 59.8 / 262 / 35 万 / 2.9·4.3 / 116 / 2570 |
+| 龙卷风 | 60.0 / 162 / 9 万 / 1.7·3.2 / 62 / 2647 | 59.8 / 211 / 22 万 / 2.2·3.5 / 64 / 2625 | 59.6 / 192 / 30 万 / 2.4·3.9 / 62 / 2559 |
+| 核爆 | 59.8 / 37 / 4 万 / 1.7·3.7 / 30 / 2595 | 59.8 / 53 / 7 万 / 2.3·4.2 / 31 / 2595 | 60.0 / 58 / 9 万 / 2.7·5.9 / 30 / 2595 |
+
+- rAF 一直 60；引擎每帧 JS 中位 2.2–3.4 ms、95% 6.3–9.7 ms（核爆最高：分圈切片 + 大塌方建批），每帧逻辑中位 0.6–1.5 ms、6 秒里最慢一帧逻辑 19.5–29.6 ms（同 M4a 的偶发尖峰，出帧最慢 17–33 ms）；
+  分帧塌落每帧都压在 3000 格以内（黑洞剥蚀 + 内爆正好吃满预算）；JS 堆 96–201 MB（GC 前）；贴图显存 低 1.7 / 中 3.7 / 高 9.7 MB。
+- M4b 自己的特效（全部并进 TowerFx 那一层合批，叠加 / 不透明各一次绘制）实例峰值 30–120 个（空袭叠放十来个信标 + 航弹最多），绘制次数没有因为特效节点上去；绘制 / 三角形主要是塌落块和碎渣。
+  核爆那一行绘制少，是因为开头几发就把这块地拆平了（之后都是在空地上炸）。
+- **手机要主会话真机测**（满屏核爆 / 两个黑洞 + 大塌方期间的 JS 时间、发热）。
+
