@@ -131,10 +131,12 @@ Flow.beginContract()
   assert.equal(ids.filter(id => !id.startsWith('vac')).pop(), 'dynamite', '炸药排在本段工具后面（吸渣机固定最右）')
   assert.deepEqual(ids, sortByPower(Run.toolIds()))
   assert.equal(toolbarView(State.tool).find(t => t.id === 'dynamite').state, 'usable')
-  assert.deepEqual(contractSpecial({ blastCount: 3, maxCharges: 24 }), ['炸药 3/24 · 按 F 引爆', true])
-  assert.deepEqual(contractSpecial({ blastCount: 3, maxCharges: 24, mobile: true }), ['炸药 3/24 · 点「引爆」', true])
-  assert.deepEqual(contractSpecial({ blastArmed: true, blastFuse: 2.34, blastCount: 3 }), ['起爆倒计时 2.3 秒——快退开！', false])
-  assert.equal(contractSpecial()[0], '已配发爆破许可：点底部「炸药」贴一楼红叉处')
+  // 原版 bbb1d77：合同条特殊条件 ≤10 字
+  assert.deepEqual(contractSpecial({ blastCount: 3, maxCharges: 24 }), ['已贴3/24包', true])
+  assert.deepEqual(contractSpecial({ blastCount: 3, maxCharges: 24, mobile: true }), ['已贴3/24包', true])
+  assert.deepEqual(contractSpecial({ blastArmed: true, blastFuse: 2.34, blastCount: 3 }), ['起爆倒计时2.3秒', false])
+  assert.equal(contractSpecial()[0], '点「炸药」贴红叉')
+  assert.deepEqual(contractSpecial({ blasted: true }), ['已起爆【达成】', true])
 }
 
 // ---------------------------------------------------------------- 收工 → 验收单

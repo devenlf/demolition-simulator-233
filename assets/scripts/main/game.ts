@@ -15,7 +15,7 @@ import { Collapse } from '../game/collapse'
 import { Debris } from '../game/debris'
 import * as Synty from '../game/synty'
 import { district, DistrictHost, DistrictWall } from '../game/district'
-import { LEVEL_BY_NO, LevelInfo, levelSiteInZone, levelSiteLoad, levelSiteLoaded, levelSitePlaceProps, levelSiteSlots, levelSiteUnload } from '../game/level-site'
+import { LEVEL_BY_NO, LEVEL_OX, LEVEL_OZ, LevelInfo, levelSiteInZone, levelSiteLoad, levelSiteLoaded, levelSitePlaceProps, levelSiteSlots, levelSiteUnload } from '../game/level-site'
 import { BOUNDS as STREET_BOUNDS, GRINDER_POS, GRINDER_YAW, PLAYER_START, SHED_POS, streetBuild, streetProps } from '../game/street'
 import { propsClear, propsDamage, propsDamageSphere, propsInit, propsList, propsRaycast, propsRemove, propsSetGround, propsSpawn, propsUpdate, PropInst, setPropsOnBreak, setPropsOnClear } from '../game/props'
 import { furnish, furnishSlotSteps, interiorReset, interiorSetGround, interiorUpdate } from '../game/interior'
@@ -292,6 +292,7 @@ export class MainGame {
 
   /** 规则层的副作用出口（hooks.ts）接到 HUD / 音效 / 埋点 / 镜头 */
   private installHooks() {
+    this.hud.onLongTip = msg => this.log(msg)
     setHooks({
       toast: (text, kind, sec) => this.hud.showToast(text, kind, sec),
       float: (pos, text, kind, size) => {
@@ -518,7 +519,7 @@ export class MainGame {
       if (crit > 1) {
         this.hud.float(pos, `暴击×${crit} +${formatNum(amount)}`, 'rgb(255,120,60)', crit >= 5 ? 30 : 24)
         if (crit >= 5) {
-          this.hud.showToast('粉碎机超级暴击 ×5！', GOLD, 1.8)
+          this.hud.showToast('超级暴击×5！', GOLD, 1.8)
           this.player.addTrauma(0.2)
         }
       } else {
@@ -535,7 +536,7 @@ export class MainGame {
         State.owned[id] = true
         State.toolLv[id] = State.toolLv[id] || 1
         if (doEquip) this.equip(id)
-        this.hud.showToast(`训练场借你用「${(State.toolDef(id) || { name: id }).name}」`, GOLD, 2.0)
+        this.hud.showToast('借你' + (State.toolDef(id) || { name: id }).name, GOLD, 2.0)
       },
       resetUnstuck: () => { this.unstuckCd = 0.0 },
       unstuckCount: () => this.unstuckCount,
@@ -761,7 +762,7 @@ export class MainGame {
   announce(achievements: { name: string }[], titles: string[]) {
     for (const a of achievements) {
       // 每单一局：没有长期钱包，成就只记荣誉、不发金币
-      this.hud.showToast(`成就达成「${a.name}」`, GOLD, 2.8)
+      this.hud.showToast(`成就：${a.name}`, GOLD, 2.8)
       this.sfx('coin_ding', { minGap: 0.05 })
     }
     for (const id of titles) {
@@ -777,7 +778,7 @@ export class MainGame {
     Contract.onProtectedDamage(n)
     if (this.protectedToastTimer <= 0 && Contract.working()) {
       const pen = Contract.def ? (Contract.def.penalty || 0) : 0
-      this.hud.showToast(`碰坏保留建筑了！每格扣 ${pen} 金币`, WARN, 1.8)
+      this.hud.showToast(`碰坏扣${pen}金币`, WARN, 1.8)
       this.protectedToastTimer = 2.5
     }
   }
@@ -798,7 +799,7 @@ export class MainGame {
       if (isFresh) {
         this.safesOpened.push([p.x, p.y, p.z])
         fresh++
-        this.hud.showToast('撬开保险箱了！里面全是现金', GOLD, 2.0)
+        this.hud.showToast('保险箱撬开了！', GOLD, 2.0)
         this.sfx('coin_ding', { minGap: 0.05 })
       }
       for (let k = 0; k < 2; k++) Debris.spawnCoin(p.x, p.y, p.z, (R() - 0.5) * 3, 2 + R() * 2, (R() - 0.5) * 3)
@@ -838,9 +839,9 @@ export class MainGame {
     this.player.addTrauma(0.4)
     this.vibrate('heavy')
     if (Contract.working()) {
-      this.hud.showToast('整栋拆平了！把碎渣送进粉碎机，再收工结算', GOLD, 3.0)
+      this.hud.showToast('拆平了！快清运', GOLD, 3.0)
     } else if (Contract.state !== 'brief') {
-      this.hud.showToast('拆平了！工人 5 秒后照原样再盖一栋，接着拆', WHITE, 3.0)
+      this.hud.showToast('拆平了！5秒后重盖', WHITE, 3.0)
       this.freeRebuildWait = 5.0
     }
   }
@@ -863,7 +864,7 @@ export class MainGame {
         if (n === 0 || len < 0.35) {
           Collapse.spawn(w, cells, 1.0)
           Contract.onToppled('down')
-          this.hud.showToast('支架全砸断了——水塔原地塌了下来', WARN, 2.6)
+          this.hud.showToast('水塔原地塌了', WARN, 2.6)
         } else {
           // 接近正方向时吸附过去（玩家砸的切口不可能完全对称）
           let ang = atan2(dx / len, dz / len) * DEG
@@ -930,20 +931,22 @@ export class MainGame {
     // 分段起爆单：点火时按贴的位置和编组判顺序（错了少一星，不判违约）
     if (Contract.working() && Contract.special() === 'sequence' && this.seqTargets.length > 0) {
       const [ok, why] = sequenceCheck(this.seqTargets, this.blast.charges())
-      if (!ok) Contract.seqWrong = true
-      this.hud.showToast((ok ? '顺序对了 · ' : ('顺序不对：' + why + ' · ')) + `${floor(fuse + 0.5)} 秒后起爆` + costText,
-        ok ? GOLD : WARN, 3.0)
+      if (!ok) {
+        Contract.seqWrong = true
+        this.log('[Sequence] 顺序不对：' + why)
+      }
+      this.hud.showToast(`${ok ? '顺序对了！' : '顺序错了！'}${floor(fuse + 0.5)}秒起爆`, ok ? GOLD : WARN, 3.0)
       this.blast.arm(fuse)
       return
     }
     this.blast.arm(fuse)
-    this.hud.showToast(`点火！${floor(fuse + 0.5)} 秒后起爆——快退到安全距离！` + costText, WARN, 2.5)
+    this.hud.showToast('点火！快退开', WARN, 2.5)
   }
 
   /** 炸药换下一组（G / 顶栏「编组」）≈ cycleGroup */
   cycleGroup() {
     const g = this.blast.cycleGroup()
-    this.hud.showToast(`接下来贴的是第 ${g} 组（起爆时按组号从小到大一组组炸）`, WHITE, 1.6)
+    this.hud.showToast(`下面贴第${g}组`, WHITE, 1.6)
   }
 
   /** 承重：这一格上面压着几层 ≈ loadStoreys */
@@ -979,7 +982,7 @@ export class MainGame {
     // 爆破许可：只有定向爆破 / 分段起爆合同和自由拆能用炸药
     if (!this.blastAllowed()) {
       if (this.hardToastTimer <= 0) {
-        this.hud.showToast('这单没有爆破许可：炸药只在「定向爆破」「分段起爆」合同和自由拆出现', WARN, 2.2)
+        this.hud.showToast('这单不能用炸药', WARN, 2.2)
         this.hardToastTimer = 2.5
       }
       return
@@ -990,7 +993,7 @@ export class MainGame {
     }
     const r = this.aimRay(tool.range)
     if (!r.wall) {
-      this.hud.showToast('对准墙或柱子才能贴炸药', WARN, 1.2)
+      this.hud.showToast('对准墙柱再贴', WARN, 1.2)
       return
     }
     const price = Upkeep.packPrice()
@@ -998,12 +1001,11 @@ export class MainGame {
     const eye = this.eye(), dir = this.aimDir()
     const pos = v(eye.x + dir.x * r.t, eye.y + dir.y * r.t, eye.z + dir.z * r.t)
     if (this.blast.place(pos, v(r.nx, r.ny, r.nz), tool.maxCharges)) {
-      const grp = Contract.special() === 'sequence' ? `第 ${this.blast.group} 组 · ` : ''
-      const costNote = Buffs.freeUpkeep() ? '免耗材中，不收钱' : ('引爆时共扣 ' + formatNum(price * this.blast.count()))
-      this.hud.showToast(`${grp}贴好第 ${this.blast.count()} 包（${costNote}）· ${this.isMobile ? '贴完点「引爆」' : '贴完按 F 引爆'}`, WHITE, 1.4)
+      const grp = Contract.special() === 'sequence' ? `第${this.blast.group}组 ` : ''
+      this.hud.showToast(`${grp}已贴${this.blast.count()}包`, WHITE, 1.4)
       this.player.kickPitchBy(0.4)
     } else {
-      this.hud.showToast(`最多贴 ${tool.maxCharges} 包，先引爆这一轮`, WARN, 1.4)
+      this.hud.showToast(`最多${tool.maxCharges}包，先引爆`, WARN, 1.4)
     }
   }
 
@@ -1030,7 +1032,7 @@ export class MainGame {
     if (d < 3.2 && !this.player.stunned()) {
       this.player.stunFor(CFG.Collapse.stunTime * State.stunMul())
       Flow.noteStun()
-      this.hud.showToast('离炸点太近了！被震得头晕眼花', WARN, 2.0)
+      this.hud.showToast('离炸点太近！', WARN, 2.0)
     }
   }
 
@@ -1068,7 +1070,7 @@ export class MainGame {
     this.hud.float(pos, `${label} +${formatNum(got)}`, GOLD, p.def.car ? 26 : 20)
     this.player.addTrauma(p.def.car ? 0.25 : 0.1)
     if (p.def.car && this.propToastT <= 0) {
-      this.hud.showToast('车也砸了！碎件能卖钱，记得送粉碎机', GOLD, 2.0)
+      this.hud.showToast('车砸了！碎件能卖', GOLD, 2.0)
       this.propToastT = 6.0
     }
   }
@@ -1131,7 +1133,7 @@ export class MainGame {
     const tool = this.tools.current() as ToolDef | null
     if (!tool || tool.id !== 'ad_plasma') return
     if (this.ultCd > 0) {
-      this.hud.showToast(`奇点坍缩弹充能中（还剩 ${ceil(this.ultCd)} 秒）`, WHITE, 1.2)
+      this.hud.showToast(`充能中，还剩${ceil(this.ultCd)}秒`, WHITE, 1.2)
       return
     }
     this.ultCd = tool.ultimateCd ?? 10.0
@@ -1173,7 +1175,7 @@ export class MainGame {
       if (!tool.autoCompress && State.bagFull()) {
         if (!this.bagFullWarned) {
           this.bagFullWarned = true
-          this.hud.showToast('渣土袋满了！先去粉碎机倒料', WARN, 1.8)
+          this.hud.showToast('袋满了，去粉碎机', WARN, 1.8)
         }
         return
       }
@@ -1217,7 +1219,7 @@ export class MainGame {
           this.player.kickPitchBy(0.5)
         }
         if (weak && this.hardToastTimer <= 0) {
-          this.hud.showToast(Crates.hardText(prop.def.crate) || `${prop.def.label || '这个'}挺结实，换把更硬的家伙`, WARN, 1.6)
+          this.hud.showToast(Crates.hardText(prop.def.crate) || '太硬了，换工具', WARN, 1.6)
           this.hardToastTimer = 2.5
         }
         return
@@ -1308,13 +1310,10 @@ export class MainGame {
       this.weakTimer = 0.25
       if (this.hardToastTimer <= 0) {
         if (powerDrop > 0 && tool.power >= matDef.hardness) {
-          const tip = (State.owned.excavator || State.owned.longarm || State.owned.ball)
-            ? '换重型机械（挖掘机/长臂机/铁球车）或从顶层往下拆'
-            : '走楼梯从顶层往下拆（本段工具里有重型机械的话，卖渣攒钱在工具棚买）'
-          this.hud.showToast(`底层承重太厚（压着 ${floor(storeys + 0.5)} 层）：「${tool.name}」砸不动——${tip}`, WARN, 2.6)
+          this.hud.showToast('底墙太硬，前往上层！', WARN, 2.6)
         } else {
           const need = this.hardestNeeded(matKey)
-          this.hud.showToast(`${matDef.name}太硬了！要用「${need.name}」或重型机械`, WARN, 1.8)
+          this.hud.showToast(`太硬，要${need.name}`, WARN, 1.8)
         }
         this.hardToastTimer = 2.5
       }
@@ -1335,7 +1334,7 @@ export class MainGame {
     // 砸到承重层：提示从上往下拆（原版 0d4b045：每 60 秒最多一次）
     if (storeys >= 1 && this.loadTipT <= 0 && !(blocked && nDestroyed === 0)) {
       this.loadTipT = LOAD_TIP_GAP
-      this.hud.showToast(`这是承重层，上面压着 ${floor(storeys + 0.5)} 层，砸着费劲（伤害 ÷${(1 / loadMul).toFixed(1)}）——上楼从上往下拆更快`, WHITE, 3.0)
+      this.hud.showToast('底层难砸，上楼更快', WHITE, 3.0)
     }
 
     if (fallen.length >= CFG.Collapse.shakeMinCells) {
@@ -1371,7 +1370,7 @@ export class MainGame {
       if (this.toppleAll >= 400) {
         const ok = this.toppleIn / this.toppleAll >= 0.6
         Contract.onToppled(ok ? 'zone' : 'miss')
-        this.hud.showToast(ok ? '倒进黄色落区了！' : '倒偏了，大半没落进黄区', ok ? GOLD : WARN, 2.6)
+        this.hud.showToast(ok ? '倒进黄色落区了！' : '倒偏了！', ok ? GOLD : WARN, 2.6)
       }
     }
     const p = this.player
@@ -1406,7 +1405,7 @@ export class MainGame {
     Flow.noteStun()
     this.sfx('body_hit', { gain: 0.9 })
     this.vibrate('medium')
-    this.hud.showToast('被砸中了！头晕眼花——别站在要塌的东西下面', WARN, 2.2)
+    this.hud.showToast('被砸中，头晕了！', WARN, 2.2)
     this.combo = 0
   }
 
@@ -1416,11 +1415,11 @@ export class MainGame {
     if (z && lx >= z.x0 && lx <= z.x1 && lz >= z.z0 && lz <= z.z1) {
       Contract.onToppled('zone')
       Flow.noteToppleZone()
-      this.hud.showToast('漂亮！水塔正好倒进黄色区域', GOOD, 3.0)
+      this.hud.showToast('漂亮！正中落区', GOOD, 3.0)
       this.hud.float(v(lx, 1.8, lz), '指哪倒哪！', GOLD, 30)
     } else {
       Contract.onToppled('miss')
-      this.hud.showToast('水塔倒偏了，没进黄色区域', WARN, 2.6)
+      this.hud.showToast('水塔倒偏了', WARN, 2.6)
     }
     this.player.addTrauma(0.6)
     this.slowmo = max(this.slowmo, 0.4)
@@ -1441,7 +1440,7 @@ export class MainGame {
     if (r === 'compressed') return
     if (State.bagFull() && !this.bagFullWarned) {
       this.bagFullWarned = true
-      this.hud.showToast('渣土袋满了！去粉碎机倒料', WARN, 2.2)
+      this.hud.showToast('袋满了，去粉碎机', WARN, 2.2)
     }
   }
 
@@ -1467,7 +1466,7 @@ export class MainGame {
       return
     }
     if (def.vehicle && !this.player.vehicle && !this.roomForVehicle()) {
-      this.hud.showToast(`这里太窄，${def.name}开不进来——先走到空地上`, WARN, 1.8)
+      this.hud.showToast('太窄，先去空地', WARN, 1.8)
       return
     }
     if (State.tool !== id) this.prevTool = State.tool
@@ -1477,19 +1476,15 @@ export class MainGame {
     this.tools.equip(id)
     this.player.setVehicle(def.vehicle === true)
     this.sfx('ui_click')
+    // 文案照原版 bbb1d77（≤10 字）
     if (def.vehicle) {
-      const how: Record<string, string> = { excavator: '直破高楼底层承重，抓斗一下一大片', longarm: '30 米高空直破承重，从楼顶到底层通吃', ball: '巨型铁球前后摆荡砸墙，离远点' }
-      this.hud.showToast(`开上${def.name}：${how[id] || '开干'}（换别的工具就下车）`, WHITE, 2.2)
+      this.hud.showToast(`开上${def.name}！`, WHITE, 2.2)
     } else if (def.mode === 'place') {
-      this.hud.showToast(this.isMobile ? '对准柱子贴炸药，贴完点「引爆」' : '对准柱子贴炸药（左键），贴完按 F 引爆', WHITE, 2.2)
+      this.hud.showToast('对准柱子贴炸药', WHITE, 2.2)
     } else if (def.mode === 'suck') {
-      const extra = def.autoCompress ? '，满袋自动压缩折现' : ''
-      this.hud.showToast(`${def.name}：对准渣土堆按住远程吸入（射程 ${floor((def.range ?? 0) + 0.5)} 米${extra}）`, WHITE, 2.2)
+      this.hud.showToast(`按住吸渣，射程${floor((def.range ?? 0) + 0.5)}米`, WHITE, 2.2)
     } else if ((def.grade || 1) >= 4) {
-      const tip = def.id === 'ad_plasma' ? (this.isMobile ? '按住发射蓝焰光束，点「奇点炮」放大招' : '按住发射蓝焰光束，按 Q 发射奇点坍缩弹')
-        : (def.id === 'ad_rocket' ? '32 米远程一炮轰穿承重墙' : '高频蓝电破墙，手持也能破承重')
-      const trial = State.isTrialTool(id) ? '（本单试用 · 免耗材）' : ''
-      this.hud.showToast(`神装「${def.name}」${trial}：${tip}`, GOLD, 2.2)
+      this.hud.showToast(`${State.isTrialTool(id) ? '试用' : '神装'}${def.name}`, GOLD, 2.2)
     }
   }
 
@@ -1550,7 +1545,7 @@ export class MainGame {
   /** 脱困：淡出一下回到本单起点；渣土袋、工具、工期都不变 ≈ unstuck */
   unstuck(): boolean {
     if (this.unstuckCd > 0) {
-      this.hud.showToast(`脱困冷却中（${ceil(this.unstuckCd)} 秒）`, WHITE, 1.2)
+      this.hud.showToast(`脱困冷却${ceil(this.unstuckCd)}秒`, WHITE, 1.2)
       return false
     }
     this.unstuckCd = 5.0
@@ -1582,7 +1577,7 @@ export class MainGame {
     if ((this.stuckT > 3.0 || this.embeddedT > 1.0) && this.stuckHintCd <= 0) {
       this.stuckHintCd = 20.0
       this.hud.flashUnstuck(4.0)
-      this.hud.showToast(this.isMobile ? '卡住了？点右上「脱困」回到起点' : '卡住了？按 R 或点右上「脱困」回到起点', WARN, 3.0)
+      this.hud.showToast(this.isMobile ? '卡住了？点脱困' : '卡住了？按R脱困', WARN, 3.0)
     }
   }
 
@@ -1775,7 +1770,7 @@ export class MainGame {
     const f = data.flags || {}
     this.toppleDone = f.toppleDone === true
     this.blasted = f.blasted === true
-    this.hud.showToast(`接着上次的活继续 · 剩余工期 ${formatTime(Contract.timeLeft)}`, GOLD, 2.4)
+    this.hud.showToast(`接着干，剩${formatTime(Contract.timeLeft)}`, GOLD, 2.4)
     this.event('contract_start', { contract: data.contract, mode: 'resume' })
     this.log(`[Resume] ${data.contract}：复原已拆 ${n} 格、${(data.piles || []).length} 堆碎渣、${(data.charges || []).length} 包炸药`)
   }
@@ -1931,7 +1926,7 @@ export class MainGame {
     const declined = Contract.state === 'brief' && !this.popups.isOpen('brief')
     if (Contract.state === 'none' || Contract.state === 'done' || declined) {
       Contract.free()
-      this.hud.showToast(this.isMobile ? '自由拆：没有工期，随便拆。「暂停」→「合同板」随时接活' : '自由拆：没有工期，随便拆。按 C 打开合同板接活', WHITE, 2.4)
+      this.hud.showToast('自由拆，随便砸', WHITE, 2.4)
     }
   }
 
@@ -1959,7 +1954,7 @@ export class MainGame {
       }
       if (this.trainPendingT <= 0) {
         this.trainPendingT = 3.0
-        this.hud.showToast('正在干「' + Contract.def.name + '」——再点一次就放弃它，去新手训练', WARN, 3.0)
+        this.hud.showToast('再点一次去训练', WARN, 3.0)
         return
       }
     }
@@ -2304,7 +2299,7 @@ export class MainGame {
     }
     this.updateStuck(realDt, !modal && abs(mx) + abs(mz) > 0.5)
     if (this.player.landed > 0) {
-      this.hud.showToast(`从 ${this.player.landed.toFixed(1)} 米高摔下来，晕了一下`, WARN, 1.6)
+      this.hud.showToast('摔晕了！', WARN, 1.6)
       this.sfx('rubble_fall', { gain: 0.6 })
       this.player.landed = 0.0
     }
@@ -2316,7 +2311,7 @@ export class MainGame {
       if (curTool.mode === 'place') {
         input.loopOn = false
         if (this.onLoopOff) this.onLoopOff()
-        this.hud.showToast('贴炸药要一包一包对准贴，「连续」先关了', WHITE, 1.6)
+        this.hud.showToast('贴炸药时关连续', WHITE, 1.6)
       } else if (curTool.charge) {
         loopHeld = !(this.tools.isCharging() && this.tools.chargeLevel() >= 1)
       } else {
@@ -2492,10 +2487,10 @@ export class MainGame {
     if (tool && !modal && tool.mode === 'suck') {
       const vacRange = (tool.range ?? 10.0) * State.vacBoost(tool)[1] + (State.up.magnet || 0) * CFG.Player.magnetPerLevel
       if (State.bagFull() && !tool.autoCompress) {
-        aim.text = '渣土袋已满 · 先去粉碎机倒料'
+        aim.text = '袋满了，去粉碎机'
         aim.warn = true
       } else {
-        aim.text = (State.bagFull() && tool.autoCompress) ? '黑洞压缩折现中' : `按住远程吸渣 · 射程 ${vacRange.toFixed(0)} 米`
+        aim.text = (State.bagFull() && tool.autoCompress) ? '黑洞压缩折现中' : `按住吸渣·${vacRange.toFixed(0)}米`
         aim.ok = true
       }
     } else if (tool && !modal && tool.mode !== 'place') {
@@ -2514,16 +2509,16 @@ export class MainGame {
         const storeys = this.loadStoreys(w, r.x, r.y, r.z)
         const [loadMul, powerDrop] = this.loadPenalty(storeys, tool)
         if (w.protected) {
-          aim.text = '保留建筑 · 别碰坏！'
+          aim.text = '保留建筑，别碰坏'
           aim.warn = true
         } else if (tool.power < def.hardness) {
-          aim.text = `${def.name} · 太硬，需要「${this.hardestNeeded(matKey).name}」`
+          aim.text = `太硬，要${this.hardestNeeded(matKey).name}`
           aim.warn = true
         } else if (tool.power - powerDrop < def.hardness) {
-          aim.text = `底层承重 · 压着 ${floor(storeys + 0.5)} 层 · 「${tool.name}」砸不动，请从顶层拆或换重型机械`
+          aim.text = '底墙太硬，前往上层！'
           aim.warn = true
         } else if (storeys >= 1 && !tool.vehicle) {
-          aim.text = `承重 · 上面压着 ${floor(storeys + 0.5)} 层 · 伤害 ÷${(1 / loadMul).toFixed(1)}`
+          aim.text = `承重层，伤害÷${(1 / loadMul).toFixed(1)}`
           aim.ok = true
         } else {
           aim.ok = true
@@ -2551,12 +2546,24 @@ export class MainGame {
       H.setLabel(2, null)
     }
     const prot = this.site.protected[0]
-    if (prot) H.setLabel(3, prot.topCenter(), '保留建筑 · 别碰坏', WARN)
+    // 原版 2bf27d7（11c7e0b）：大地块里没有单栋场地的保留建筑时，标第一栋还没拆光的保留楼（不一定是最近那栋，同原版）
+    let protW: Wall | null = prot || null
+    if (!protW && this.levelInfo) {
+      for (const w of this.walls) if (w.protected && w.solid > 0) { protW = w; break }
+    }
+    if (protW) H.setLabel(3, protW.topCenter(), '保留建筑，别碰坏', WARN)
     else H.setLabel(3, null)
     const sdef = this.site.def
+    const lzones = this.levelInfo && this.levelInfo.level ? (this.levelInfo.level as any).zones as any[] | undefined : undefined
     if (sdef && sdef.zone && Contract.toppled === undefined && Collapse.toppleCount() === 0) {
       const z = sdef.zone
       H.setLabel(5, v((z.x0 + z.x1) * 0.5, 0.6, (z.z0 + z.z1) * 0.5), '倒向区域', GOLD)
+    } else if (lzones && lzones.length > 0 && Contract.working() && Contract.special() === 'topple' && Contract.toppled === undefined) {
+      // 原版 2bf27d7：大地块定向倒塌单倒之前，第一个落区中心也标「倒向区域」
+      const z = lzones[0]
+      const zx = z[0] === 'rect' ? LEVEL_OX + z[1] + z[3] * 0.5 : LEVEL_OX + z[1]
+      const zz = z[0] === 'rect' ? LEVEL_OZ + z[2] + z[4] * 0.5 : LEVEL_OZ + z[2]
+      H.setLabel(5, v(zx, 0.6, zz), '倒向区域', GOLD)
     } else if (sdef && sdef.charges && this.blast.count() === 0 && !this.blasted && main && main.progress() < 0.3 && Contract.special() !== 'training') {
       const c = sdef.charges[0]
       H.setLabel(5, v(c.x, 1.9, c.z), '炸药贴在柱子红叉处', WARN)
@@ -2608,7 +2615,7 @@ export class MainGame {
     this.ui.shop.rev++
     this.ui.boardRev++
     this.sfx('coin_ding')
-    this.hud.showToast(`测试：${CONTRACT_ORDER.length} 份合同全部解锁；这一局工具全给、资金 100 万（换单清零）`, GOOD, 2.4)
+    this.hud.showToast('测试：全部解锁', GOOD, 2.4)
   }
 
   /** 设置里「清空存档重来」≈ Settings onReset */
@@ -2636,7 +2643,7 @@ export class MainGame {
     if (!info) return
     this.player.teleport(info.start.x, info.start.z, 0)
     this.player.yaw = 0; this.player.pitch = 0
-    this.hud.showToast(`关卡样机 #${this.debugLevelNo} ${info.level.name}（${info.list.length} 栋）· 再点一次看下一单`, GOLD, 4.0)
+    this.hud.showToast(`关卡样机#${this.debugLevelNo}`, GOLD, 4.0)
   }
 
   /**

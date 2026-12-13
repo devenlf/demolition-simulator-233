@@ -90,7 +90,7 @@ async function fresh(opts = {}) {
   assert.deepEqual(v.popups, [])
   T.run(g2, 1.0)
   assert.ok(Contract.timeLeft < snap.time, '接着计时')
-  assert.ok(g2.hud.log.some(t => t.text.startsWith('接着上次的活继续')))
+  assert.ok(g2.hud.log.some(t => t.text.startsWith('接着干，剩')))   // 原版 bbb1d77
   console.log('  中途存档读回 ✓')
 }
 

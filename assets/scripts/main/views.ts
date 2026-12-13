@@ -234,7 +234,8 @@ export interface SpecialScene {
 }
 
 /**
- * 合同条上的特殊验收说明 [文字, 绿 / 橙] ≈ main.lua 第 1801 行 specialStatus（没有特殊条件返回 [undefined, true]）。
+ * 合同条上的特殊验收说明 [文字, 绿 / 橙] ≈ main.lua specialStatus（没有特殊条件返回 [undefined, true]）。
+ * 文案照原版 bbb1d77（≤10 字）：分段起爆不再写规定顺序和各组包数；保留建筑受损时整句换成「保留建筑受损N格」
  */
 export function contractSpecial(s: SpecialScene = {}): [string | undefined, boolean] {
   const sp = Contract.special()
@@ -242,50 +243,45 @@ export function contractSpecial(s: SpecialScene = {}): [string | undefined, bool
   if (!def) return [undefined, true]
   const dmg = Contract.protectedDamage
   if (sp === 'precision') {
-    const who = def.level ? '保留建筑' : '隔壁居民楼'
-    if (dmg === 0) return [who + '：完好（零损伤才拿满星）', true]
-    return [`${who}受损 ${dmg} 格 · 扣 ${formatNum(dmg * (def.penalty || 0))} 金币`, false]
+    const who = def.level ? '保留建筑' : '隔壁楼'
+    if (dmg === 0) return [who + '完好', true]
+    return [`${who}受损${dmg}格`, false]
   } else if (sp === 'topple' && def.level) {
     const t = Contract.toppled
     let str: string
     if (t === undefined) {
       const all = s.toppleAll || 0
-      str = all > 0 ? `在倒…… 落进黄区 ${Math.floor(((s.toppleIn || 0) * 100) / all + 0.5)}%` : '砍断支撑，让它倒进黄色落区'
+      str = all > 0 ? `在倒，落区${Math.floor(((s.toppleIn || 0) * 100) / all + 0.5)}%` : '砍断支撑，倒进落区'
     } else if (t === 'zone') {
-      str = '倒进黄色落区【达成】'
+      str = '倒进落区【达成】'
     } else {
       str = '倒偏了【未达】'
     }
-    if (dmg > 0) str += ` · 保留建筑受损 ${dmg} 格`
+    if (dmg > 0) str = `保留建筑受损${dmg}格`
     return [str, (t === undefined || t === 'zone') && dmg === 0]
   } else if (sp === 'bridge') {
-    return ['连廊靠两边楼撑着：先剪断连廊，再分别拆楼', true]
+    return ['先剪断连廊再拆楼', true]
   } else if (sp === 'sequence') {
-    const order = s.seqOrder ? s.seqOrder : '按规定顺序'
-    if (Contract.seqWrong) return ['起爆顺序错了（少一星，不算违约）· 规定：' + order, false]
-    const cnt = s.groupCounts || {}
-    const parts: string[] = []
-    for (let g = 1; g <= (s.maxGroup || 0); g++) if (cnt[g]) parts.push(`${g}组${cnt[g]}包`)
-    const now = parts.length > 0 ? ' · ' + parts.join(' ') : ''
-    return [`分段起爆：${order} · 一组炸一段 · 正在贴第 ${s.group ?? 1} 组${now}`, true]
+    if (Contract.seqWrong) return ['起爆顺序错了', false]
+    return [`分段起爆·贴第${s.group ?? 1}组`, true]
   } else if (sp === 'topple') {
     const t = Contract.toppled
     let str: string
-    if (t === undefined) str = (s.toppleCount || 0) > 0 ? '水塔正在倒……' : '砸断朝马路一侧的支架 → 倒进黄色区域'
-    else if (t === 'zone') str = '水塔倒进黄色区域【达成】'
+    if (t === undefined) str = (s.toppleCount || 0) > 0 ? '水塔正在倒……' : '砸断朝路一侧支架'
+    else if (t === 'zone') str = '倒进落区【达成】'
     else if (t === 'miss') str = '水塔倒偏了【未达】'
-    else str = '水塔原地塌了【未达】'
-    if (dmg > 0) str += ` · 保留建筑受损 ${dmg} 格`
+    else str = '原地塌了【未达】'
+    if (dmg > 0) str = `保留建筑受损${dmg}格`
     return [str, (t === undefined || t === 'zone') && dmg === 0]
   } else if (sp === 'blast') {
     const count = s.blastCount || 0
-    if (s.blasted && count === 0) return ['已起爆【达成】· 把碎渣送进粉碎机再收工', true]
-    if (s.blastArmed) return [`起爆倒计时 ${Math.max(0, s.blastFuse || 0).toFixed(1)} 秒——快退开！`, false]
+    if (s.blasted && count === 0) return ['已起爆【达成】', true]
+    if (s.blastArmed) return [`起爆倒计时${Math.max(0, s.blastFuse || 0).toFixed(1)}秒`, false]
     if (count > 0) {
       const max = s.maxCharges ?? (toolDef('dynamite')?.maxCharges as number | undefined) ?? 0
-      return [`炸药 ${count}/${max} · ${s.mobile ? '点「引爆」' : '按 F 引爆'}`, true]
+      return [`已贴${count}/${max}包`, true]
     }
-    return [def.level ? '已配发爆破许可：点底部「炸药」贴主楼一楼柱子' : '已配发爆破许可：点底部「炸药」贴一楼红叉处', true]
+    return [def.level ? '点「炸药」贴柱子' : '点「炸药」贴红叉', true]
   }
   return [undefined, true]
 }
@@ -319,16 +315,14 @@ export interface HintScene {
   modal?: boolean
 }
 
-/** 底部提示条（HudView.hint）≈ main.lua 第 2736–2749 行；没有返回 undefined */
+/** 底部提示条（HudView.hint）≈ main.lua 底部提示；没有返回 undefined。文案照原版 bbb1d77（≤10 字） */
 export function hudHint(s: HintScene = {}): string | undefined {
-  if (State.bagFull()) return '渣土袋满了 → 去场地左边的粉碎机（黄线处）倒料'
+  if (State.bagFull()) return '袋满了，去粉碎机'
   if (s.inRange && State.bag.count > 0) return '倒料中…'
   if (s.stunned) return '眼冒金星……'
   if (Flow.firstHintActive()) return Flow.FIRST_HINT
-  if (s.blastArmed) return '起爆倒计时！离炸点远一点'
-  if (Contract.state === 'free' && !s.modal) {
-    return s.mobile ? '自由拆 · 「暂停」→「合同板」接新活' : '自由拆 · C 合同板接新活 · B 工具棚'
-  }
+  if (s.blastArmed) return '快离炸点远点！'
+  if (Contract.state === 'free' && !s.modal) return '自由拆，随便砸'
   return undefined
 }
 

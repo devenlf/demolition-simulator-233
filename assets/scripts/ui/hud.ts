@@ -64,6 +64,8 @@ export class HudLayer {
   private readonly upgradeDot: HTMLSpanElement
   readonly unstuckTile: HTMLDivElement
   readonly pauseTile: HTMLDivElement
+  /** 自由拆（收工后「继续自由拆」）时多一个「首页」（原版 bbb1d77，id hud_home）：一键回首页 */
+  readonly homeTile: HTMLDivElement
   private readonly offerBtn: HTMLDivElement
   private readonly offerIcon: HTMLImageElement
   private readonly offerGlyph: HTMLSpanElement
@@ -184,6 +186,13 @@ export class HudLayer {
     tintIcon('ui_unstuck', 24, C.text, this.unstuckTile)
     span('tile-t', this.unstuckTile, '脱困')
     onTap(this.unstuckTile, () => this.cb.onUnstuck())
+
+    this.homeTile = div('tile bv bvs', trRow)
+    this.homeTile.id = 'hud_home'
+    glyph('home', 24, C.text, this.homeTile)
+    span('tile-t', this.homeTile, '首页')
+    onTap(this.homeTile, () => { if (this.cb.onFreeHome) this.cb.onFreeHome() })
+    show(this.homeTile, false)
 
     this.pauseTile = div('tile bv bvs', trRow)
     glyph('pause', 24, C.text, this.pauseTile)
@@ -401,6 +410,7 @@ export class HudLayer {
 
     // ---- 右上
     show(this.upgradeTile, !v.hideUpgrade)
+    show(this.homeTile, !!v.freeHome)
     show(this.upgradeDot, v.upgradeDot)
     if (v.unstuckFlash) this.flashT += dt
     else this.flashT = 0

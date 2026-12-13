@@ -270,7 +270,7 @@ export function tintIcon(name: string, size: number, col: string, parent?: HTMLE
 const SVG_NS = 'http://www.w3.org/2000/svg'
 
 /** 原版 Theme.Glyph：close / pause / tv / play / crate / lock（自绘 SVG） */
-export function glyph(kind: 'close' | 'pause' | 'tv' | 'play' | 'crate' | 'lock', size: number, col: string, parent?: HTMLElement | null, bg = C.panelDark): HTMLSpanElement {
+export function glyph(kind: 'close' | 'pause' | 'tv' | 'play' | 'crate' | 'lock' | 'home', size: number, col: string, parent?: HTMLElement | null, bg = C.panelDark): HTMLSpanElement {
   const s = span('glyph', parent)
   s.style.width = size + 'px'
   s.style.height = size + 'px'
@@ -300,6 +300,12 @@ export function glyph(kind: 'close' | 'pause' | 'tv' | 'play' | 'crate' | 'lock'
       `<rect x="${x0}" y="${y0}" width="${w}" height="${h}" rx="${r * 0.12}" fill="${col}"/>` +
       `<rect x="${x0}" y="${y0 + h * 0.34}" width="${w}" height="${Math.max(3, r * 0.1)}" fill="${bg}"/>` +
       `<rect x="${c - r * 0.16}" y="${y0 + h * 0.26}" width="${r * 0.32}" height="${r * 0.3}" fill="${bg}"/>`
+  } else if (kind === 'home') {
+    // 小房子（原版 bbb1d77 Theme GlyphIcon "home"）：屋顶三角 + 方形墙身 + 门洞
+    const wb = r * 1.35
+    body = `<path d="M${c - r * 1.05} ${c - r * 0.05}L${c} ${c - r}L${c + r * 1.05} ${c - r * 0.05}" fill="none" stroke="${col}" stroke-width="${Math.max(2 * 100 / size, r * 0.26)}" stroke-linecap="round" stroke-linejoin="round"/>` +
+      `<rect x="${c - wb * 0.5}" y="${c - r * 0.15}" width="${wb}" height="${r * 1.1}" rx="1.5" fill="none" stroke="${col}" stroke-width="${Math.max(1.6 * 100 / size, r * 0.2)}"/>` +
+      `<rect x="${c - r * 0.22}" y="${c + r * 0.38}" width="${r * 0.44}" height="${r * 0.57}" rx="1" fill="${col}"/>`
   } else if (kind === 'lock') {
     const w = r * 1.5, h = r * 1.1
     body = `<path d="M${c - r * 0.48} ${c - h * 0.15}A${r * 0.48} ${r * 0.48} 0 0 1 ${c + r * 0.48} ${c - h * 0.15}" fill="none" stroke="${col}" stroke-width="${Math.max(3, r * 0.2)}"/>` +

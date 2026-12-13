@@ -109,7 +109,7 @@ function topUp(need: number) {
   State.coins = need
   T.subsidy += add
   hooks.pulseCoins()
-  hooks.toast(`训练场补贴 +${formatNum(add)} 金币`, 'gold', 1.6)
+  hooks.toast(`补贴+${formatNum(add)}`, 'gold', 1.6)   // 原版 bbb1d77（≤10 字）
 }
 
 const price = (id: string) => Run.toolPrice(id) ?? 0

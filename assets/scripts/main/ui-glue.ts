@@ -12,6 +12,7 @@ import { Crates } from '../game/crates'
 import { Training } from '../game/training'
 import { Flow } from '../game/flow'
 import { Achieve } from '../game/achieve'
+import { Contract } from '../game/contract'
 import { Buffs } from '../game/buffs'
 import type { MainGame } from './game'
 import { Prefs, applySetting } from './prefs'
@@ -107,8 +108,11 @@ export class UiGlue {
     h.charge = g.tools.chargeLevel()
     h.combo = g.combo
     h.hint = V.hudHint(g.hintScene())
+    g.hud.checkTip('aim', h.aimText, true)   // ≈ Hud.CheckTip（原版 bbb1d77：准星 / 底部 / 合同条特殊条件超 10 字打 [LongTip]）
+    g.hud.checkTip('hint', h.hint, true)
     h.tools = V.toolbarView(curId)
     h.upgradeDot = V.upgradeDot()
+    h.freeHome = Contract.state === 'free'   // 原版 bbb1d77：自由拆右上「首页」
     h.unstuckFlash = g.hud.isUnstuckFlashing()
     h.group = g.ui.group
     // 右上「待领」（≈ Hud.SetPending(list)）：第一条最快过期
@@ -116,6 +120,7 @@ export class UiGlue {
     h.offer = pd && pd.length > 0 ? { count: pd.length, key: pd[0].key, name: pd[0].name, remain: pd[0].remain, icon: pd[0].icon } : null
     h.buffs = V.buffsView()
     h.contract = V.contractBarView(g.specialScene())
+    if (h.contract) g.hud.checkTip('special', h.contract.special, true)
     h.contractMini = Prefs.hudMini
     h.ult = cur && cur.id === 'ad_plasma' ? { cd: g.ultCd } : null
     h.banner = g.ui.banner ? { kind: g.ui.banner.kind, text: g.ui.banner.text, remain: g.ui.banner.remain ?? null, total: g.ui.banner.total ?? null } : null
@@ -247,6 +252,7 @@ export class UiGlue {
       onUnstuck: () => { g.unstuck() },
       onPause: () => g.openPause(),
       onGroup: () => g.cycleGroup(),
+      onFreeHome: () => g.openHome(),   // ≈ onFreeHome = V2.Home.Open（自由拆没有中途存档可存）
       onOffer: () => Crates.openPending(),
       onPendWatch: key => go(Crates.watchPending(key)),
       onPendDrop: key => Crates.dropPending(key),
@@ -357,7 +363,7 @@ export class UiGlue {
       },
       onTryPad: () => {
         if (this.opts.onTryPad) this.opts.onTryPad()
-        g.hud.showToast('已切成手机按键：鼠标左键当手指（一次只能按一个）', 'white', 2.4)
+        g.hud.showToast('已切成手机按键', 'white', 2.4)
       },
       onReset: () => { g.popups.close('settings'); go(g.resetProgress()) },
       onDevUnlockAll: () => g.unlockAllForTest(),
@@ -423,7 +429,7 @@ export class UiGlue {
           go(this.opts.iapBuy().then(r => {
             this.iapState.busy = false
             this.iapState.message = r.message
-            if (r.ok) g.hud.showToast('永久免广告卡已开通：金色军火箱、开箱加倍直接领', 'good', 2.6)
+            if (r.ok) g.hud.showToast('免广告卡已开通', 'good', 2.6)   // 局内提示 ≤10 字（原版 bbb1d77 规则）
           }, () => { this.iapState.busy = false }))
         },
       } as any),

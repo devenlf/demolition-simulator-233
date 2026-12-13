@@ -33,6 +33,11 @@ export class HudState {
   private labelOut: WorldLabelView[] = []
   /** 最近的提示（测试 / 调试读） */
   readonly log: { text: string; kind: string; t: number }[] = []
+  /** 局内提示最多几个字（原版 bbb1d77 Hud.TIP_MAX）；超了记进 longTips 并回调 onLongTip（主循环打日志 [LongTip]） */
+  static TIP_MAX = 10
+  readonly longTips: string[] = []
+  onLongTip: ((msg: string) => void) | null = null
+  private lastTip: Record<string, string> = {}
   clock = 0
 
   constructor() {
@@ -42,8 +47,28 @@ export class HudState {
     for (let i = 0; i < 7; i++) this.labels.push({ pos: null, text: '', color: 'white' })
   }
 
+  /**
+   * ≈ Hud.CheckTip(kind, text)：局内提示（提示条 / 醒目提示条 / 准星 / 底部 / 合同条特殊条件）超过 10 个字就记一笔 [LongTip]。
+   * changedOnly = 每帧都会给的那几种（准星 / 底部 / 合同条）只在字变了时查（原版在 changed() 里查）
+   */
+  checkTip(kind: string, text: string | null | undefined, changedOnly = false) {
+    if (typeof text !== 'string' || text === '') return
+    if (changedOnly) {
+      if (this.lastTip[kind] === text) return
+      this.lastTip[kind] = text
+    }
+    const n = Array.from(text).length
+    if (n > HudState.TIP_MAX) {
+      const msg = `[LongTip] ${kind} ${n}字：${text}`
+      this.longTips.push(msg)
+      if (this.longTips.length > 100) this.longTips.splice(0, this.longTips.length - 100)
+      if (this.onLongTip) this.onLongTip(msg)
+    }
+  }
+
   /** ≈ Hud.Toast(text, color, dur)：默认 1.8 秒 */
   showToast(text: string, kind: ToastKind | UiColor = 'white', dur = 1.8) {
+    this.checkTip('toast', text)
     this.toastSeq++
     this.toast = { seq: this.toastSeq, text, color: kind, dur }
     this.log.push({ text, kind, t: this.clock })
@@ -55,6 +80,7 @@ export class HudState {
     this.noticeSeq++
     this.notice = { seq: this.noticeSeq, text: text || '', dur: text ? dur : 0 }
     if (text) {
+      this.checkTip('notice', text)
       this.log.push({ text, kind: 'notice', t: this.clock })
       if (this.log.length > 200) this.log.splice(0, this.log.length - 200)
     }

@@ -128,6 +128,8 @@ export interface HudView {
   upgradeDot: boolean
   /** 隐藏右上「升级」（原版一直有；预留） */
   hideUpgrade?: boolean
+  /** 自由拆（收工后「继续自由拆」）：右上多一个「首页」（原版 bbb1d77 Hud info.freeMode），点了回调 onFreeHome */
+  freeHome?: boolean
   /** 右上「脱困」闪烁（Hud.FlashUnstuck 的剩余秒数 > 0 时为 true；界面自己 4Hz 闪） */
   unstuckFlash: boolean
   /** 右上「编组」（拿炸药时出现）：文字如「编组 1」；null 收起（Hud.SetGroupTile） */
@@ -890,6 +892,8 @@ export interface UiCallbacks {
   onPause(): void
   /** 右上「编组」 */
   onGroup(): void
+  /** 自由拆右上「首页」：直接回首页（自由拆没有中途存档可存） */
+  onFreeHome?(): void
   /** 右上「待领」：只有金色箱一条 → 领取弹窗，否则待领列表（Crates.OpenPending） */
   onOffer(): void
   /** 待领列表：看视频领取 / 放弃（key = gold / b<seq>） */

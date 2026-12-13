@@ -137,7 +137,7 @@ async function sequenceRun(order) {
   T.run(g, State.toolDef('dynamite').fuse + 3)
   assert.equal(g.blast.count(), 0, '全炸了')
   assert.equal(g.blasted, true)
-  assert.ok(g.hud.log.some(x => x.text.includes('秒后起爆')))
+  assert.ok(g.hud.log.some(x => x.text.includes('秒起爆')))   // 原版 bbb1d77：「顺序对了！N秒起爆」
   return Contract.seqWrong
 }
 assert.equal(await sequenceRun([0, 1, 2]), false, '顺序对：不扣星')
@@ -161,7 +161,7 @@ console.log('  分段起爆 ✓')
   }
   assert.equal(g.blast.count(), marks.length, '每个红叉贴一包')
   let v = view()
-  assert.match(v.hud.contract.special, /炸药 \d+\//)
+  assert.match(v.hud.contract.special, /已贴\d+\//)   // 原版 bbb1d77「已贴N/M包」
   const solid0 = g.site.main.solid
   g.player.teleport(0, -12, 0)
   T.run(g, 0.1, inp => { inp.keys.add('f') })
