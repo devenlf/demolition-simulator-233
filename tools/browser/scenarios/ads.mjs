@@ -34,7 +34,8 @@ export default async function (t) {
     for (const [k, v] of brief.canShow) assert.equal(v, false, `不支持时 ${k} 不出`)
     const txt = await t.visibleText(AD_TEXT)
     assert.deepEqual(txt, [], `合同书上不该有广告字样：${txt.join(' / ')}`)
-    ok('不支持激励视频：7 个点位全不出，合同书无「开工补给」按钮、无广告字样')
+    assert.equal(brief.canShow.length, 9, '9 个点位（原版 7dfc5a9 加了一键满级 upgrade_max、看视频拿工具 tool_free）')
+    ok('不支持激励视频：9 个点位全不出，合同书无「开工补给」按钮、无广告字样')
     // 开工后：金色箱捡起来直接发替代奖励（不弹领取、不提广告），气泡也不写「看视频领」
     await t.cb('onBriefBegin')
     await t.wait(1200)
@@ -50,7 +51,7 @@ export default async function (t) {
     await t.shot('gold-none')
     assert.equal(gold.bubble, '金色军火箱')
     assert.ok(!gold.popups.includes('crateOffer'), '不弹领取武器弹窗')
-    assert.ok(gold.toasts.some(s => s.startsWith('金色军火箱：')) && !gold.toasts.some(s => AD_TEXT.test(s)), `替代奖励提示不提广告：${gold.toasts.join(' / ')}`)
+    assert.ok(gold.toasts.some(s => s.startsWith('改发力量增幅')) && !gold.toasts.some(s => AD_TEXT.test(s)), `替代奖励提示不提广告：${gold.toasts.join(' / ')}`)
     ok(`金色箱：气泡「${gold.bubble}」，捡起直接发替代奖励「${gold.toasts[gold.toasts.length - 1]}」`)
     const hud = await t.visibleText(AD_TEXT)
     assert.deepEqual(hud, [], `局内不该有广告字样：${hud.join(' / ')}`)

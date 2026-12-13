@@ -663,6 +663,9 @@ export function shopView(mode: 'shop' | 'catalog', openSeq: number, rev: number,
     t.levelCost = levelCost ?? null
     t.price = price ?? null
     t.freeLevel = ownLv && AdOffers.canFreeUpgrade('weapon', id) ? { remain: freeRemain, total: freeTotal } : null
+    // 看视频直接拥有（原版 7dfc5a9：本段没拥有的里破坏力最低那件）
+    t.freeTool = !own && AdOffers.canFreeTool(id)
+      ? { remain: AdService.remainingThisContract('tool_free') ?? null, total: PLACEMENTS.tool_free.perContract ?? null } : null
     tools.push(t)
     // 页签红点（第 628–635 行）：没有的买得起，或拥有的升级买得起
     if (!own && price !== undefined && price > 0 && coins >= price) dotTools = true
@@ -674,7 +677,7 @@ export function shopView(mode: 'shop' | 'catalog', openSeq: number, rev: number,
     if (cost !== undefined && coins >= cost) dotUp = true
     return {
       id: u.id, name: u.name, desc: u.desc, level: State.up[u.id] || 0, max: u.max, cost: cost ?? null,
-      free: AdOffers.canFreeUpgrade('upgrade', u.id),
+      free: AdOffers.canUpgradeMax(u.id),   // 原版 7dfc5a9：通用升级页每项「一键满级」（upgrade_max，不限次数）
     }
   })
   return {
@@ -887,8 +890,8 @@ export function recordsView(openSeq: number, rev: number, tab: 'records' | 'titl
  */
 export function shortView(info: NonNullable<ReturnType<typeof Flow.shortInfo>>): ShortView {
   return {
-    tool: info.id, name: info.name, price: info.price, have: info.have, gap: info.gap,
-    ad: info.canAd ? { remain: info.adRemain ?? null, total: info.adTotal ?? null } : null,
+    tool: info.id, name: info.name, price: info.price, have: info.have, gap: info.gap, affordable: info.affordable,
+    ad: info.adMode ? { mode: info.adMode, remain: info.adRemain ?? null, total: info.adTotal ?? null, note: info.adNote } : null,
   }
 }
 

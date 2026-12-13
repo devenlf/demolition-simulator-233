@@ -267,8 +267,8 @@ export class Boot extends Component {
   }
 
   onDestroy() {
-    // ≈ Stop()：存中途存档和进度
-    if (this.game) this.game.onHide()
+    // ≈ Stop()：存中途存档和进度（页面要关了：看视频时也马上存）
+    if (this.game) this.game.onHide(true)
   }
 
   // ================================================================== 233 版：低内存与出错兜底（迁移验收 P4）
@@ -353,7 +353,7 @@ export class Boot extends Component {
     const k = kind ?? classifyFailure(err)
     const stage = fatalStage()
     console.error(`[fatal] ${k}-${stage}`, err)
-    if (k === 'gl_lost' && this.game) { try { this.game.onHide() } catch { /* 存不了就算了 */ } }
+    if (k === 'gl_lost' && this.game) { try { this.game.onHide(true) } catch { /* 存不了就算了 */ } }
     try {
       if (this.platform) this.platform.fatal(k)
       else trackFatal(k)

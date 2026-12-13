@@ -454,9 +454,31 @@ export interface AdBtn extends Btn {
   setCount(remain?: number | null, total?: number | null): void
   /** 买了免广告卡：不画电视 */
   setAdFree(b: boolean): void
+  /** 「视频加载中…」状态（原版 7dfc5a9 Theme.AdButton SetLoading：字换掉、底色更暗，请求结束自动恢复） */
+  setLoading(on: boolean): void
 }
 
-/** 广告按钮：电视图标 + 文案 + 剩余次数角标 */
+/**
+ * 广告按钮共用（原版 7dfc5a9 Theme.AdBusy / OnAdBusyTap / TickAdButtons）：busy() = 有激励视频请求在进行（DomUi 接到主循环的
+ * AdService.isBusy，经 UiCallbacks.onAdBusyQuery）；busyTap() = 加载中再点时的提示
+ */
+const adShared = {
+  busy: (): boolean => false,
+  busyTap: null as null | (() => void),
+  loading: new Set<AdBtn>(),
+}
+export function setAdBusyHooks(busy: () => boolean, busyTap: (() => void) | null) {
+  adShared.busy = busy
+  adShared.busyTap = busyTap
+}
+/** 每帧：请求结束了（看完 / 失败 / 超时 / 免广告卡），「视频加载中…」的按钮恢复原样 */
+export function tickAdButtons() {
+  if (adShared.loading.size === 0) return
+  if (adShared.busy()) return
+  for (const b of Array.from(adShared.loading)) b.setLoading(false)
+}
+
+/** 广告按钮：电视图标 + 文案 + 剩余次数角标；按下有反馈（变暗、缩一点），点了以后请求还在进行就变「视频加载中…」 */
 export function adButton(text: string, size: BtnSize, onClick: () => void, parent?: HTMLElement | null, extra = ''): AdBtn {
   const root = div(`btn bv k-ad s-${size} adbtn ${extra}`, parent)
   const h = size === 'lg' ? 56 : size === 'sm' ? 40 : 48
@@ -464,10 +486,10 @@ export function adButton(text: string, size: BtnSize, onClick: () => void, paren
   const label = span('btn-t', root, text)
   const count = span('adcount', root)
   show(count, false)
-  onTap(root, onClick)
-  return {
+  let curText = text, loading = false
+  const api: AdBtn = {
     root, label, count, tv,
-    setText(t: string) { setText(label, t) },
+    setText(t: string) { curText = t; if (!loading) setText(label, t) },
     setKind() {},
     setDisabled(b: boolean) { cls(root, 'dis', b) },
     setVisible(b: boolean) { show(root, b) },
@@ -477,7 +499,26 @@ export function adButton(text: string, size: BtnSize, onClick: () => void, paren
       show(count, true)
     },
     setAdFree(b: boolean) { show(tv, !b) },
+    setLoading(on: boolean) {
+      if (loading === on) return
+      loading = on
+      setText(label, on ? '视频加载中…' : curText)
+      cls(root, 'loading', on)
+      if (on) adShared.loading.add(api)
+      else adShared.loading.delete(api)
+    },
   }
+  onTap(root, () => {
+    if (loading || adShared.busy()) {
+      // 视频正在加载：再点给一句话，不再没反应
+      if (adShared.busyTap) adShared.busyTap()
+      return
+    }
+    onClick()
+    // 宿主受理了、视频还没出来：按钮变「视频加载中…」，请求结束自动恢复（tickAdButtons）
+    if (adShared.busy()) api.setLoading(true)
+  })
+  return api
 }
 
 // ---------------------------------------------------------------------------- 页签（Theme.Tabs）

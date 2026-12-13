@@ -482,6 +482,8 @@ export interface ShopToolView {
   price?: number | null
   /** 能看视频免费升一级（广告 free_upgrade）：剩余 / 总次数 */
   freeLevel?: { remain?: number | null; total?: number | null } | null
+  /** 能「看视频直接拥有」（广告 tool_free，原版 7dfc5a9：本段没拥有的工具里破坏力最低那件）：剩余 / 总次数 */
+  freeTool?: { remain?: number | null; total?: number | null } | null
   // ---- 首页工具图鉴
   /** 这段的入门工具（开工在手） */
   entry?: boolean
@@ -497,7 +499,7 @@ export interface ShopUpgradeView {
   max: number
   /** 下一级价格；null = 已满级 */
   cost: number | null
-  /** 能看视频免费升这一项 */
+  /** 能「一键满级」（广告 upgrade_max，原版 7dfc5a9：看视频直接升到最高级，不限次数；原来是 free_upgrade 免费升一级） */
   free?: boolean
 }
 
@@ -662,8 +664,13 @@ export interface ShortView {
   price: number
   have: number
   gap: number
-  /** 差额 ≤ 20% 且能看广告：「看广告补齐差价，直接拥有」；null 不出 */
-  ad?: { remain?: number | null; total?: number | null } | null
+  /**
+   * 广告按钮：mode = free「看视频直接拥有」（原版 7dfc5a9 tool_free）/ gap「看广告补齐差价，直接拥有」（差额 ≤ 20%）；
+   * note 是按钮下面那行说明；null 不出
+   */
+  ad?: { mode?: 'free' | 'gap'; remain?: number | null; total?: number | null; note?: string } | null
+  /** 钱够（只在能看视频直接拥有时会因为钱够还弹）：标题「获取工具」、不显示「还差」、底部按钮「花 X 买下」 */
+  affordable?: boolean
 }
 
 // ============================================================================ 成就（AchievePanel.lua）
@@ -945,8 +952,12 @@ export interface UiCallbacks {
   onShopFreeLevel(id: string): void
   /** 通用升级「升级 X」 */
   onShopUpgrade(id: string): void
-  /** 通用升级「免费升级」（广告） */
+  /** 通用升级「一键满级」（广告 upgrade_max，原版 7dfc5a9；原来是「免费升级」free_upgrade） */
   onShopFreeUpgrade(id: string): void
+  /** 详情里「看视频直接拥有」（广告 tool_free，原版 7dfc5a9） */
+  onShopFreeTool?(id: string): void
+  /** 工具棚里某个广告按钮露出来了（free_upgrade / upgrade_max / tool_free；主循环每次打开工具棚每种记一次 ad_offer） */
+  onShopAdShown?(placement: string): void
 
   // ---- 合同板
   /** 点卡片（只有解锁的才回调）：打开合同书 */
@@ -979,8 +990,14 @@ export interface UiCallbacks {
   onCrateLater(): void
   onCrateDecline(): void
 
-  // ---- 金币不够
+  // ---- 金币不够 / 获取工具
   onShortAd(): void
+  /** 底部按钮：钱够 →「花 X 买下」（和工具栏点一下一样），不够 →「知道了」关掉（原版 7dfc5a9 ShortPanel.Ok） */
+  onShortOk?(): void
+  /** 广告按钮（加载中）再点：提示「视频正在加载…」（原版 7dfc5a9 Theme.OnAdBusyTap） */
+  onAdBusyTap?(): void
+  /** 有没有激励视频请求在进行（原版 Theme.AdBusy = AdService.IsBusy；广告按钮点完马上问，变「视频加载中…」） */
+  onAdBusyQuery?(): boolean
 
   // ---- 成绩 + 称号墙
   /** 佩戴 / 取消佩戴（null） */

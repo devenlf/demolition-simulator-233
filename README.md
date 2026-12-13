@@ -48,7 +48,7 @@ node tools/acceptance/preview233.mjs       # 预览页里跑 10 个参考机型�
 | 脚本 | 验收项 | 内容 |
 |---|---|---|
 | `scenarios/ads.mjs` | D1 | 看完发奖、连点只拉起一次、播放中静音、关闭 / 跳过 / 失败不发奖不扣次数、1.5 秒宽限、同时只放一个 |
-| `scenarios/ads.mjs --ad none` | D1 | 不支持激励视频：7 个点位和「看视频」字样全不出，金色箱直接给替代奖励 |
+| `scenarios/ads.mjs --ad none` | D1 | 不支持激励视频：9 个点位和「看视频」字样全不出，金色箱直接给替代奖励 |
 | `scenarios/persist.mjs` | A3 | 切后台马上存中途存档 → 后台被杀 → 重开「继续施工」进度一致 |
 | `scenarios/fatal.mjs` | E4 | 单帧出错只记日志；持续出错 / WebGL 丢失 / 启动内存不够弹「重新加载」、上报、能恢复 |
 | `scenarios/analytics.mjs` | D4 D5 A4 | 百度上报齐全且无隐私字段；0 外网请求；界面无 TapTap 专有内容 |
@@ -65,7 +65,7 @@ node tools/acceptance/preview233.mjs       # 预览页里跑 10 个参考机型�
 | 改动 | 原因 | 位置 |
 |---|---|---|
 | 排行榜 → 本机「成绩 + 称号墙」（最高合同、每单最快 / 最赚、通关次数、最近战绩，称号按成绩解锁；首页「成绩」有新称号红点） | 233 没有排行榜接口（用户 2026-12-11 定） | `game/records.ts`、`ui/records.ts` |
-| 激励视频 7 个点位走 233 `MetaH5Ad`：只认 `code 0 + adType 1 + status 4`，关闭 / 跳过后 1.5 秒宽限，播放后最长等 10 分钟，同时一个，播放时静音；原版 45 秒超时放宽到 11 分钟 | 233 平台规则（`.233-agent/skills/iaa/SKILL.md`） | `Ads.ts`、`PlatformGlue.ts`、`Boot.ts`（`AdService.timeoutSec`） |
+| 激励视频 9 个点位（原版 7dfc5a9 加了一键满级、看视频拿工具）走 233 `MetaH5Ad`：只认 `code 0 + adType 1 + status 4`，关闭 / 跳过后 1.5 秒宽限，播放后最长等 10 分钟，同时一个，播放时静音；原版 45 秒超时放宽到 11 分钟 | 233 平台规则（`.233-agent/skills/iaa/SKILL.md`） | `Ads.ts`、`PlatformGlue.ts`、`Boot.ts`（`AdService.timeoutSec`） |
 | 不支持激励视频（不在 233 里、旧 App、SDK 没加载上）时，所有看视频按钮和引导文案都隐藏，金色箱直接给替代奖励 | 迁移验收 P3 / D1 | `game/ads.ts`（`adsSupported`、`adWording`）、`game/crates.ts` 等 |
 | ¥4.9 永久免广告卡（`ad_free_permanent`），只管金色军火箱和开箱加倍；appKey / cpId 没填时入口不出、不加载内购 SDK | 用户 2026-12-11 定 | `Iap.ts`、`game/ads.ts`、`ui/panels.ts`（IapPanel） |
 | 埋点上报端从 `sdk:LogEvent` 换成百度统计（时机照原版；另补加载里程碑、接单 / 放弃 / 超时、前后台、出错兜底）；不传账号、订单、存档、报错原文 | 迁移验收 P3 | `Analytics.ts`、`tools/analytics-bootstrap.mjs`、`tools/build.mjs` |

@@ -7,7 +7,7 @@
 //   · 存档不再自己写文件：toSave() 给出可 JSON 化的对象，load(obj) 读回；真正写本机存储由平台层做（setSaveSink 注入）。
 //   · 存档键名换成 233 版自己的（SAVE_KEY），不读 TapTap 版的 chailou_v2_save.json。
 //   · 没有云排行榜：原版的 rankPending（待传排行榜）不存了；本机成绩和称号在 records.ts（另一个键）。
-import { CFG, ContractDef, ToolDef, UpgradeDef, CONTRACTS, CONTRACT_ORDER, TOOLS, UPGRADES, toolDef, upgradeDef } from './config-fn'
+import { CFG, ContractDef, ToolDef, UpgradeDef, CONTRACTS, CONTRACT_ORDER, TOOLS, UPGRADES, sortByPower, toolDef, upgradeDef } from './config-fn'
 import { Run, tonumber } from './run'
 
 /** 233 版存档键（平台层用它写本机存储） */
@@ -171,7 +171,7 @@ export const State = {
     if (!def) return [false, '未知工具']
     if (State.owned[id] || def.blastOnly) return [true, undefined]
     if (Run.inWindow(id)) return [true, undefined]
-    return [false, '本段合同用不上']
+    return [false, '本段用不上']
   },
 
   // ------------------------------------------------------------------ 分档 / 等级 / 试用
@@ -212,12 +212,12 @@ export const State = {
   buyToolLevel(id: string): [boolean, string | undefined] {
     const def = State.toolDef(id)
     if (!def) return [false, '未知工具']
-    if (!State.owned[id]) return [false, '还没买这件工具']
+    if (!State.owned[id]) return [false, '还没买这件']
     const lv = State.toolLevel(id)
     if (lv >= Run.levelMax()) return [false, '已满级']
     const cost = State.toolLevelCost(id) || 0
-    if (State.coins < cost) return [false, `本单资金不够（还差 ${cost - State.coins}）`]
-    if (!State.spend(cost)) return [false, '本单资金不够']
+    if (State.coins < cost) return [false, `钱不够，差${cost - State.coins}`]
+    if (!State.spend(cost)) return [false, '钱不够']
     Run.noteSpend(cost)
     State.toolLv[id] = lv + 1
     return [true, undefined]
@@ -316,7 +316,7 @@ export const State = {
     const rec = State.contracts[id]
     if (rec && (rec.stars || 0) > 0) return [true, undefined] // 做过的单一直能接
     const total = State.totalStars()
-    if (total < (def.unlock || 0)) return [false, `资质不够：总星数到 ${def.unlock} 才接得了（当前 ${total}）`]
+    if (total < (def.unlock || 0)) return [false, `总星到${def.unlock}才能接`]
     return [true, undefined]
   },
 
@@ -443,6 +443,36 @@ export const State = {
     Run.noteSpend(price)
     grantTool(id)
     return true
+  },
+
+  /**
+   * 「看视频直接拥有」（广告 tool_free，原版 7dfc5a9）只给这一件：本段还没拥有的工具里破坏力最低的（按工具栏顺序；吸渣机、炸药不算；
+   * 试用中的武器还没买下，也算没拥有）；都有了返回 undefined
+   */
+  nextAdTool(): string | undefined {
+    const list: string[] = []
+    for (const id of Run.toolIds()) {
+      const def = State.toolDef(id)
+      if (def && !def.blastOnly && def.mode !== 'suck' && !State.owned[id]) list.push(id)
+    }
+    if (list.length === 0) return undefined
+    return sortByPower(list)[0]
+  },
+
+  /** 看完视频：不花钱直接拥有（只认 State.nextAdTool 那一件）≈ State.GrantToolFree */
+  grantToolFree(id: string): boolean {
+    if (!id || State.nextAdTool() !== id) return false
+    grantTool(id)
+    return true
+  },
+
+  /** 通用升级「一键满级」（广告 upgrade_max，原版 7dfc5a9）：直接升到这一项的最高级；已经满级返回 undefined */
+  grantMaxLevel(id: string): number | undefined {
+    const def = State.upgradeDef(id)
+    if (!def || (State.up[id] || 0) >= def.max) return undefined
+    State.up[id] = def.max
+    State.dirty = true
+    return def.max
   },
 
   /** 本单资金买这件本段工具还差多少：[price, gap]（已经有了 / 炸药 / 本段不卖 / 钱够了 → [undefined, undefined]） */

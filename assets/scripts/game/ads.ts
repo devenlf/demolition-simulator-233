@@ -1,15 +1,19 @@
 // ≈ Game/AdService.lua + Game/AdOffers.lua 里和平台无关的部分：点位表、每单 / 每日次数、新手期、发奖逻辑。
 // 「看广告」本身不在这里：集成层注入 AdService.provider = (placement) => Promise<{ ok, reason }>（233 激励视频）。
-// 7 个点位（发奖：开箱两个在 crates.ts，其余在下面的 AdOffers）：
+// 9 个点位（发奖：开箱两个在 crates.ts，其余在下面的 AdOffers）：
 //   1. crate_weapon  金色军火箱：本单试用武器                                         每单 1
 //   2. crate_boost   铁皮工具箱 / 保险柜开出后：道具时长 ×3 / 金币 ×2                 每单 3
 //   3. overtime      工期到点未达标：工期 +120 秒                                     每单 1
-//   4. free_upgrade  工具棚：任选一项免费升一级                                       每单 1
+//   4. free_upgrade  工具棚工具详情：本单工具等级免费升一级                           每单 1
+//   4b. upgrade_max  工具棚「通用升级」页每项「一键满级」：直接升到最高级             不限次数（满级就不出）（原版 7dfc5a9）
+//   4c. tool_free    本段没拥有的工具里破坏力最低那件「看视频直接拥有」（吸渣机不算）   每单 2（原版 7dfc5a9）
 //   5. free_upkeep   付不起电费 / 油费 / 炸药时：免耗材 3 分钟（含炸药）              每天 4
 //   6. start_supply  合同书「开工补给」：开工多带 supplyRatio × 物价基数              每单 1
 //   7. tool_short    工具栏点没买的工具、差价 ≤ 价格 × 20%：看广告补齐差价直接买下     每单 2
 // 规则：全部玩家主动点击；第 1 单新手期不出任何广告按钮（NEWBIE_CONTRACTS）；45 秒超时兜底；只有成功才发奖；
 // 失败 / 取消 / 超时 / 无填充都不扣次数（failText 给提示）；没有广告通道时只有 Config.DevTools 为真才模拟发奖。
+// 原版 7dfc5a9：发起请求时 onRequest（主循环提示「视频加载中…」）；视频盖住游戏（切后台）时超时暂停；每次真的拉起视频的请求
+// 结束时 onTiming（点击 → 视频盖住游戏 → 结果各花多久，排查真机「点了卡半天」；233 版上报百度 ad / timing）。
 //
 // 233 版新增：¥4.9 永久免广告卡（商品 ad_free_permanent）只管局内宝箱——
 //   有卡时 crate_weapon（金色箱领武器）和 crate_boost（开箱加倍）不放视频直接发奖：照样占每单 / 每日次数、照样记埋点（via = ad_free）；
@@ -38,6 +42,8 @@ export const PLACEMENTS: Record<string, PlacementDef> = {
   crate_boost: { id: 'crate_boost', name: '开箱加倍', dailyCap: 999, perContract: 3 },
   overtime: { id: 'overtime', name: '超时救援', dailyCap: 10, perContract: 1, addSeconds: 120.0 },
   free_upgrade: { id: 'free_upgrade', name: '免费升级', dailyCap: 999, perContract: 1 },
+  upgrade_max: { id: 'upgrade_max', name: '一键满级', dailyCap: 999 },
+  tool_free: { id: 'tool_free', name: '看视频拿工具', dailyCap: 999, perContract: 2 },
   free_upkeep: { id: 'free_upkeep', name: '免耗材', dailyCap: 4, duration: 180.0 },
   start_supply: { id: 'start_supply', name: '开工补给', dailyCap: 999, perContract: 1 },
   tool_short: { id: 'tool_short', name: '补差价买工具', dailyCap: 999, perContract: 2, gapRatio: 0.2 },
@@ -65,7 +71,14 @@ interface AdRequest {
   paused: boolean
   skipUpdate: boolean
   resolve: (r: AdShowResult) => void
+  /** 点击时刻（毫秒）、第一次切到后台（视频盖住游戏）的时刻、真的拉起了视频（免广告卡 / 训练场 / 模拟不算）（原版 7dfc5a9） */
+  t0: number
+  tBg?: number
+  host: boolean
 }
+
+/** 一次请求的耗时（原版 7dfc5a9 _ad_timing）：load_ms = 点击 → 视频盖住游戏（没切后台 -1）、total_ms = 点击 → 结果 */
+export interface AdTiming { placement: string; result: string; load_ms: number; total_ms: number; bg_seen: boolean }
 
 /** 不支持激励视频时要删掉的引导短语（原文 → 替换）；见 AdService.adWording */
 const AD_WORDING: [string, string][] = [
@@ -98,6 +111,16 @@ function finishRequest(req: AdRequest, success: boolean, reason: string, via: Ad
   if (req.done) return
   req.done = true
   if (activeReq_ === req) activeReq_ = null
+  // 计时：点击 → 视频盖住游戏（切后台）→ 结果（原版 7dfc5a9，真机上排查「点了卡半天」）
+  if (req.host) {
+    const t1 = AdService.clockMs()
+    const info: AdTiming = {
+      placement: req.placement, result: success ? 'success' : String(reason),
+      load_ms: req.tBg !== undefined ? Math.max(0, Math.floor(req.tBg - req.t0)) : -1,
+      total_ms: Math.max(0, Math.floor(t1 - req.t0)), bg_seen: req.tBg !== undefined,
+    }
+    if (AdService.onTiming) { try { AdService.onTiming(req.placement, info) } catch { /* 计时出错不影响发奖 */ } }
+  }
   if (success) {
     const counts = ensureDaily()
     counts[req.placement] = (counts[req.placement] || 0) + 1
@@ -128,6 +151,12 @@ export const AdService = {
   provider: null as AdProvider | null,
   /** 平台层注入：有没有永久免广告卡（Iap 的 adFreePermanent） */
   adFree: (): boolean => false,
+  /** 墙上时钟（毫秒）：算请求各段耗时；测试换成假的 */
+  clockMs: (): number => Date.now(),
+  /** 发起请求（宿主受理前）：主循环在这里提示「视频加载中…」（原版 7dfc5a9 AdService.onRequest；免广告卡 / 训练场不调） */
+  onRequest: null as ((placementId: string) => void) | null,
+  /** 一次真拉起视频的请求结束（计时）：主循环记埋点 ad_timing（原版 onTiming） */
+  onTiming: null as ((placementId: string, info: AdTiming) => void) | null,
 
   todayKey,
 
@@ -251,17 +280,18 @@ export const AdService = {
   },
 
   /** 没发奖时给玩家的一句提示（都不扣次数）；正忙返回 undefined */
-  failText(placementId: string, reason: string | undefined): string | undefined {
-    if (reason === 'busy') return undefined
+  failText(placementId: string | null, reason: string | undefined): string | undefined {
+    // 原版 7dfc5a9：正在加载时再点也给一句话；文案照原版 bbb1d77（≤10 字）
+    if (reason === 'busy') return '视频正在加载…'
     if (reason === 'unavailable') {
-      const def = PLACEMENTS[placementId]
-      if (def && def.perContract && AdService.usedThisContract(placementId) >= def.perContract) return '这一单已经看过了'
-      if (def && AdService.remaining(placementId) <= 0) return '今天的次数用完了，明天零点再来'
-      return '暂时没有可播放的视频，稍后再试（没扣次数）'
+      const def = placementId ? PLACEMENTS[placementId] : undefined
+      if (def && def.perContract && AdService.usedThisContract(placementId!) >= def.perContract) return '这单已经看过了'
+      if (def && AdService.remaining(placementId!) <= 0) return '今天次数用完了'
+      return '没有可播放的视频'
     }
-    if (AdService.isNoFill(reason)) return '暂时没有可播放的视频，稍后再试（没扣次数）'
-    if (reason === 'timeout') return '视频加载超时，稍后再试（没扣次数）'
-    return '视频没看完，没有发放奖励（没扣次数）'
+    if (AdService.isNoFill(reason)) return '没有可播放的视频'
+    if (reason === 'timeout') return '视频超时，稍后再试'
+    return '没看完，没扣次数'
   },
 
   /** 发起一次激励视频（单请求互斥、45 秒超时兜底、只认成功）；免广告卡管的点位直接成功 */
@@ -281,7 +311,7 @@ export const AdService = {
     return new Promise<AdShowResult>(resolve => {
       const req: AdRequest = {
         placement: placementId, done: false, elapsed: 0.0, timeout: AdService.timeoutSec,
-        paused: false, skipUpdate: false, resolve,
+        paused: false, skipUpdate: false, resolve, t0: AdService.clockMs(), host: false,
       }
       activeReq_ = req
       // 免广告卡：不放视频，直接按成功走完整发奖链路（占次数、记埋点）
@@ -289,8 +319,10 @@ export const AdService = {
         finishRequest(req, true, 'ad_free', 'ad_free')
         return
       }
+      if (AdService.onRequest) { try { AdService.onRequest(placementId) } catch { /* 提示出错不影响请求 */ } }
       const provider = AdService.provider
       if (provider) {
+        req.host = true
         let p: Promise<{ ok: boolean; reason?: string }>
         try {
           p = provider(placementId)
@@ -326,14 +358,18 @@ export const AdService = {
     if (req.elapsed >= req.timeout) finishRequest(req, false, 'timeout', undefined)
   },
 
-  /** 应用切后台 / 恢复时暂停或恢复超时计时 */
+  /** 视频盖住游戏（切后台 / 失焦）时暂停超时计时，回到游戏再接着算（回来那一帧的大 dt 跳过）；第一次切后台记下时刻（计时用） */
   setPaused(paused: boolean) {
     const req = activeReq_
     if (!req || req.done) return
     paused = paused === true
+    if (paused && req.tBg === undefined) req.tBg = AdService.clockMs()
     if (req.paused && !paused) req.skipUpdate = true
     req.paused = paused
   },
+
+  /** 当前请求（测试用） */
+  activeRequest(): AdRequest | null { return activeReq_ },
 
   /** 测试用：丢掉进行中的请求（不回调） */
   _resetForTest() {
@@ -431,7 +467,7 @@ export const AdOffers = {
     Contract.extendTime(add)
     AdOffers.ui.hideOvertime()
     hooks.sfx('coin_ding')
-    hooks.toast(`超时救援成功：工期延长 ${Math.floor(add + 0.5)} 秒，抓紧收尾！`, 'good', 2.4)
+    hooks.toast(`工期+${Math.floor(add + 0.5)}秒！`, 'good', 2.4)
     return true
   },
 
@@ -454,7 +490,7 @@ export const AdOffers = {
     Buffs.add('free', sec, true) // 看过广告：这一类封顶 300 秒
     if (bannerKind_ === 'free_upkeep') setBanner(null)
     hooks.sfx('coin_ding')
-    hooks.toast(`免耗材 ${Math.floor(sec / 60 + 0.5)} 分钟：电费、油费、炸药全免！`, 'good', 2.4)
+    hooks.toast(`免耗材${Math.floor(sec / 60 + 0.5)}分钟！`, 'good', 2.4)
     return true
   },
 
@@ -506,7 +542,7 @@ export const AdOffers = {
     AdOffers.ui.setBriefSupply(AdOffers.supplyInfo(), AdOffers.dailyNote())
     if (Run.active) hooks.pulseCoins()
     hooks.sfx('coin_ding')
-    hooks.toast(`开工补给：多带 +${formatNum(n)} 备用金（${Run.active ? '已到账' : '盖章开工时到账'}）`, 'good', 2.4)
+    hooks.toast(`备用金+${formatNum(n)}`, 'good', 2.4)
     return true
   },
 
@@ -525,8 +561,7 @@ export const AdOffers = {
     if (lv) {
       AdService.logEvent(kind === 'weapon' ? 'tool_level' : 'upgrade_level', { id, lv, free: true })
       hooks.sfx('coin_ding')
-      const name = kind === 'weapon' ? (State.toolDef(id)?.name ?? id) : (State.upgradeDef(id)?.name ?? id)
-      hooks.toast(`免费升级：「${name}」升到 Lv${lv}`, 'good', 2.2)
+      hooks.toast(`免费升到Lv${lv}`, 'good', 2.2)
     }
     AdOffers.ui.refreshShop()
     return lv
@@ -568,10 +603,65 @@ export const AdOffers = {
     const price = Run.toolPrice(id) ?? 0
     const [got, paid, gap] = State.buyToolAdGap(id) // 看完了就给：按钮只在差 ≤ 20% 时出，弹窗开着时钱只会多不会少
     if (!got) {
-      hooks.toast('这件工具现在买不了，钱没扣', 'warn', 2.2)
+      hooks.toast('现在买不了，没扣钱', 'warn', 2.2)
       return null
     }
     return { id, price, paid, gap }
+  },
+
+  // ------------------------------------------------------------------ upgrade_max 通用升级「一键满级」（不限次数，原版 7dfc5a9）
+  /** 通用升级页这一项能不能出「一键满级」：没满级、点位能出（新手期 / 没广告通道不出） */
+  canUpgradeMax(id: string): boolean {
+    const def = State.upgradeDef(id)
+    if (!def || (State.up[id] || 0) >= def.max) return false
+    return AdService.canShow('upgrade_max')
+  },
+
+  /** 看视频：这一项直接升到最高级（不扣钱）；返回升到的等级（没升 undefined） */
+  async watchUpgradeMax(id: string): Promise<number | undefined> {
+    if (!AdOffers.canUpgradeMax(id)) return undefined
+    const r = await AdService.show('upgrade_max', { contract: cid() })
+    if (!r.ok) { failToast('upgrade_max', r.reason); return undefined }
+    const lv = State.grantMaxLevel(id)
+    if (lv) {
+      AdService.logEvent('upgrade_level', { id, lv, free: true, max: true })
+      hooks.sfx('coin_ding')
+      hooks.toast(`${State.upgradeDef(id)?.name ?? id}满级！`, 'good', 2.2)
+    }
+    AdOffers.ui.refreshShop()
+    return lv
+  },
+
+  /** 通用升级页露出「一键满级」（每次打开工具棚记一次 ad_offer） */
+  trackUpgradeMaxOffer() {
+    AdService.trackOffer('upgrade_max', cid())
+  },
+
+  // ------------------------------------------------------------------ tool_free 看视频直接拥有本段工具（每单 2，原版 7dfc5a9）
+  /** 这件工具能不能出「看视频直接拥有」：开工中、它是本段没拥有的工具里破坏力最低的那件、点位能出（训练场教的是花钱买，不出） */
+  canFreeTool(id: string | null | undefined): boolean {
+    if (!Run.active || !id) return false
+    if (AdService.freeMode) return false
+    if (State.nextAdTool() !== id) return false
+    return AdService.canShow('tool_free')
+  },
+
+  /** 看完（只认成功）：不花钱直接拥有；返回 { id, price }（集成层换上、飘字、记埋点，见 Flow.afterBarBuy(…, free)），没拿到 null */
+  async watchFreeTool(id: string): Promise<{ id: string; price: number } | null> {
+    if (!AdOffers.canFreeTool(id)) return null
+    const r = await AdService.show('tool_free', { contract: cid() })
+    if (!r.ok) { failToast('tool_free', r.reason); return null }
+    const price = Run.toolPrice(id) ?? 0
+    if (!State.grantToolFree(id)) {
+      hooks.toast('已经有了，没扣次数', 'warn', 2.2)
+      return null
+    }
+    return { id, price }
+  },
+
+  /** 「看视频直接拥有」露出（每次弹出记一次 ad_offer） */
+  trackFreeToolOffer() {
+    AdService.trackOffer('tool_free', cid())
   },
 
   // ------------------------------------------------------------------ 今日首单开工补给（不看视频）

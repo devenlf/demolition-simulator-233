@@ -42,7 +42,7 @@ assert.equal(State.coins, 0)
 assert.equal(State.tool, 'drill')
 const tb = events.filter(e => e[0] === 'tool_buy').pop()[1]
 assert.deepEqual([tb.id, tb.via, tb.price, tb.contract], ['drill', 'bar', Run.toolPrice('drill'), 'villa'])
-assert.ok(floats.pop().startsWith('买下电锤 −'))
+assert.ok(floats.pop().startsWith('−'), '飘字只写花了多少（原版 bbb1d77 删掉「买下X」）')
 assert.equal(Records.data.tools.drill, true)
 assert.equal(Flow.shortInfo('drill'), null, '已经有了不弹')
 // 工具棚买 / 升级 / 通用升级

@@ -77,7 +77,7 @@ export const Flow = {
     Contract.begin()
     Run.begin()
     Training.start()
-    hooks.toast('新手训练场：跟着左边的任务卡一站一站来，每一步都能跳过', 'gold', 2.8)
+    hooks.toast('跟着左边任务卡练', 'gold', 2.8)
   },
 
   /** 盖章开工 ≈ main.beginContract：开工备用金（+ 开工补给）、金色箱保底落账、今日首单补给；返回提示用的数 */
@@ -88,10 +88,7 @@ export const Flow = {
     const daily = AdOffers.onContractBegin()
     hooks.sfx('ui_click')
     hooks.pulseCoins()
-    let extra = ''
-    if (Run.supplyAd) extra += ' · 含开工补给'
-    if (daily > 0) extra += ' · 含今日首单补给'
-    const text = `开工！工期 ${formatTime(Contract.timeLeft)} · 备用金 ${formatNum(State.coins)}${extra}`
+    const text = `开工！工期${formatTime(Contract.timeLeft)}`   // 原版 bbb1d77（≤10 字）：不再写备用金 / 补给
     hooks.toast(text, 'gold', 2.2)
     firstHintT_ = Flow.firstHintSeconds()
     return { budget: State.coins, daily, supplyAd: Run.supplyAd, text }
@@ -107,7 +104,7 @@ export const Flow = {
     return firstHintT_ > 0 && Contract.working()
   },
 
-  FIRST_HINT: '不熟悉操作？回首页点「新手教程」，5 分钟学会',
+  FIRST_HINT: '不会玩？看新手教程',
 
   /** 工期到点：offer = 弹超时救援（记一次露出），settle = 直接按超时结算 ≈ main HandleUpdate 的 timeout 分支 */
   onTimeout(): 'offer' | 'settle' {
@@ -177,7 +174,7 @@ export const Flow = {
     AdOffers.resetContract()
     Contract.free()
     Resume.clear()
-    hooks.toast('自由拆：没有工期，随便拆（拆平会自动重盖）· 刚才这单的工具接着用，离开场地就收走', 'white', 2.4)
+    hooks.toast('自由拆，随便砸', 'white', 2.4)
   },
 
   /** 干活中点了合同板上别的单：第一次提示，3 秒内再点一次才放弃 ≈ main.onBoardPick；返回 start = 可以接 */
@@ -185,7 +182,7 @@ export const Flow = {
     if (Contract.working() && Contract.def && (pendingPick_ !== id || pendingT_ <= 0)) {
       pendingPick_ = id
       pendingT_ = 3.0
-      hooks.toast('正在干「' + Contract.def.name + '」——再点一次就放弃它，改接这单', 'warn', 3.0)
+      hooks.toast('再点一次换这单', 'warn', 3.0)
       return 'confirm'
     }
     pendingPick_ = null
@@ -274,36 +271,48 @@ export const Flow = {
   },
 
   /**
-   * 工具栏 / 数字键点没买的工具 ≈ main.tryBuyFromBar：钱够直接买下（bought，集成层换上），钱不够 short（集成层弹「金币不够」），
+   * 工具栏 / 数字键点没买的工具 ≈ main.tryBuyFromBar：这件能看视频直接拥有（本段没拥有的里破坏力最低那件，原版 7dfc5a9）→ freeOffer
+   * （集成层弹「获取工具」，看视频还是花钱玩家自己选）；钱够直接买下（bought，集成层换上）；钱不够 short（集成层弹「金币不够」）；
    * 已有 / 炸药 / 本段不卖 none
    */
-  tryBuyFromBar(id: string): 'bought' | 'short' | 'none' {
+  tryBuyFromBar(id: string): 'bought' | 'short' | 'freeOffer' | 'none' {
     const def = State.toolDef(id)
     if (!def || def.blastOnly || State.hasTool(id)) return 'none'
     const price = Run.toolPrice(id)
     if (price === undefined) return 'none' // 本段不卖
-    if (State.coins >= price) {
-      if (!State.buyTool(id)) return 'none'
-      Flow.afterBarBuy(id, price, price)
-      return 'bought'
-    }
+    if (AdOffers.canFreeTool(id) && Flow.shortInfo(id, false)) return 'freeOffer'
+    if (State.coins >= price) return Flow.buyDirect(id) ? 'bought' : 'none'
     return 'short'
   },
 
+  /** 钱够：花本单资金直接买下（「获取工具」弹窗里的「花 X 买下」也走这里）≈ main.buyFromBarDirect；返回买到没有 */
+  buyDirect(id: string): boolean {
+    const price = Run.toolPrice(id)
+    if (price === undefined || State.coins < price) return false
+    if (!State.buyTool(id)) return false
+    Flow.afterBarBuy(id, price, price)
+    return true
+  },
+
   /**
-   * 买到以后（工具栏直接买 / 「金币不够」里看广告补齐差价）≈ main.afterBarBuy 的规则那一半：埋点 tool_buy（via bar / ad_gap）、
-   * 成绩记「用过」、音效飘字。换上工具（Tools.equip、上下车）由集成层做
+   * 拿到以后（工具栏直接买 / 「金币不够」里看广告补齐差价 / 看视频直接拥有）≈ main.afterBarBuy 的规则那一半：埋点 tool_buy
+   * （via bar / ad_gap / ad_free）、成绩记「用过」、音效飘字。换上工具（Tools.equip、上下车）由集成层做。文案照原版 bbb1d77
    */
-  afterBarBuy(id: string, price: number, paid: number, gap?: number) {
+  afterBarBuy(id: string, price: number, paid: number, gap?: number, free?: boolean) {
     const def = State.toolDef(id) || ({ name: id } as ToolDef)
     const ev: Record<string, unknown> = { id, price, contract: Contract.def ? Contract.def.id : 'free' }
-    if (gap !== undefined) { ev.via = 'ad_gap'; ev.paid = paid; ev.gap = gap } else ev.via = 'bar'
+    if (free) { ev.via = 'ad_free'; ev.paid = 0 } else if (gap !== undefined) { ev.via = 'ad_gap'; ev.paid = paid; ev.gap = gap } else ev.via = 'bar'
     AdService.logEvent('tool_buy', ev)
     Records.noteTool(id)
     hooks.sfx('coin_ding')
     hooks.pulseCoins()
-    hooks.float(null, `买下${def.name} −${formatNum(paid)}`, 'gold', 22)
-    if (gap !== undefined) hooks.toast(`看完广告补齐差价，买下${def.name}`, 'good', 2.2)
+    if (free) {
+      hooks.float(null, `拿到${def.name}`, 'gold', 22)
+      hooks.toast(`拿到${def.name}`, 'good', 2.2)
+      return
+    }
+    hooks.float(null, `−${formatNum(paid)}`, 'gold', 22)
+    if (gap !== undefined) hooks.toast(`买下${def.name}`, 'good', 2.2)
   },
 
   /** 工具棚里买（≈ main Shop.onShopTool 的买那一支）：买到记埋点（没有 via）和成绩 */
@@ -313,7 +322,7 @@ export const Flow = {
     AdService.logEvent('tool_buy', { id, price: Run.toolPrice(id) ?? 0, contract: Contract.def ? Contract.def.id : 'free' })
     Records.noteTool(id)
     hooks.sfx('coin_ding')
-    hooks.toast('买到「' + (State.toolDef(id) || { name: id }).name + '」！（本单有效，收工清零）', 'good', 2.0)
+    hooks.toast('买到' + (State.toolDef(id) || { name: id }).name, 'good', 2.0)
     return true
   },
 
@@ -325,7 +334,7 @@ export const Flow = {
       AdService.logEvent('tool_level', { id, lv })
       Records.noteLevel(id, lv, Run.levelMax())
       hooks.sfx('coin_ding')
-      hooks.toast(`「${(State.toolDef(id) || { name: id }).name}」升到 Lv${lv}`, 'good', 1.8)
+      hooks.toast(`升到Lv${lv}！`, 'good', 1.8)
     }
     return res
   },
@@ -339,33 +348,65 @@ export const Flow = {
   },
 
   /**
-   * 「金币不够」弹窗的内容 ≈ ShortPanel.Open：钱其实够 / 本段不卖 / 已经有了 / 炸药返回 null（不弹）。
-   * canAd = 差额 ≤ 价格 × 20% 且广告能出（开工中、过了新手期、本单 2 次没用完）；能出时顺手记一次露出埋点
+   * 「金币不够」/「获取工具」弹窗的内容 ≈ ShortPanel.Open（原版 7dfc5a9）：本段不卖 / 已经有了 / 炸药不弹；钱够又不能看视频直接拥有时
+   * 也不弹（工具栏直接买），返回 null。adMode：free = 看视频直接拥有（本段没拥有的里破坏力最低那件；这时钱够也弹，标题「获取工具」，
+   * 底部按钮「花 X 买下」）/ gap = 差额 ≤ 价格 × 20% 看广告补齐差价 / null 没有广告按钮。track = 顺手记一次露出埋点（打开时）
    */
-  shortInfo(id: string): { id: string; name: string; price: number; have: number; gap: number; canAd: boolean; adNote?: string; adRemain?: number; adTotal?: number } | null {
-    const [price, gap] = State.toolShortfall(id)
-    if (price === undefined || gap === undefined) return null
+  shortInfo(id: string, track = true): {
+    id: string; name: string; price: number; have: number; gap: number; canAd: boolean; adMode: 'free' | 'gap' | null; affordable: boolean
+    adNote?: string; adRemain?: number; adTotal?: number
+  } | null {
     const def = State.toolDef(id)
-    const canAd = AdOffers.canCoverGap(id)
-    const out: any = { id, name: def ? def.name : id, price, have: Math.max(0, Math.floor(State.coins)), gap, canAd }
-    if (canAd) {
-      out.adNote = `看完广告：你付现有的 ${formatNum(price - gap)}，差的 ${formatNum(gap)} 由广告补上`
+    if (!def || def.blastOnly || State.owned[id]) return null
+    const listPrice = Run.toolPrice(id)
+    if (listPrice === undefined) return null
+    const [price, gap] = State.toolShortfall(id)
+    const free = AdOffers.canFreeTool(id)
+    if (gap === undefined && !free) return null
+    const affordable = gap === undefined
+    const adMode: 'free' | 'gap' | null = free ? 'free' : (gap !== undefined && AdOffers.canCoverGap(id) ? 'gap' : null)
+    const out: any = {
+      id, name: def.name, price: price ?? listPrice, have: Math.max(0, Math.floor(State.coins)), gap: gap ?? 0,
+      canAd: adMode !== null, adMode, affordable,
+    }
+    if (adMode === 'free') {
+      out.adNote = '不花钱，本单有效（本段没拥有的工具里最低的那件才能看视频拿，不能跳着拿）'
+      out.adRemain = AdService.remainingThisContract('tool_free')
+      out.adTotal = AdService.PLACEMENTS.tool_free.perContract
+      if (track) AdOffers.trackFreeToolOffer()
+    } else if (adMode === 'gap') {
+      out.adNote = `看完广告：你付现有的 ${formatNum(price! - gap!)}，差的 ${formatNum(gap!)} 由广告补上`
       out.adRemain = AdService.remainingThisContract('tool_short')
       out.adTotal = AdService.PLACEMENTS.tool_short.perContract
-      AdOffers.trackGapOffer()
+      if (track) AdOffers.trackGapOffer()
     }
     return out
   },
 
   /**
-   * 「金币不够」弹窗里点了「看广告补齐差价，直接拥有」≈ ShortPanel.Watch：点的那一刻钱已经够了就按原价直接买（不放广告、不占次数）；
-   * 否则看广告补差价。返回买到没有（买到时埋点已记、集成层关弹窗换工具）
+   * 「金币不够」/「获取工具」弹窗里点了广告按钮 ≈ ShortPanel.Watch：free = 看视频直接拥有（不花钱）；gap = 点的那一刻钱已经够了就按原价
+   * 直接买（不放广告、不占次数），否则看广告补差价。返回拿到没有（拿到时埋点已记、集成层关弹窗换工具）
    */
   async watchShort(id: string): Promise<boolean> {
-    if (State.toolShortfall(id)[0] === undefined) return Flow.tryBuyFromBar(id) === 'bought'
+    const info = Flow.shortInfo(id, false)
+    if (info && info.adMode === 'free') {
+      const got = await AdOffers.watchFreeTool(id)
+      if (!got) return false
+      Flow.afterBarBuy(got.id, got.price, 0, undefined, true)
+      return true
+    }
+    if (State.toolShortfall(id)[0] === undefined) return Flow.buyDirect(id)
     const got = await AdOffers.watchToolGap(id)
     if (!got) return false
     Flow.afterBarBuy(got.id, got.price, got.paid, got.gap)
+    return true
+  },
+
+  /** 工具棚详情里「看视频直接拥有」（原版 7dfc5a9 Shop.FreeTool）：拿到返回 true（埋点、飘字已记；集成层换上） */
+  async watchFreeTool(id: string): Promise<boolean> {
+    const got = await AdOffers.watchFreeTool(id)
+    if (!got) return false
+    Flow.afterBarBuy(got.id, got.price, 0, undefined, true)
     return true
   },
 
@@ -382,8 +423,7 @@ export const Flow = {
     const name = CFG.Upkeep.names[u.kind] || '耗材'
     if (!Upkeep.pay(u.kind, u.per)) {
       if (upkeepToastT_ <= 0) {
-        const entry = State.toolDef(Run.entry()) || { name: '大锤' }
-        hooks.toast(`付不起${name}了：本单资金用完——去粉碎机卖渣，或换「${entry.name}」（不花钱）`, 'warn', 3.0)
+        hooks.toast(`付不起${name}，先卖渣`, 'warn', 3.0)
         upkeepToastT_ = 3.5
       }
       AdOffers.offerUpkeep() // 广告 free_upkeep：免耗材 3 分钟（含炸药）
@@ -411,7 +451,7 @@ export const Flow = {
     if (Buffs.freeUpkeep()) return ` · 免耗材道具：${n} 包炸药不收钱`
     const cost = n * price
     if (!Upkeep.pay('explosive', cost)) {
-      hooks.toast(`炸药钱不够：${n} 包共 ${formatNum(cost)}，本单资金 ${formatNum(Upkeep.fund())}——先去粉碎机卖渣再点火`, 'warn', 2.8)
+      hooks.toast('炸药钱不够，先卖渣', 'warn', 2.8)
       AdOffers.offerUpkeep()
       return null
     }
@@ -423,7 +463,7 @@ export const Flow = {
   canPlaceCharge(packs: number): boolean {
     const price = Upkeep.packPrice()
     if (price > 0 && !Buffs.freeUpkeep() && Upkeep.available() < price * packs) {
-      hooks.toast(`炸药钱不够：每包 ${formatNum(price)}，已贴 ${packs - 1} 包（本单资金 ${formatNum(Upkeep.fund())}）——先卖渣，或少贴几包`, 'warn', 2.8)
+      hooks.toast('炸药钱不够，先卖渣', 'warn', 2.8)
       AdOffers.offerUpkeep()
       return false
     }
@@ -512,7 +552,7 @@ export const Flow = {
     if (Contract.working()) Buffs.tick(realDt) // 限时道具倒计时（和工期一样，弹窗时暂停）
     const ev = Contract.tick(realDt)
     if (ev === 'reached' && Contract.special() !== 'training') {
-      hooks.toast('达标了！随时可以收工结算——多清运、早收工星更多', 'good', 3.0)
+      hooks.toast('达标了！可收工', 'good', 3.0)
       hooks.sfx('coin_ding')
       return 'reached'
     }

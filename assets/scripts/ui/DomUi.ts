@@ -18,7 +18,7 @@
 //   飘字 / 场景标签：主循环每帧把世界坐标投影成屏幕 CSS 像素放进 view.hud.floats / labels（飘字带 t = 出现秒数）。
 //   截图 / 测试：ui.debugStampPose(t)、ui.debugResultAt(t)、ui.debugResetConfirm()、ui.debugTitle(id)。
 import { uiDocument, uiWindow } from './dom-env'
-import { C, css, div, pt, setClickSfx, setText, show, span } from './dom'
+import { C, css, div, pt, setAdBusyHooks, setClickSfx, setText, show, span, tickAdButtons } from './dom'
 import { BriefLayer, ResultLayer } from './docs'
 import { HomeLayer } from './home'
 import { HudLayer } from './hud'
@@ -101,6 +101,7 @@ export class DomUi {
       document.head.appendChild(style)
     }
     setClickSfx(cb.onUiClick ? () => cb.onUiClick!() : null)
+    setAdBusyHooks(() => !!(cb.onAdBusyQuery && cb.onAdBusyQuery()), () => { if (cb.onAdBusyTap) cb.onAdBusyTap() })
 
     this.probe = document.createElement('div')
     this.probe.style.cssText = 'position:fixed;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);visibility:hidden;pointer-events:none;z-index:-1;'
@@ -299,6 +300,9 @@ export class DomUi {
         case 'iap': this.iap.update(view.iap!); break
       }
     }
+
+    // 「视频加载中…」的广告按钮：请求结束了就恢复（≈ Theme.TickAdButtons）
+    tickAdButtons()
 
     // 触控面板（首页 / 弹窗时隐藏并松开所有手指；编辑布局时照样显示）
     this.pad.update(dt, view.pad, !play || modal)

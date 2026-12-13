@@ -248,7 +248,7 @@ export function trackIap(stage: IapStage, source?: string, priceFen?: number) {
 }
 
 // ============================================================================ 原版 LogEvent → 百度
-const PLACEMENTS = ['crate_weapon', 'crate_boost', 'overtime', 'free_upgrade', 'free_upkeep', 'start_supply', 'tool_short']
+const PLACEMENTS = ['crate_weapon', 'crate_boost', 'overtime', 'free_upgrade', 'upgrade_max', 'tool_free', 'free_upkeep', 'start_supply', 'tool_short']
 const placementOf = (p: unknown) => (typeof p === 'string' && PLACEMENTS.indexOf(p) >= 0 ? p : 'other')
 
 /** 广告失败原因归类（不报原文）：cancel 关闭 / 跳过；timeout；nofill 无填充；unavailable 没通道；busy；error SDK 异常；fail 其他 */
@@ -311,10 +311,11 @@ function beginContract(id: string) {
  * | ad_click {placement, contract}（via=ad_free 的不报）     | ad / request / <点位>                                         |
  * | ad_result {placement, success, reason, via?}           | ad / complete | ad_free | cancel | fail / <点位>[:<原因归类>]   |
  * | ad_training_free {placement}                           | ad / training_free / <点位>                                   |
+ * | ad_timing {placement, result, load_ms, total_ms, bg_seen}（原版 7dfc5a9 _ad_timing）| ad / timing / <点位>:<结果归类>:<bg|nobg> / 切到视频的毫秒（没切 = 总毫秒）|
  * | crate_open {type, contract}                            | crate / open / <箱型>                                          |
  * | crate_reward {type, reward, via?}                      | crate / reward / <箱型>:<奖励种类>[:<武器>][:card] / 金币数      |
  * | buff_pick {buff} / trial_use {tool, seconds, cells}    | crate / buff_pick / <道具>；crate / trial_use / <武器> / 秒      |
- * | tool_buy {id, price, contract, via?}                   | economy / tool_buy / <工具>:<shop|bar|ad_gap> / 价格           |
+ * | tool_buy {id, price, contract, via?}                   | economy / tool_buy / <工具>:<shop|bar|ad_gap|ad_free> / 价格   |
  * | tool_level / upgrade_level {id, lv, free?}             | economy / tool_level|upgrade_level / <id>:<paid|free> / 等级    |
  * | supply_grant {source, amount, contract}                | economy / supply / <ad|daily> / 金额                           |
  * | consumable_spend {kind, amount, contract}              | 本单累计，收工 / 放弃时 economy / <kind>_spend / <合同> / 合计   |
@@ -384,6 +385,16 @@ export function logGameEvent(event: string, params: Record<string, unknown> = {}
       case 'ad_training_free':
         trackEvent('ad', 'training_free', placementOf(p.placement))
         return
+      case 'ad_timing': {
+        // 原版 7dfc5a9 _ad_timing：点击 → 视频盖住游戏 → 结果（排查真机「点了卡半天」）；结果按原因归类、不报原文
+        const pl = placementOf(p.placement)
+        const res = String(p.result ?? '')
+        const cls = res === 'success' ? 'success' : adReasonClass(res)
+        const bg = p.bg_seen === true
+        const ms = bg ? int(p.load_ms) : int(p.total_ms)
+        trackEvent('ad', 'timing', `${pl}:${cls}:${bg ? 'bg' : 'nobg'}`, ms !== undefined ? Math.max(0, ms) : undefined)
+        return
+      }
       // ------------------------------------------------------------ 开箱
       case 'crate_open':
         trackEvent('crate', 'open', clean(p.type, 16))
@@ -414,7 +425,7 @@ export function logGameEvent(event: string, params: Record<string, unknown> = {}
         return
       // ------------------------------------------------------------ 经济
       case 'tool_buy': {
-        const via = p.via === 'bar' || p.via === 'ad_gap' ? p.via : 'shop'
+        const via = p.via === 'bar' || p.via === 'ad_gap' || p.via === 'ad_free' ? p.via : 'shop'
         trackEvent('economy', 'tool_buy', `${clean(p.id, 24)}:${via}`, int(p.price))
         return
       }

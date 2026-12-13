@@ -5,7 +5,7 @@ import { loadGame, flush, lcg } from './_game.mjs'
 import { findFaceCell, hitCell, collectPieces, deposit } from './_bot.mjs'
 
 const T = await loadGame()
-const { State, Contract, Records, Resume, UiGlue, CONTRACT_ORDER, Run, AdService } = T.M
+const { State, Contract, Records, Resume, UiGlue, CONTRACT_ORDER, Run, AdService, AdOffers } = T.M
 const g = T.newGame()
 await g.boot()
 const glue = new UiGlue(g)
@@ -139,10 +139,40 @@ assert.ok(locked.length >= 2, '本段有没买的工具')
 const cheap = locked[0], dear = locked[locked.length - 1]
 State.coins = cheap.price + 5
 cb.onToolBuy(cheap.id)
+if (cheap.id === State.nextAdTool()) {
+  // 原版 7dfc5a9：本段没拥有的里破坏力最低那件能看视频直接拥有 → 钱够也先弹「获取工具」，看视频还是花钱玩家自己选
+  v = view()
+  assert.deepEqual(v.popups, ['short'], '能看视频直接拥有：钱够也先弹「获取工具」')
+  assert.equal(v.short.affordable, true)
+  assert.equal(v.short.ad.mode, 'free')
+  assert.ok(T.events.some(e => e[0] === 'ad_offer' && e[1].placement === 'tool_free'), '露出埋点 tool_free')
+  cb.onShortOk()   // 「花 X 买下」
+}
 assert.equal(State.owned[cheap.id], true, '钱够：直接买下')
 assert.equal(State.tool, cheap.id, '买下就换上')
 assert.equal(State.coins, 5)
 assert.ok(T.events.some(e => e[0] === 'tool_buy' && e[1].via === 'bar'))
+// 看视频直接拥有（tool_free，每单 2 次）：钱不够也能拿下一件最低的，不花钱
+const nextAd = State.nextAdTool()
+if (nextAd && nextAd !== dear.id) {
+  State.coins = 1
+  cb.onToolBuy(nextAd)
+  v = view()
+  assert.deepEqual(v.popups, ['short'])
+  assert.equal(v.short.ad.mode, 'free', '广告按钮是「看视频直接拥有」')
+  assert.equal(v.short.affordable, false)
+  cb.onShortAd()
+  await flush(); await flush()
+  assert.equal(State.owned[nextAd], true, '看完视频直接拥有')
+  assert.equal(State.coins, 1, '一分没花')
+  assert.equal(State.tool, nextAd)
+  assert.ok(T.events.some(e => e[0] === 'tool_buy' && e[1].via === 'ad_free' && e[1].id === nextAd))
+  assert.ok(g.hud.log.some(t => t.text === '拿到' + State.toolDef(nextAd).name))
+}
+// 跳着拿不行：不是最低那件只能花钱 / 补差价
+assert.equal(AdOffers.canFreeTool(dear.id), dear.id === State.nextAdTool() && AdService.canShow('tool_free'))
+// 下面测补差价：先把本单「看视频直接拥有」次数用完
+while (AdService.canShow('tool_free')) await AdService.show('tool_free', { contract: second })
 // 钱差很多：弹「金币不够」，没有广告按钮
 State.coins = 1
 cb.onToolBuy(dear.id)
@@ -183,6 +213,18 @@ assert.equal(State.toolLevel(dear.id), lv0 + 1, '工具升一级')
 const bag0 = State.up.bag || 0
 cb.onShopUpgrade('bag')
 assert.equal(State.up.bag, bag0 + 1, '渣土袋升一级')
+// 一键满级（广告 upgrade_max，原版 7dfc5a9）：通用升级每项都能看，看完直接升到最高级，不限次数
+v = view()
+const upBag = v.shop.upgrades.find(u => u.id === 'bag')
+assert.equal(upBag.free, true, '没满级：出「一键满级」')
+cb.onShopFreeUpgrade('bag')
+await flush(); await flush()
+assert.equal(State.up.bag, State.upgradeDef('bag').max, '一键满级：直接升到最高级')
+assert.ok(T.events.some(e => e[0] === 'upgrade_level' && e[1].id === 'bag' && e[1].max === true))
+assert.ok(g.hud.log.some(t => t.text === State.upgradeDef('bag').name + '满级！'))
+v = view()
+assert.equal(v.shop.upgrades.find(u => u.id === 'bag').free, false, '满级就不出')
+assert.equal(v.shop.upgrades.find(u => u.id === 'magnet').free, true, '别的项照样能看（不限次数）')
 State.coins = 0
 cb.onShopLevelUp(dear.id)
 assert.ok(g.hud.log.at(-1).kind === 'warn', '钱不够升级给提示')

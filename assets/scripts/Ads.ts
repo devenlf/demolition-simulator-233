@@ -7,12 +7,14 @@
 // 测试：tools/tests/rewarded-sdk.test.mjs（假 SDK 逐个回调分支）、tools/browser/scenarios/ads.mjs（构建产物 + 本地 Mock）。
 import { DOUYIN_REWARDED_AD_UNIT_ID, IS_DOUYIN } from './platform'
 
-// 拆楼 233 版的 7 个激励视频点位（和 TapTap 版 AdService.PLACEMENTS 一致，id 照原版）
+// 拆楼 233 版的 9 个激励视频点位（和 TapTap 版 AdService.PLACEMENTS 一致，id 照原版；原版 7dfc5a9 加了 upgrade_max / tool_free）
 export type AdPlacement =
   | 'crate_weapon'   // 金色军火箱：本单试用武器（买了免广告卡直接领）
   | 'crate_boost'    // 开箱加倍：铁皮工具箱道具时长 ×3 / 保险柜金币 ×2（买了免广告卡直接领）
   | 'overtime'       // 超时救援：工期 +120 秒
-  | 'free_upgrade'   // 工具棚免费升一级
+  | 'free_upgrade'   // 工具棚工具详情：本单工具等级免费升一级
+  | 'upgrade_max'    // 工具棚通用升级「一键满级」（不限次数）
+  | 'tool_free'      // 本段没拥有的工具里破坏力最低那件「看视频直接拥有」（每单 2 次）
   | 'free_upkeep'    // 免耗材 3 分钟（含炸药）
   | 'start_supply'   // 合同书「开工补给」
   | 'tool_short'     // 工具栏「金币不够」补差价买工具
@@ -20,7 +22,7 @@ export type AdPlacement =
 export type RewardedAdResult = 'completed' | 'dismissed' | 'unavailable' | 'failed'
 
 export const ACTIVE_PLACEMENTS: readonly AdPlacement[] = [
-  'crate_weapon', 'crate_boost', 'overtime', 'free_upgrade', 'free_upkeep', 'start_supply', 'tool_short',
+  'crate_weapon', 'crate_boost', 'overtime', 'free_upgrade', 'upgrade_max', 'tool_free', 'free_upkeep', 'start_supply', 'tool_short',
 ]
 
 const REWARD_VIDEO = 1

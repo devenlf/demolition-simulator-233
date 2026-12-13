@@ -60,6 +60,8 @@ export class UiGlue {
   private resultCache: { seq: number; v: any } | null = null
   private briefCache: { sig: string; v: any } | null = null
   private iapState = { busy: false, message: '', seq: 0 }
+  /** 这次打开工具棚记过露出的广告按钮（每次打开每种一次 ad_offer，≈ Shop.lua free_.offered / maxOffered / toolOffered） */
+  private shopOffered = { seq: -1, set: new Set<string>() }
 
   constructor(private g: MainGame, private opts: UiGlueOpts = {}) {
     this.view = {
@@ -310,7 +312,29 @@ export class UiGlue {
         g.ui.shop.tab = 'up'
         g.ui.shop.rev++
       },
-      onShopFreeUpgrade: id => go(AdOffers.watchUpgrade('upgrade', id).then(() => { g.ui.shop.rev++ })),
+      // 原版 7dfc5a9：通用升级页每项「一键满级」（upgrade_max，不限次数）
+      onShopFreeUpgrade: id => go(AdOffers.watchUpgradeMax(id).then(() => { g.ui.shop.tab = 'up'; g.ui.shop.rev++ })),
+      // 详情里「看视频直接拥有」（tool_free）：拿到换上；从工具栏点进来的拿到就回去干活（≈ Shop.FreeTool）
+      onShopFreeTool: id => go(Flow.watchFreeTool(id).then(got => {
+        if (!got) return
+        g.afterBarBuyEquip(id)
+        if (g.ui.shop.focus === id) {
+          g.popups.close('shop')
+          g.popups.back('shop')
+          return
+        }
+        g.ui.shop.select = id
+        g.ui.shop.rev++
+      })),
+      onShopAdShown: placement => {
+        const so = this.shopOffered
+        if (so.seq !== g.ui.shop.openSeq) { so.seq = g.ui.shop.openSeq; so.set.clear() }
+        if (so.set.has(placement)) return
+        so.set.add(placement)
+        if (placement === 'free_upgrade') AdOffers.trackUpgradeOffer()
+        else if (placement === 'upgrade_max') AdOffers.trackUpgradeMaxOffer()
+        else if (placement === 'tool_free') AdOffers.trackFreeToolOffer()
+      },
       // ---- 合同板
       onBoardPick: id => go(g.onBoardPick(id)),
       onBoardUnlockAll: () => g.unlockAllForTest(),
@@ -344,7 +368,7 @@ export class UiGlue {
       onCrateWatch: () => go(Crates.watchWeapon()),
       onCrateLater: () => Crates.laterOffer(),
       onCrateDecline: () => Crates.declineOffer(),
-      // ---- 金币不够（≈ ShortPanel.Build：看广告补齐差价买下后和工具栏直接买一样换上）
+      // ---- 金币不够 / 获取工具（≈ ShortPanel.Build：看广告补齐差价 / 看视频直接拥有以后和工具栏直接买一样换上）
       onShortAd: () => {
         const id = g.ui.shortId
         if (!id) return
@@ -354,6 +378,15 @@ export class UiGlue {
           g.afterBarBuyEquip(id)
         }))
       },
+      // 底部按钮：钱够「花 X 买下」（和工具栏点一下一样），不够「知道了」（≈ ShortPanel.Ok）
+      onShortOk: () => {
+        const id = g.ui.shortId
+        g.popups.close('short')
+        if (id && State.toolShortfall(id)[0] === undefined && !State.owned[id] && Flow.buyDirect(id)) g.afterBarBuyEquip(id)
+      },
+      // 广告按钮加载中再点（≈ Theme.OnAdBusyTap）/ 有没有请求在进行（≈ Theme.AdBusy）
+      onAdBusyTap: () => g.hud.showToast(AdService.failText(null, 'busy') || '视频正在加载…', 'white', 1.8),
+      onAdBusyQuery: () => AdService.isBusy(),
       // ---- 成绩 + 称号墙
       onEquipTitle: id => { Records.equip(id); Records.save() },
       onTitlesSeen: () => { Records.markSeen(); Records.save() },

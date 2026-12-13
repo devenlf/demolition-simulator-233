@@ -303,6 +303,12 @@ export class MainGame {
       logEvent: (event, params) => { if (this.deps.logEvent) this.deps.logEvent(event, params) },
       trauma: a => this.player.addTrauma(a),
     })
+    // 激励视频（原版 7dfc5a9）：点了马上提示「视频加载中…」；每次真拉起视频的请求耗时记埋点 ad_timing（233 版上报百度）
+    AdService.onRequest = () => this.hud.showToast('视频加载中…', WHITE, 2.4)
+    AdService.onTiming = (placement, info) => {
+      this.log(`[AdTiming] ${placement} ${info.result} 点击→视频 ${info.load_ms >= 0 ? info.load_ms : '?'} ms，点击→结果 ${info.total_ms} ms`)
+      this.event('ad_timing', { placement, result: info.result, load_ms: info.load_ms, total_ms: info.total_ms, bg_seen: info.bg_seen })
+    }
   }
 
   sfx(name: string, opts?: { gain?: number; minGap?: number; pitch?: number }) {
@@ -1502,7 +1508,8 @@ export class MainGame {
       this.afterBarBuyEquip(id)
       return true
     }
-    if (r === 'short') this.openShort(id)
+    // short = 金币不够；freeOffer = 这件能看视频直接拥有（原版 7dfc5a9：先弹「获取工具」，看视频还是花钱玩家自己选）
+    if (r === 'short' || r === 'freeOffer') this.openShort(id)
     return false
   }
 
@@ -2064,7 +2071,7 @@ export class MainGame {
   }
   /** 「金币不够」≈ ShortPanel.Open */
   openShort(id: string) {
-    if (!Flow.shortInfo(id)) return
+    if (!Flow.shortInfo(id, false)) return   // 露出埋点在界面第一次拼这个弹窗时记（ui-glue）
     this.ui.shortId = id
     this.ui.shortSeq++
     this.popups.open('short')
@@ -2451,6 +2458,10 @@ export class MainGame {
     // 广告超时计时 & 合同计时（看合同板 / 超时救援时暂停；局内直接开工具棚不暂停，从首页 / 暂停菜单进的工具棚暂停）
     const paused = modal && !(this.popups.isOpen('shop') && this.popups.origin() === null)
     const fr = Flow.frame(realDt, paused)
+    if (this.saveAfterAd && !AdService.isBusy()) {
+      this.saveAfterAd = false
+      this.saveResume()
+    }
     if (fr.event && Contract.def) this.event('contract_timeout', { contract: Contract.def.id })
     if (fr.event === 'offerOvertime') this.showOvertime()
     else if (fr.event === 'settleTimeout') this.settleContract('timeout')
@@ -2628,11 +2639,20 @@ export class MainGame {
     this.hud.showToast(`关卡样机 #${this.debugLevelNo} ${info.level.name}（${info.list.length} 栋）· 再点一次看下一单`, GOLD, 4.0)
   }
 
-  /** 切后台 / 失去焦点：存一份中途存档 ≈ HandleInputFocus */
-  onHide() {
+  /**
+   * 切后台 / 失去焦点：存一份中途存档 ≈ HandleInputFocus。原版 7dfc5a9：看视频时失焦不当场存（避免和弹视频抢同一帧），
+   * 视频结束后下一帧补存（saveAfterAd，updateInner 里）；force = 页面要关了（onDestroy / WebGL 丢了）照样马上存
+   */
+  onHide(force = false) {
+    if (!force && AdService.isBusy()) {
+      this.saveAfterAd = true
+      return
+    }
     this.saveResume()
     if (State.dirty) State.save()
   }
+  /** 看视频时切走了：视频结束后补存一次中途存档（原版 saveAfterAd_） */
+  saveAfterAd = false
 
   // ================================================================== 调试口（globalThis.__chailou，自动测试用；≈ GameDebug 的一部分）
   debugApi() {

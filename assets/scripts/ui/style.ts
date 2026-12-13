@@ -99,6 +99,8 @@ ${gaps()}
 .btn.dis:active::before{filter:none;}
 .adbtn>*+*{margin-left:8px;}
 .adbtn.dis{opacity:0.7;}
+.adbtn.ia:active{transform:scale(0.96);}
+.adbtn.loading::before{filter:brightness(0.55);}
 .adcount{height:20px;padding:0 6px;border-radius:10px;background:${C.yellow};color:${C.ink};font-size:${pt(11)};font-weight:700;display:flex;align-items:center;}
 
 /* ---------------- 小件 */

@@ -42,7 +42,7 @@ export class ShopPanel {
   private readonly d: {
     root: HTMLDivElement; scroll: HTMLDivElement; icon: HTMLImageElement; name: HTMLDivElement; tier: HTMLSpanElement; state: HTMLSpanElement
     desc: HTMLDivElement; bars: ReturnType<typeof statBar>[]; lvRow: HTMLDivElement; lvText: HTMLSpanElement; lvBar: ReturnType<typeof bar>
-    lvBtn: Btn; lock: HTMLDivElement; freeAd: AdBtn; action: Btn
+    lvBtn: Btn; lock: HTMLDivElement; freeAd: AdBtn; toolAd: AdBtn; action: Btn
   }
   // 通用升级
   private readonly upRows: Record<string, { root: HTMLDivElement; name: HTMLSpanElement; lv: HTMLSpanElement; bar: ReturnType<typeof bar>; desc: HTMLDivElement; btn: Btn; free: AdBtn }> = {}
@@ -120,9 +120,14 @@ export class ShopPanel {
     lock.style.color = C.orange
     const freeAd = adButton('看视频免费升一级', 'sm', () => { if (this.sel) this.cb.onShopFreeLevel(this.sel) }, root)
     freeAd.root.id = 'shop_free_lv'
+    // 原版 7dfc5a9：本段没拥有的里破坏力最低那件「看视频直接拥有」（固定在主按钮上面）
+    const toolAd = adButton('看视频直接拥有', 'md', () => { if (this.sel && this.cb.onShopFreeTool) this.cb.onShopFreeTool(this.sel) }, root)
+    toolAd.root.id = 'shop_free_tool'
+    toolAd.root.style.width = '100%'
+    toolAd.setVisible(false)
     const action = button('购买', 'primary', 'md', () => { if (this.sel) this.cb.onShopTool(this.sel) }, root)
     action.root.id = 'shop_action'
-    this.d = { root, scroll, icon, name, tier, state, desc, bars, lvRow, lvText, lvBar, lvBtn, lock, freeAd, action }
+    this.d = { root, scroll, icon, name, tier, state, desc, bars, lvRow, lvText, lvBar, lvBtn, lock, freeAd, toolAd, action }
 
     // ---- 通用升级页
     this.upBody = div('scroll grow', body)
@@ -288,6 +293,7 @@ export class ShopPanel {
       css(d.state, 'color', C.good)
       show(d.lvRow, false)
       d.freeAd.setVisible(false)
+      d.toolAd.setVisible(false)
       d.action.setVisible(false)
       show(d.lock, true)
       css(d.lock, 'color', C.textDim)
@@ -309,6 +315,13 @@ export class ShopPanel {
     if (free) {
       d.freeAd.setCount(t.freeLevel!.remain, t.freeLevel!.total)
       d.freeAd.setAdFree(!!v.adFree)
+      if (this.cb.onShopAdShown) this.cb.onShopAdShown('free_upgrade')
+    }
+    const freeTool = !own && !!t.freeTool
+    d.toolAd.setVisible(freeTool)
+    if (freeTool) {
+      d.toolAd.setCount(t.freeTool!.remain, t.freeTool!.total)
+      if (this.cb.onShopAdShown) this.cb.onShopAdShown('tool_free')
     }
     show(d.lvRow, ownLv)
     if (ownLv) {
@@ -372,7 +385,9 @@ export class ShopPanel {
         const btn = button('升级', 'primary', 'sm', () => this.cb.onShopUpgrade(u.id), bc)
         btn.root.style.width = '132px'
         btn.root.id = 'shop_up_' + u.id
-        const free = adButton('免费升级', 'sm', () => this.cb.onShopFreeUpgrade(u.id), bc)
+        // 原版 7dfc5a9：广告 upgrade_max「一键满级」（原来是 free_upgrade「免费升级」）
+        const free = adButton('一键满级', 'sm', () => this.cb.onShopFreeUpgrade(u.id), bc)
+        free.root.id = 'shop_free_' + u.id
         free.root.style.width = '132px'
         this.upRows[u.id] = { root, name, lv, bar: b, desc, btn, free }
       }
@@ -389,12 +404,14 @@ export class ShopPanel {
         r.btn.setText('升级 ' + shortPrice(u.cost))
         r.btn.setDisabled(v.coins < u.cost)
       }
-      r.free.setVisible(!!u.free && !!v.freeUpgrade)
-      r.free.setAdFree(!!v.adFree)
+      r.free.setVisible(!!u.free)
     }
-    const any = !!v.freeUpgrade && v.upgrades.some(u => u.free)
+    const any = v.upgrades.some(u => u.free)
     show(this.freeHint, any)
-    if (any) setText(this.freeHintText, `看视频免费升一级：下面任选一项，或在工具详情里升工具等级 · 本单还剩 ${v.freeUpgrade!.remain}/${v.freeUpgrade!.total} 次`)
+    if (any) {
+      setText(this.freeHintText, '看视频一键满级：每一项都能看，看完直接升到最高级（本单有效，收工清零），不限次数')
+      if (this.cb.onShopAdShown) this.cb.onShopAdShown('upgrade_max')
+    }
   }
 }
 
@@ -999,6 +1016,8 @@ export class ShortPanel {
   private readonly ad: AdBtn
   private readonly adNote: HTMLDivElement
   private readonly ok: Btn
+  private readonly gapRow: HTMLElement
+  private readonly tip: HTMLDivElement
   private iconId = ''
 
   constructor(parent: HTMLElement, cb: UiCallbacks) {
@@ -1024,14 +1043,15 @@ export class ShortPanel {
     this.price = money('本单价格', C.text, 'short_price')
     this.have = money('现在有', C.text, 'short_have')
     this.gap = money('还差', C.bad, 'short_gap')
-    const tip = div('', body, '去粉碎机卖渣再来买')
-    tip.style.cssText += `font-size:${pt(13)};color:${C.textDim};text-align:center;`
+    this.gapRow = this.gap.parentElement as HTMLElement
+    this.tip = div('', body, '去粉碎机卖渣再来买')
+    this.tip.style.cssText += `font-size:${pt(13)};color:${C.textDim};text-align:center;`
     this.ad = adButton('看广告补齐差价，直接拥有', 'lg', () => cb.onShortAd(), body)
     this.ad.root.id = 'short_ad'
     this.adNote = div('set-note', body)
     this.adNote.id = 'short_ad_note'
     this.adNote.style.textAlign = 'center'
-    this.ok = button('知道了', 'primary', 'md', () => cb.onPopupClose('short'), body)
+    this.ok = button('知道了', 'primary', 'md', () => (cb.onShortOk ? cb.onShortOk() : cb.onPopupClose('short')), body)
     this.ok.root.id = 'short_ok'
   }
 
@@ -1044,14 +1064,22 @@ export class ShortPanel {
     setText(this.price, fmt(v.price))
     setText(this.have, fmt(v.have))
     setText(this.gap, fmt(v.gap))
+    // 原版 7dfc5a9：能看视频直接拥有时钱够也弹，标题「获取工具」、不显示「还差」、底部按钮「花 X 买下」
+    const aff = !!v.affordable
+    setText(this.p.title, aff ? '获取工具' : '金币不够')
+    show(this.gapRow, !aff)
+    setText(this.tip, aff ? '这件可以看视频直接拥有，也可以花本单资金买下' : '去粉碎机卖渣再来买')
     const ad = !!v.ad
     this.ad.setVisible(ad)
     show(this.adNote, ad)
-    this.ok.setKind(ad ? 'secondary' : 'primary')
     if (ad) {
+      const free = v.ad!.mode === 'free'
+      this.ad.setText(free ? '看视频直接拥有' : '看广告补齐差价，直接拥有')
       this.ad.setCount(v.ad!.remain, v.ad!.total)
-      setText(this.adNote, `看完广告：你付现有的 ${fmt(v.price - v.gap)}，差的 ${fmt(v.gap)} 由广告补上`)
+      setText(this.adNote, v.ad!.note || '')
     }
+    this.ok.setText(aff ? '花 ' + fmt(v.price) + ' 买下' : '知道了')
+    this.ok.setKind(ad ? 'secondary' : 'primary')
   }
 }
 
