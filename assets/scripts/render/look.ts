@@ -68,6 +68,13 @@ export interface Look {
    * 用的时候按材质粗糙度和 GGX 反射瓣卷积（总能量不变）：镀铬（粗糙 0.16）几乎原样，粗糙 0.8 以上摊平到 0.2 以下。
    */
   envLobe: { yaw: number; elev: number; sharpness: number; color: RGB }
+  /**
+   * 环境高光的地面项（chailou.effect groundMix）：反射方向从 y = 0.4 × 粗糙度（越粗糙取的 mip 越糊，暗的地面越往上渗）往下 width 那么宽，
+   * 按 smoothstep 混成 color（乘环境强度 × envSpecScale 前）。
+   * 原版环境图地平线以下是暗的暖褐色，SH 外推（放大过二阶）在那里是偏蓝的亮灰：中等粗糙的暗色金属（破城巨锤暗钢、羊角锤黑钢）朝下 / 平视的面
+   * 偏亮偏蓝。port/fxcolor 用浏览器解出的原版环境图（只拿来拟合）对仰角 -90°–40° 拟合 + 对手机巨锤 / 羊角锤取色定的。
+   */
+  envGround: { color: RGB; width: number }
   // ---- 阴影（Shadow Intensity：阴影里保留多少直射光）
   shadowIntensity: number
   // ---- 雾 / 清屏（线性 HDR 值，原版 zone.fogColor）
@@ -110,6 +117,10 @@ export const LOOK_DAY: Look = {
   // 233 里亮区放 120° 时最亮的是 180°、放 60° 时 90° / 135° 亮（和手机一样）。60° 正好是 120° 绕 x 轴的镜像（引擎采样立方体时 z 轴
   // 大概是反的；SH 的 z 分量很小，漫反射上看不出来），按手机取 60°。
   envLobe: { yaw: 60, elev: 15, sharpness: 16, color: [3.4, 4.0, 3.9] },
+  // 原版环境图 mip 2–3（中等粗糙金属取到的那几级）地平线以下：仰角 -30° 一圈平均 ≈ (0.32, 0.26, 0.14)、-60° ≈ (0.19, 0.14, 0.06)、正下 ≈ (0.13, 0.10, 0.04)；
+  // 拟合（对数误差，仰角 -90°–40°）：地面色 (0.25, 0.19, 0.085)、宽 0.8–1.2、起点 y 0.10–0.15（粗糙 0.36–0.4 的 mip）→ 起点取 0.4 × 粗糙度
+  // （固定 0.15 时镀铬锤面朝地平线那几个朝向比手机暗 20 多级）。宽取 0.8（手机羊角锤黑钢 8 个朝向平均 ΔE 4.9 → 3.3）
+  envGround: { color: [0.25, 0.19, 0.085], width: 0.8 },
   shadowIntensity: 0.05,
   fog: [0.66, 0.80, 0.95],
   fogStart: 55,
@@ -186,14 +197,21 @@ export const QUALITY: Record<QualityName, QualityTier> = {
 export const BLOOM = { threshold: 1.0, weight: 0.25 }
 
 /**
- * 233 在 RGBA8（已经 ACES + sRGB）里混合半透明 / 叠加，近似原版「线性 HDR 里混合、最后整张 ACES」（chailou.effect 文件头）：
+ * 233 在 RGBA8（已经 ACES + sRGB）里混合半透明 / 叠加，近似原版「线性 HDR 里混合、×0.75、最后整张 ACES」（chailou.effect 文件头）：
  *   半透明：透明度换成 α' = 1 - (1-α)^m，m = alphaM0 + alphaA × clamp((L - alphaL0) / alphaW)，L = 这一层出屏颜色的亮度。
  *           随机颜色 / 透明度 / 背景、1–4 层叠加和「HDR 里混合」比最小二乘：0.8 / 1.2 / 0.4 / 0.5，RMS 11 级（照搬 α 混合 21 级）。
  *           手机上看得出来的就是这个：拆除区光墙是一层奶白青色、盖住后面的房子，粉尘、火球「偏白偏亮」。
- *   addPow：叠加 screen 混合的 src = ACES(颜色)^addPow。暗背景 0.5、中等 0.65、亮背景 0.75 最好，取 0.65（以前 0.75，按亮背景定的）。
- * 不是原版参数，是混合方式的近似系数；改了要重新对 02 砸墙粉尘、拆除区光墙、11 起爆火球。
+ *   叠加：原版 = T(T⁻¹(背景) + 颜色)（T = ×0.75 → ACES → sRGB），对背景是凸的；233 取 out = src × (1 - dst) + dst × (1 - a)
+ *         （chailou.effect 叠加技术的混合因子 ONE_MINUS_DST_COLOR / ONE_MINUS_SRC_ALPHA），src = ACES(颜色)^addPow、a = addDim × max(src)。
+ *         addDim = 0 就是以前的 screen 混合（port/lookcal：addPow 0.65）；screen 在中亮背景上比原版亮 10–16 级（巨锤蓄满的冲击环偏黄偏亮）。
+ *         2026-12-14（port/fxcolor）定 0.6 / 0.03：
+ *           · 真实画面（tools/browser/fxcolor-shots.mjs 冻结同一帧、tools/lookcal/addref.mjs 按原版公式出逐像素参照，扫 addPow 0.5–0.9 × addDim 0–0.05）：
+ *             蓄满砸中 90 毫秒 / 200 毫秒、轻点 60 毫秒三帧平均 ΔE 5.9 → 5.2（200 毫秒 7.2 → 5.8、轻点 5.2 → 3.9；90 毫秒那帧叠了很多层、接近纯白，5.4 → 6.0）；
+ *           · 合成数据（1–3 层叠加、爬塔 / 吸渣 / 激励武器的全部叠加色、巨锤场景的背景）：ΔE 4.2–5.0 → 2.6–3.2（RGB 均方根 9 → 4.6–4.8 级）。
+ *         代价：a > 0 时一层层叠下去最亮只到 1/(1+addDim) ≈ 97%（248 级）：蓄满中心叠了很多层的地方原版是纯白，233 差几级；addDim 再大这里差得更多。
+ * 不是原版参数，是混合方式的近似系数；半透明那组改了要重新对 02 砸墙粉尘、拆除区光墙、11 起爆火球（它们不走叠加，改 addPow / addDim 不影响）。
  */
-export const BLEND = { alphaM0: 0.8, alphaA: 1.2, alphaL0: 0.4, alphaW: 0.5, addPow: 0.65 }
+export const BLEND = { alphaM0: 0.8, alphaA: 1.2, alphaL0: 0.4, alphaW: 0.5, addPow: 0.6, addDim: 0.03 }
 
 // ---------------------------------------------------------------- 色调映射（和 shader 里一样，测试 / 清屏色 / 预览用）
 
@@ -318,7 +336,7 @@ export function lookUniforms(l: Look): Record<string, [number, number, number, n
   const ambLevel = l.ambientIntensity * shEvalPacked(sh, 0, 1, 0)[1]
   const u: Record<string, [number, number, number, number]> = {
     mainColor: [1, 1, 1, 1],
-    texParams: [1, 0.5, BLEND.alphaM0, BLEND.alphaA],
+    texParams: [BLEND.addDim, 0.5, BLEND.alphaM0, BLEND.alphaA],
     sunDir: [sun[0], sun[1], sun[2], BLEND.addPow],
     sunColor: [l.sunColor[0] * sb, l.sunColor[1] * sb, l.sunColor[2] * sb, l.shadowIntensity],
     envParams: [l.ambientIntensity, l.ambientIntensity * l.envSpecScale, l.envL1Gain, l.envL2Gain],
@@ -328,6 +346,7 @@ export function lookUniforms(l: Look): Record<string, [number, number, number, n
     lampColor: [lamp.color[0], lamp.color[1], lamp.color[2], ambLevel],
     envLobe: [...envLobeDir(l), l.envLobe.sharpness] as [number, number, number, number],
     envLobeColor: [l.envLobe.color[0], l.envLobe.color[1], l.envLobe.color[2], 0],
+    envGround: [l.envGround.color[0], l.envGround.color[1], l.envGround.color[2], l.envGround.width],
   }
   const names = ['shRA', 'shRB', 'shRC', 'shGA', 'shGB', 'shGC', 'shBA', 'shBB', 'shBC']
   names.forEach((n, i) => { u[n] = [sh[i * 4], sh[i * 4 + 1], sh[i * 4 + 2], sh[i * 4 + 3]] })

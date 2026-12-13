@@ -6,6 +6,8 @@
 //   Mat.Glow(r,g,b,a)                   PBRNoTextureAlpha.xml     半透明 + 自发光（火光、光晕）：自发光 = (r×1.1, g×0.75, b×0.3)
 //   Mat.Unlit(r,g,b)                    NoTextureUnlit.xml        不受光（指示灯、警示红叉）
 //   makeAddMat(r,g,b)                   NoTextureAdd.xml          叠加混合不受光（VacuumFx / AdWeaponFx 的风丝、光束）
+// 另外爬塔武器的不透明自发光（Tools.lua buildTowerHammer 的 glowMat / Tools.MakeGlowMat / Arsenal MakeOpaqueGlow，PBRNoTexture + 每帧改
+// MatEmissiveColor）→ opaqueGlow + glowChannel（自发光色走单独材质的 uniform，见下）。
 // 原版按 string.format 的键缓存（同键同一个 Material）；这里同样按键缓存，同键返回同一个 MatSpec 对象，
 // 渲染层也可以按 key 缓存 Cocos Material。MeshKit 按材质分桶时用的就是这个 key。
 
@@ -26,12 +28,59 @@ export interface MatSpec {
   alpha: boolean
   /** 叠加混合（add：src + dst） */
   additive: boolean
-  /** 自发光颜色（glow 才有） */
+  /** 自发光颜色（glow 才有；渲染层写进顶点：Mat.Glow 形状 / 底色 × 倍数） */
   emissive: [number, number, number] | null
   /** 原版 MatSpecColor 的灰度（Cocos 标准 PBR 用不上，留作参考；unlit / add 为 0） */
   specular: number
   /** 原版 technique 路径（对照用） */
   technique: string
+  /**
+   * 自发光通道（opaqueGlow 才有）：自发光色 = 通道 rgb × mult，任意颜色、每帧可改，渲染层给这一路单独一个材质（uniform，不进顶点、不量化）。
+   * ≈ 原版每帧 SetShaderParameter("MatEmissiveColor", …) 的 glow 材质（破城巨锤 / 爬塔超级武器的 glow_* 槽）。
+   */
+  glow?: GlowChannel
+}
+
+/**
+ * 一路自发光：自发光色 = rgb × mult（线性 HDR）。逻辑层每帧改 rgb / mult（≈ 原版 glowMat:SetShaderParameter("MatEmissiveColor", rgb × pulse)），
+ * 渲染层（ModelView）更新这个通道对应材质的 uniform。key 全局唯一（一把武器一个 glow 槽一路）。
+ */
+export interface GlowChannel {
+  readonly key: string
+  rgb: [number, number, number]
+  mult: number
+}
+
+const channels = new Map<string, GlowChannel>()
+
+/** 按 key 取 / 建一路自发光（同 key 同一个对象；rgb / mult 是建时的初值，之后由调用方每帧改） */
+export function glowChannel(key: string, rgb: readonly number[], mult = 1): GlowChannel {
+  let c = channels.get(key)
+  if (!c) {
+    c = { key, rgb: [rgb[0], rgb[1], rgb[2]], mult }
+    channels.set(key, c)
+  }
+  return c
+}
+
+/** Mat.Glow 的自发光形状 (r×1.1, g×0.75, b×0.3)：要把 Mat.Glow 当不透明自发光用（原版 cluster_gun / flail 兜底分支）时给 glowChannel 的 rgb */
+export function glowWarm(r: number, g: number, b: number): [number, number, number] {
+  return [r * 1.1, g * 0.75, b * 0.3]
+}
+
+/**
+ * ≈ 原版不透明自发光材质（PBRNoTexture + MatEmissiveColor）：Tools.lua buildTowerHammer 的 glowMat、Tools.MakeGlowMat、
+ * Arsenal/_shared.lua MakeOpaqueGlow。底色 / 粗糙度 / 金属度 / 高光照原版，自发光色走通道 ch（不是底色 × 倍数，可以是任意颜色）。
+ *   · 破城巨锤：opaqueGlow(glowChannel('tower_hammer.glow', [1.0, 0.76, 0.16], pulse), 1.0, 0.84, 0.26, 0.32, 0.05, 0.25)
+ *   · Tools.MakeGlowMat(r, g, b, k)：opaqueGlow(glowChannel(key, [r, g, b], k), r, g, b, 0.32, 0.05, max(r, g, b) × 0.25)
+ *   · MakeOpaqueGlow(key, r, g, b, mul)：opaqueGlow(glowChannel(key, [r, g, b], mul), r, g, b, 0.30, 0.05, 0.2)
+ * spec = 原版 MatSpecColor 的最大分量（原版运行时 shader F0 = 0.08 × max(MatSpecColor.rgb)）。
+ */
+export function opaqueGlow(ch: GlowChannel, r: number, g: number, b: number, rough: number, metal: number, spec: number): MatSpec {
+  return make(`y${ch.key}_${f(r, 3)}_${f(g, 3)}_${f(b, 3)}_${f(rough, 2)}_${f(metal, 2)}_${f(spec, 3)}`, {
+    kind: 'color', r, g, b, a: 1, roughness: rough, metallic: metal, unlit: false, alpha: false, additive: false,
+    emissive: null, specular: spec, technique: 'Techniques/PBR/PBRNoTexture.xml', glow: ch,
+  })
 }
 
 const cache = new Map<string, MatSpec>()
