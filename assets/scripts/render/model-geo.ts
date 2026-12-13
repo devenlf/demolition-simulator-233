@@ -2,6 +2,7 @@
 //   - BuiltMesh：原版每个材质一段子几何；材质参数写进顶点属性以后（light.ts），同一种混合方式（不透明 / 半透明 / 叠加）的段合成一份，
 //     一个网格节点最多三次绘制（另外每路自发光通道一份：爬塔武器 glow 槽，自发光色走材质 uniform）。光照在 shader 里按世界法线算，网格不分朝向。
 //     flattenModel / FxMerger（摊平的静态模型、特效）不分自发光通道：带通道的段当普通受光材质画（没有自发光），目前没有用到。
+//     够亮的半透明 Mat.Glow（light.ts bloomOf：Lv30 震裂区圆盘）也单独一份（bloom：渲染层用发光件变体材质，进光晕，port/glowbloom）。
 //   - 内置模型零件（Mat.Part）：按（模型、材质）缓存一份局部网格。
 //   - 节点树的局部变换（原版左手系）→ Cocos：位置 z 取反、四元数 (w, x, y, z) → (w, -x, -y, z)。
 //   - flattenModel：整棵树摊成世界坐标合成几份（不动的模型、测试用）。
@@ -11,7 +12,7 @@ import type { FxInst } from '../game/art/fx-common'
 import { adRingGeometry } from '../game/art/ad-weapon-fx'
 import { vacChunkGeometry, vacRingGeometry } from '../game/art/vacuum-fx'
 import { towerRingGeometry } from '../game/art/tower-fx'
-import { blendOf, BlendMode, fromArtMat, ShadeMat } from './light'
+import { blendOf, bloomOf, BlendMode, fromArtMat, ShadeMat } from './light'
 import { GeoBuilder, MergedGeo, quatMul, eulerQuat, SrcGeo, Xform } from './merge'
 import { primGeo } from './prims'
 
@@ -23,8 +24,11 @@ export function shadeOfArt(m: MatSpec): ShadeMat {
   return s
 }
 
-/** 一种混合方式一份；带自发光通道（mat-spec opaqueGlow）的段单独一份（渲染层给它单独一个材质，自发光色走 uniform） */
-export interface BlendGeo { blend: BlendMode; geo: MergedGeo; glow?: GlowChannel }
+/**
+ * 一种混合方式一份；带自发光通道（mat-spec opaqueGlow）的段单独一份（渲染层给它单独一个材质，自发光色走 uniform）；
+ * 够亮的半透明 Mat.Glow 单独一份（bloom：进光晕）
+ */
+export interface BlendGeo { blend: BlendMode; geo: MergedGeo; glow?: GlowChannel; bloom?: boolean }
 
 /** 特效 / 零件用的网格：内置模型或 Ring / Chunk（layer = 'vacuum' 时用吸渣器的圆环 / 碎石，'towerfx' 用爬塔特效的躺平圆环，其余用激励武器的圆环） */
 const ringAd = (() => { let g: Geometry | null = null; return () => (g ||= adRingGeometry()) })()
@@ -41,12 +45,14 @@ export function modelGeo(model: string, layer?: string): SrcGeo {
 export class BlendBuilders {
   readonly lists: Record<BlendMode, GeoBuilder[]> = { opaque: [], alpha: [], add: [] }
   readonly glows = new Map<GlowChannel, GeoBuilder[]>()
+  readonly bloom: GeoBuilder[] = []
   add(src: SrcGeo, xf: Xform | null, mat: ShadeMat, glow?: GlowChannel) {
     let l: GeoBuilder[]
     if (glow) {
       l = this.glows.get(glow) || []
       this.glows.set(glow, l)
-    } else l = this.lists[blendOf(mat)]
+    } else if (bloomOf(mat)) l = this.bloom
+    else l = this.lists[blendOf(mat)]
     let b = l[l.length - 1]
     if (!b || b.add(src, xf, mat) < 0) {
       b = new GeoBuilder(false, 256, 384)
@@ -63,6 +69,10 @@ export class BlendBuilders {
     for (const [glow, l] of this.glows) for (const b of l) {
       const geo = b.finish()
       if (geo) out.push({ blend: 'opaque', geo, glow })
+    }
+    for (const b of this.bloom) {
+      const geo = b.finish()
+      if (geo) out.push({ blend: 'alpha', geo, bloom: true })
     }
     return out
   }
@@ -116,18 +126,22 @@ export function flattenModel(root: ModelNode, base: Xform | null = null): BlendG
   return bb.finish()
 }
 
+/** 特效合批的分份：三种混合方式 + 进光晕的半透明 Mat.Glow（bloom，渲染层用发光件变体材质） */
+export type FxBucket = BlendMode | 'bloom'
+export const FX_BUCKETS: readonly FxBucket[] = ['opaque', 'alpha', 'add', 'bloom']
+
 /**
  * 一层特效实例每帧合成几份（≈ 原版每个实例一个节点）：半透明的按离相机远近从远到近排（camPos 原版坐标，不给就不排）。
  * 复用 builders（每帧 reset），返回不拷贝的视图。
  */
 export class FxMerger {
-  private builders: Record<BlendMode, GeoBuilder[]> = { opaque: [], alpha: [], add: [] }
-  private used: Record<BlendMode, number> = { opaque: 0, alpha: 0, add: 0 }
+  private builders: Record<FxBucket, GeoBuilder[]> = { opaque: [], alpha: [], add: [], bloom: [] }
+  private used: Record<FxBucket, number> = { opaque: 0, alpha: 0, add: 0, bloom: 0 }
   private xf: Xform = { px: 0, py: 0, pz: 0, qw: 1, qx: 0, qy: 0, qz: 0, sx: 1, sy: 1, sz: 1 }
   private order: FxInst[] = []
 
-  build(layer: string, list: readonly FxInst[], camPos?: { x: number; y: number; z: number } | null): Record<BlendMode, MergedGeo[]> {
-    for (const k of ['opaque', 'alpha', 'add'] as BlendMode[]) {
+  build(layer: string, list: readonly FxInst[], camPos?: { x: number; y: number; z: number } | null): Record<FxBucket, MergedGeo[]> {
+    for (const k of FX_BUCKETS) {
       this.used[k] = 0
       if (this.builders[k][0]) this.builders[k][0].reset()
     }
@@ -141,7 +155,7 @@ export class FxMerger {
     const xf = this.xf
     for (const i of ord) {
       const m = shadeOfArt(i.material)
-      const blend = blendOf(m)
+      const blend: FxBucket = bloomOf(m) ? 'bloom' : blendOf(m)
       xf.px = i.px; xf.py = i.py; xf.pz = i.pz
       xf.qw = i.qw; xf.qx = i.qx; xf.qy = i.qy; xf.qz = i.qz
       xf.sx = i.sx; xf.sy = i.sy; xf.sz = i.sz
@@ -157,8 +171,8 @@ export class FxMerger {
         nb.add(src, xf, m)
       }
     }
-    const out: Record<BlendMode, MergedGeo[]> = { opaque: [], alpha: [], add: [] }
-    for (const k of ['opaque', 'alpha', 'add'] as BlendMode[]) {
+    const out: Record<FxBucket, MergedGeo[]> = { opaque: [], alpha: [], add: [], bloom: [] }
+    for (const k of FX_BUCKETS) {
       const l = this.builders[k]
       for (let j = 0; j <= this.used[k] && j < l.length; j++) {
         const v = l[j].view()

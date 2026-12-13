@@ -144,6 +144,48 @@ assert.equal(R.linToSrgb(-1), 0)
   assert.equal(R.QUALITY.low.lit, false); assert.equal(R.QUALITY.mid.shadowMapSize * 2, R.QUALITY.high.shadowMapSize)
 }
 
+// ---------------------------------------------------------------- 发光件光晕（port/glowbloom）：画质分档、原版亮部、合成近似、哪些 Mat.Glow 进
+{
+  assert.equal(R.QUALITY.high.glow, true); assert.equal(R.QUALITY.mid.glow, true); assert.equal(R.QUALITY.low.glow, false, '高 / 中开、低不开')
+  assert.equal(R.GLOW.threshold, 1); assert.equal(R.GLOW.weight, 0.25)
+  // 原版亮部 HDR × max(L-1, 0)/L：L ≤ 1 一点不进
+  assert.deepEqual(R.brightPass([0.9, 0.9, 0.9]), [0, 0, 0])
+  const b = R.brightPass([2, 2, 2]); b.forEach(v => close(v, 1, 1e-9))
+  // 合成：screen 系数按底下亮度算，亮度 d 的灰色上正好 = 原版 ACES(场景 + 泛光 × 权重)；暗钢 / 天 / 马路 / 红墙逐通道 ≤ 5 级，
+  // 金色（蓝通道远低于亮度）在亮一点的光晕里蓝通道差得多（≤ 9 级）
+  const T = x => R.encodeSrgb(R.aces(x)), Ti = d => R.acesInv(R.decodeSrgb(d))
+  const tint = [1, 0.76, 0.2]
+  for (const [name, rgb] of [['暗钢', [40, 41, 37]], ['天', [205, 213, 218]], ['马路', [156, 167, 180]], ['红墙', [95, 57, 67]], ['金', [178, 144, 47]]]) {
+    const d = rgb.map(v => v / 255), L = 0.2126 * d[0] + 0.7152 * d[1] + 0.0722 * d[2]
+    for (const k of [0.02, 0.06, 0.15]) {
+      const delta = tint.map(t => t * k), s = R.glowScreen(L, delta)
+      const err = Math.max(...d.map((v, c) => Math.abs((v + s[c] * (1 - v)) - T(Ti(v) + delta[c])) * 255))
+      assert.ok(err <= (name === '金' ? 9 : 5), `${name} Δ ${k}：screen 近似差 ${err.toFixed(1)} 级`)
+    }
+  }
+  // 原版里合成后够亮才进光晕的半透明 Mat.Glow：只有 Lv30 震裂区圆盘；火球 / 金箱光柱 / 光罩 / 爬塔信标 / 气泡（原版几乎不过阈值，手机上看不出）不进
+  const fire = [0.85, 0.65, 0.45, 0.25, 0.1].map((a, i) => R.glow(1.0, 0.42 + 0.06 * (i + 1), 0.08 + 0.05 * (i + 1), a))
+  for (const m of fire) assert.equal(R.matGlowBloom(m), false, `火球 ${m.key} 不进光晕`)
+  for (const m of [R.glow(1.0, 0.84, 0.22, 0.30), R.glow(1.0, 0.85, 0.3, 0.22), R.glow(1.0, 0.84, 0.22, 0.36), R.glow(0.3, 0.8, 1.0, 0.42), R.glow(1.0, 0.8, 0.3, 0.42)]) {
+    assert.equal(R.matGlowBloom(m), false, `${m.key} 不进光晕`)
+  }
+  const quake = R.glow(1.00, 0.68, 0.14, 0.78)
+  assert.equal(R.matGlowBloom(quake), true, '震裂区圆盘进光晕')
+  assert.equal(R.bloomOf(R.fromArtMat(quake)), true)
+  // 光墙（自定自发光，种类 3）、不透明的、叠加的都不进
+  assert.equal(R.bloomOf(R.fromArtMat(R.emissiveAlpha(0.78, 0.96, 1.0, 0.3, 0.62, 0.77, 0.8))), false, '光墙不进')
+  assert.equal(R.bloomOf(R.fromArtMat(R.additive(1, 0.9, 0.5))), false)
+  // 合批：进光晕的半透明单独一份（bloom）
+  const box = R.primitiveMesh('Box', R.color(0.2, 0.2, 0.2)).parts[0]
+  const geos = R.builtMeshGeos({ parts: [{ ...box, material: R.glow(1.0, 0.84, 0.22, 0.30) }, { ...box, material: quake }] })
+  assert.deepEqual(geos.map(g => [g.blend, !!g.bloom]), [['alpha', false], ['alpha', true]], '震裂区圆盘单独一份')
+  const fx = new R.FxMerger()
+  const inst = (mat, x) => ({ visible: true, model: 'Box', material: mat, px: x, py: 0, pz: 0, qw: 1, qx: 0, qy: 0, qz: 0, sx: 1, sy: 1, sz: 1 })
+  const out = fx.build('towerfx', [inst(quake, 0), inst(fire[0], 1), inst(R.additive(1, 1, 1), 2)], null)
+  assert.deepEqual([out.opaque.length, out.alpha.length, out.add.length, out.bloom.length], [0, 1, 1, 1], '特效合批：震裂区圆盘进 bloom 那份')
+  report.push(`发光件光晕：合成近似（screen，系数按底下亮度）在暗钢 / 天 / 马路 / 红墙上 ≤ 5 级（金色蓝通道 ≤ 9 级）；半透明 Mat.Glow 只有震裂区圆盘进光晕`)
+}
+
 // ---------------------------------------------------------------- 分份：一份 ≤ 65535 顶点
 {
   const set = new R.BuilderSet()

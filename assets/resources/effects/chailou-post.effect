@@ -1,24 +1,25 @@
-// 泛光 + 合成（render/post.ts 挂进 Cocos Builtin 管线的离屏后处理），照原版 BloomHDR（Legacy 模式）：
-//   亮部 = HDR × max(L - 阈值, 0) / L（L = Rec.709 亮度）→ 逐级 2× 降采样（4 点平均）→ 从小往大「上一级模糊 + 本级亮部」相加 →
-//   最终 = ACES(场景 + 泛光 × 权重) → sRGB。
-// 233 的场景图是片元里已经 ACES + sRGB 过的 RGBA8（chailou.effect），这里先用 ACES 反函数反推 HDR（1 以上按 8 封顶），
-// 没有泛光的像素来回一趟颜色不变。泛光缓冲是 RGBA8，存 HDR / 8。
+// 发光件光晕（port/glowbloom，render/post.ts 挂进 Cocos Builtin 管线）：不做全屏泛光，只让发光件进原版 BloomHDR（Legacy）的那一套：
+//   发光件 pass（chailou.effect 入口 glow，1/2 分辨率）：rgb = 亮部 HDR × max(L - 阈值, 0)/L × store，a = 底下这一点出屏的亮度 →
+//   0 降到 1/4（2×2 平均）→ 1 逐级 2× 降采样到 1/32（4 点平均）→ 2 从小往大「低一级 ±0.643 纹素 4 点平均」加到本级（原版 COMBINE）→
+//   3 合成：前向已经直接画在屏幕上（RGBA8，ACES + sRGB 过），不能读回来，用硬件 screen 混合 out = dst + s × (1 - dst)，
+//     s 按发光件 pass 记下的亮度 d 算到「亮度 d 的地方正好 = 原版 ACES(场景 + 泛光 × 权重)」（look.ts glowScreen，逐通道误差见那里的注释）。
+// 缓冲是 RGBA16F（设备支持渲染 + 线性过滤时）或 RGBA8（亮部 × store，4 以内不截断）。
 CCEffect %{
   techniques:
   - passes:
     - vert: post-vs
-      frag: prefilter-fs
-      pass: chailou-bloom-prefilter
+      frag: down0-fs
+      pass: chailou-glow-down0
       rasterizerState: { cullMode: none }
       depthStencilState: { depthTest: false, depthWrite: false }
     - vert: post-vs
       frag: down-fs
-      pass: chailou-bloom-down
+      pass: chailou-glow-down
       rasterizerState: { cullMode: none }
       depthStencilState: { depthTest: false, depthWrite: false }
     - vert: post-vs
       frag: up-fs
-      pass: chailou-bloom-up
+      pass: chailou-glow-up
       rasterizerState: { cullMode: none }
       depthStencilState: { depthTest: false, depthWrite: false }
       blendState:
@@ -30,9 +31,16 @@ CCEffect %{
           blendDstAlpha: one
     - vert: post-vs
       frag: composite-fs
-      pass: chailou-composite
+      pass: chailou-glow-composite
       rasterizerState: { cullMode: none }
       depthStencilState: { depthTest: false, depthWrite: false }
+      blendState:
+        targets:
+        - blend: true
+          blendSrc: one_minus_dst_color
+          blendDst: one
+          blendSrcAlpha: zero
+          blendDstAlpha: one
 }%
 
 CCProgram post-vs %{
@@ -52,49 +60,41 @@ CCProgram post-vs %{
 }%
 
 CCProgram tone %{
-  vec3 decodeSrgb (vec3 v) { return pow((v + 0.055) / 1.055, vec3(2.4)); }
+  float decodeSrgb1 (float v) { return pow((v + 0.055) / 1.055, 2.4); }
   vec3 encodeSrgb (vec3 x) { return max(pow(max(x, vec3(1e-6)), vec3(1.0 / 2.4)) * 1.055 - 0.055, vec3(0.0)); }
   vec3 acesTone (vec3 x) {
     x = min(x, vec3(8.0));
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
   }
   // ACES 的反函数：(2.51 - 2.43y) x² + (0.03 - 0.59y) x - 0.14y = 0 的正根
-  vec3 acesInv (vec3 y) {
-    y = clamp(y, vec3(0.0), vec3(0.9999));
-    vec3 a = 2.51 - 2.43 * y;
-    vec3 b = 0.03 - 0.59 * y;
-    vec3 c = -0.14 * y;
-    vec3 x = (-b + sqrt(max(b * b - 4.0 * a * c, vec3(0.0)))) / (2.0 * a);
-    return min(x, vec3(8.0));
+  float acesInv1 (float y) {
+    y = clamp(y, 0.0, 0.9999);
+    float a = 2.51 - 2.43 * y;
+    float b = 0.03 - 0.59 * y;
+    float c = -0.14 * y;
+    return min((-b + sqrt(max(b * b - 4.0 * a * c, 0.0))) / (2.0 * a), 8.0);
   }
-  vec3 sceneHdr (vec3 stored) { return acesInv(decodeSrgb(stored)); }
 }%
 
-CCProgram prefilter-fs %{
+CCProgram down0-fs %{
   precision highp float;
-  #include <tone>
   in vec2 v_uv;
 
-  #pragma rate BloomParams pass
-  uniform BloomParams {
-    vec4 bloomParams;   // x: 阈值、y: 权重、zw: 源图一个像素的 uv 大小
+  #pragma rate GlowParams pass
+  uniform GlowParams {
+    vec4 glowParams;   // zw: 源图（1/2 发光件图）一个像素的 uv 大小
   };
-  #pragma rate sceneTex pass
-  uniform sampler2D sceneTex;
+  #pragma rate srcTex pass
+  uniform sampler2D srcTex;
 
   layout(location = 0) out vec4 fragColor;
 
-  vec3 bright (vec2 uv) {
-    vec3 hdr = sceneHdr(texture(sceneTex, uv).rgb);
-    float L = dot(hdr, vec3(0.2126, 0.7152, 0.0722));
-    return hdr * (max(L - bloomParams.x, 0.0) / (L + 1e-4));
-  }
-
   void main () {
-    // 目标是源图的 1/4：4 个双线性采样盖住 4×4 个像素
-    vec2 o = bloomParams.zw;
-    vec3 s = bright(v_uv + vec2(-o.x, -o.y)) + bright(v_uv + vec2(o.x, -o.y)) + bright(v_uv + vec2(-o.x, o.y)) + bright(v_uv + vec2(o.x, o.y));
-    fragColor = vec4(s * (0.25 / 8.0), 1.0);
+    // 1/2 → 1/4：4 个点正好落在 2×2 个源像素中心（只取亮部，a 不要）
+    vec2 o = glowParams.zw * 0.5;
+    vec3 s = texture(srcTex, v_uv + vec2(-o.x, -o.y)).rgb + texture(srcTex, v_uv + vec2(o.x, -o.y)).rgb
+      + texture(srcTex, v_uv + vec2(-o.x, o.y)).rgb + texture(srcTex, v_uv + vec2(o.x, o.y)).rgb;
+    fragColor = vec4(s * 0.25, 1.0);
   }
 }%
 
@@ -102,9 +102,9 @@ CCProgram down-fs %{
   precision highp float;
   in vec2 v_uv;
 
-  #pragma rate BloomParams pass
-  uniform BloomParams {
-    vec4 bloomParams;   // zw: 源图一个像素的 uv 大小
+  #pragma rate GlowParams pass
+  uniform GlowParams {
+    vec4 glowParams;   // zw: 源图一个像素的 uv 大小
   };
   #pragma rate bloomTex pass
   uniform sampler2D bloomTex;
@@ -112,7 +112,7 @@ CCProgram down-fs %{
   layout(location = 0) out vec4 fragColor;
 
   void main () {
-    vec2 o = bloomParams.zw * 0.5;
+    vec2 o = glowParams.zw * 0.5;
     vec3 s = texture(bloomTex, v_uv + vec2(-o.x, -o.y)).rgb + texture(bloomTex, v_uv + vec2(o.x, -o.y)).rgb
       + texture(bloomTex, v_uv + vec2(-o.x, o.y)).rgb + texture(bloomTex, v_uv + vec2(o.x, o.y)).rgb;
     fragColor = vec4(s * 0.25, 1.0);
@@ -123,9 +123,9 @@ CCProgram up-fs %{
   precision highp float;
   in vec2 v_uv;
 
-  #pragma rate BloomParams pass
-  uniform BloomParams {
-    vec4 bloomParams;   // zw: 低一级（源图）一个像素的 uv 大小
+  #pragma rate GlowParams pass
+  uniform GlowParams {
+    vec4 glowParams;   // zw: 低一级（源图）一个像素的 uv 大小
   };
   #pragma rate bloomTex pass
   uniform sampler2D bloomTex;
@@ -134,7 +134,7 @@ CCProgram up-fs %{
 
   void main () {
     // 原版 COMBINE：低一级在 ±0.643 像素处取 4 点平均，叠加到本级亮部上（混合方式 one + one）
-    vec2 o = bloomParams.zw * 0.643135;
+    vec2 o = glowParams.zw * 0.643135;
     vec3 s = texture(bloomTex, v_uv + vec2(o.x, o.y)).rgb + texture(bloomTex, v_uv + vec2(-o.x, o.y)).rgb
       + texture(bloomTex, v_uv + vec2(-o.x, -o.y)).rgb + texture(bloomTex, v_uv + vec2(o.x, -o.y)).rgb;
     fragColor = vec4(s * 0.25, 1.0);
@@ -146,21 +146,24 @@ CCProgram composite-fs %{
   #include <tone>
   in vec2 v_uv;
 
-  #pragma rate BloomParams pass
-  uniform BloomParams {
-    vec4 bloomParams;   // y: 权重
+  #pragma rate GlowParams pass
+  uniform GlowParams {
+    vec4 glowParams;   // x: 缓冲值 → 曝光后的 HDR 增量（= 权重 × 标定 / store）
   };
-  #pragma rate sceneTex pass
-  uniform sampler2D sceneTex;
   #pragma rate bloomTex pass
   uniform sampler2D bloomTex;
+  #pragma rate srcTex pass
+  uniform sampler2D srcTex;
 
   layout(location = 0) out vec4 fragColor;
 
   void main () {
-    vec4 c = texture(sceneTex, v_uv);
-    vec3 b = texture(bloomTex, v_uv).rgb * 8.0 * bloomParams.y;
-    vec3 hdr = sceneHdr(c.rgb);
-    fragColor = vec4(encodeSrgb(acesTone(hdr + b)), 1.0);
+    vec3 delta = texture(bloomTex, v_uv).rgb * glowParams.x;
+    // 底下这一点的亮度（发光件 pass 记的：手持模型画到的地方是它自己的亮度，别处是天色）
+    float d = clamp(texture(srcTex, v_uv).a, 0.0, 0.999);
+    float x0 = acesInv1(decodeSrgb1(d));
+    vec3 o = encodeSrgb(acesTone(vec3(x0) + delta));
+    // screen 混合（ONE_MINUS_DST_COLOR / ONE）：out = dst + s × (1 - dst)
+    fragColor = vec4(clamp((o - vec3(d)) / (1.0 - d), 0.0, 1.0), 1.0);
   }
 }%

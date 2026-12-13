@@ -12,7 +12,7 @@
 //            F0 = 0.08 × 高光强度（非金属）→ 底色（金属），a = 粗糙度²
 //   屏幕色 = sRGB(ACES(线性光照 × 贴图(平方解码) 混雾))，同高画质出屏
 import type { Look } from './look'
-import { LOOK_DAY, shEvalPacked, shUniforms, sunFromUrhoDir, toScreen } from './look'
+import { LOOK_DAY, matGlowBloom, shEvalPacked, shUniforms, sunFromUrhoDir, toScreen } from './look'
 
 export type { RGB } from './look'
 
@@ -195,4 +195,18 @@ export type BlendMode = 'opaque' | 'alpha' | 'add'
 export function blendOf(m: ShadeMat): BlendMode {
   if (m.kind === 'add') return 'add'
   return m.a < 0.999 ? 'alpha' : 'opaque'
+}
+
+const bloomCache = new WeakMap<ShadeMat, boolean>()
+/**
+ * 半透明 Mat.Glow（自发光 = 底色 ×(1.1, 0.75, 0.3)）里原版合成后够亮、进光晕的（look.ts matGlowBloom：只有 Lv30 震裂区圆盘）：
+ * 合批时单独一份、用发光件变体的材质（render/meshes.ts GlowVariant 'bloom'）。光墙（自定自发光）、火球、金箱光柱都不进。
+ */
+export function bloomOf(m: ShadeMat): boolean {
+  let b = bloomCache.get(m)
+  if (b === undefined) {
+    b = m.kind === 'glow' && blendOf(m) === 'alpha' && matBytes(m).m3 === KIND_GLOW * 64 && matGlowBloom(m)
+    bloomCache.set(m, b)
+  }
+  return b
 }
