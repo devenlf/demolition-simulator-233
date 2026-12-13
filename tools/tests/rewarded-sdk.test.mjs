@@ -86,6 +86,16 @@ x = await play([[10, 0], [20, 4], [25, 4], [30, 4]])
 assert.equal(x.r, 'completed'); ok('重复的 status 4 只结算一次')
 x = await play([[10, 4]], 'no_such_placement')
 assert.equal(x.r, 'unavailable'); assert.equal(x.shows, 0); ok('不认识的点位：不拉起')
+{
+  // 9 个点位（原版 7dfc5a9 加了一键满级 upgrade_max、看视频拿工具 tool_free）都能拉起
+  const { ACTIVE_PLACEMENTS } = await load(['assets/scripts/Ads'])
+  assert.deepEqual([...ACTIVE_PLACEMENTS].sort(), ['crate_boost', 'crate_weapon', 'free_upgrade', 'free_upkeep', 'overtime', 'start_supply', 'tool_free', 'tool_short', 'upgrade_max'])
+  for (const pl of ['upgrade_max', 'tool_free']) {
+    x = await play([[10, 0], [20, 4], [30, 1]], pl)
+    assert.equal(x.r, 'completed', pl)
+  }
+  ok('9 个点位；新加的 upgrade_max / tool_free 看完照样发奖')
+}
 
 // ---------------------------------------------------------------- 同一时间只放一个 + 10 分钟兜底
 {
