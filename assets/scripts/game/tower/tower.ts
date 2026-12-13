@@ -63,7 +63,27 @@ export interface TowerEnv {
   stunMul(): number
   /** ≈ Ranking.OnTowerFloor（233：本机成绩 / 称号墙「爬塔最高层」） */
   onTowerFloor(best: number): void
+  /**
+   * 233 版新增（原版没有爬塔称号）：爬塔称号 T01–T13 要的事件，集成层接 Records.onTowerEvent（记进成绩存档，不碰塔存档 / 合同统计）。
+   * 只读不改：调用点只读状态、不改流水和返回值；默认空函数
+   */
+  onTitleEvent(e: TowerTitleEvent): void
 }
+
+/**
+ * 爬塔称号事件（env.onTitleEvent；233 版新增，docs/records-titles.md 第 5 节）：
+ *   · start：startFloor 开打第 floor 层（同一层再开打 = 重来过；上一次开打没结算就又开打 = 中途放弃过）；
+ *   · clear：onReached 通关（黄金屋超时不败也算）。firstTry = 本层连败 0 且没续时；timeLeft / timeLimit = 通关时剩余 / 本层限时（秒；
+ *     限时含技能和增益加时，不含续时 30 秒）；revived = 本层看视频续过时；
+ *   · fail：onTimeout 超时失败（黄金屋超时算通关，不发 fail）；
+ *   · skill：upgradeSkill 升级成功后；maxed = 升完这一级后升满的技能项数，total = 技能总项数（9）。
+ * kind = 楼层种类 TowerTune.kind（normal / elite / boss / fragile 极脆层 / gold_rush 黄金屋）
+ */
+export type TowerTitleEvent =
+  | { type: 'start'; floor: number; kind: string }
+  | { type: 'clear'; floor: number; kind: string; boss: boolean; firstTry: boolean; revived: boolean; timeLeft: number; timeLimit: number }
+  | { type: 'fail'; floor: number; kind: string }
+  | { type: 'skill'; id: string; lv: number; maxLv: number; maxed: number; total: number }
 
 /** 没接广告时：什么都不能看 */
 const NO_ADS: TowerAdPort = {
@@ -95,6 +115,7 @@ const env: TowerEnv = {
   toolDef: (id) => towerToolDef(id, active_),
   stunMul: () => ((env.state as any).stunMul ? (env.state as any).stunMul() : 1.0),
   onTowerFloor: () => {},
+  onTitleEvent: () => {},
 }
 
 const max = Math.max, min = Math.min, floor = Math.floor
@@ -840,6 +861,12 @@ export const Tower = {
     hooks.pulseCoins()
     toast(`${sk.name}Lv${nextLv}！`, 'good', 1.8)
     TowerGrowth.upgrade({ kind: 'skill', item_id: id, lv: nextLv, cost: spent, free: useFree === true, floor: TowerSave.data.floor ?? 1 })
+    // 233 版：爬塔称号「技能全满」（T12）
+    const skills = TowerTune.SKILLS
+    env.onTitleEvent({
+      type: 'skill', id, lv: nextLv, maxLv: sk.maxLv,
+      maxed: skills.filter(s => Tower.skillLevel(s.id) >= s.maxLv).length, total: skills.length,
+    })
     return [true, null]
   },
 
@@ -1199,6 +1226,7 @@ export const Tower = {
     TowerSave.syncToState(env.state, env.run, tempSet)
     phase_ = 'play'
     TowerSave.save()
+    env.onTitleEvent({ type: 'start', floor: n, kind: TowerTune.kind(n) }) // 233 版：爬塔称号（Boss 连斩「一次打过」）
 
     const [def, meta] = Tower.buildContractDef(n)
     currentAffixDefs_ = def.affixes || []
@@ -1358,6 +1386,7 @@ export const Tower = {
     const meta = TowerTune.floorMeta(f)
     const kind = TowerTune.kind(f)
     const endWeapon = runWeapon_ ?? overdriveTrialWeapon_ ?? env.state.tool ?? TowerSave.data.equipped ?? 'sledge'
+    const failsBefore = TowerSave.data.consecFails ?? 0 // 233 版：爬塔称号「一次打过」（清零前取）
     TowerSave.data.consecFails = 0
     overdrive_ = null
     overdriveTrialWeapon_ = null
@@ -1430,6 +1459,12 @@ export const Tower = {
       bossFreeGranted,
     })
     lastFailCardInfo_ = null
+    // 233 版：爬塔称号（通关第 N 层 / Boss 连斩 / 塔中快手 / 黄金屋常客）
+    const tdef = env.contract.def
+    env.onTitleEvent({
+      type: 'clear', floor: f, kind, boss: kind === 'boss', firstTry: failsBefore === 0 && !revivedThisRun_, revived: revivedThisRun_,
+      timeLeft: max(0, Number(env.contract.timeLeft) || 0), timeLimit: (tdef && Number(tdef.time)) || 0,
+    })
     if (cb_.onShowWin) cb_.onShowWin(lastWinCardInfo_)
   },
 
@@ -1466,6 +1501,7 @@ export const Tower = {
       nextSuper,
     }
     lastWinCardInfo_ = null
+    env.onTitleEvent({ type: 'fail', floor: f, kind: TowerTune.kind(f) }) // 233 版：爬塔称号（Boss 连斩断掉）
     if (cb_.onShowFail) cb_.onShowFail(lastFailCardInfo_)
   },
 
