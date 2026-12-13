@@ -60,8 +60,12 @@ const floorFn = Math.floor, min = Math.min, max = Math.max
 
 /** Lua 的 utf8.len（按码点数） */
 export function utf8Count(s: string): number {
+  // 不用 for...of 遍历字符串（Cocos 构建的 Babel 宽松模式）：UTF-16 码元数减去代理对的后半
   let n = 0
-  for (const _ of s) n++
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i)
+    if (c < 0xdc00 || c > 0xdfff) n++
+  }
   return n
 }
 

@@ -107,7 +107,7 @@ function notify(action: string, arg: any) {
 
 function rebuildList() {
   // 原版 pairs(byId_) 后 table.sort（不稳定，但 (unlockFloor, _seq) 两两不同，结果唯一）
-  const arr = [...byId_.values()]
+  const arr = Array.from(byId_.values())   // Cocos 宽松编译不能展开迭代器（tools/tests/cocos-compat.test.mjs）
   arr.sort((a, b) => {
     const fa = a.unlockFloor ?? 999, fb = b.unlockFloor ?? 999
     if (fa !== fb) return fa - fb

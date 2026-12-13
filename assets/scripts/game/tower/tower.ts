@@ -13,7 +13,7 @@ import { CONTRACTS } from '../config-fn'
 import { State } from '../state'
 import { Run } from '../run'
 import { Contract } from '../contract'
-import { TowerTune, TowerAffixDef, TowerFloorDef, WeaponTune } from './tower-tune'
+import { TowerTune, TowerAffixDef, TowerFloorDef, WeaponTune, utf8Count } from './tower-tune'
 import { TowerSave, StateSnapshot, StateLike, RunLike } from './tower-save'
 import { TowerWeapons, towerToolDef } from './tower-weapons'
 import { TowerBuffs, TowerBuffPoolDef } from './tower-buffs'
@@ -211,7 +211,6 @@ function resolveSourceContract(meta: TowerFloorDef | null | undefined): [any, bo
   return [srcDef ?? null, isStreet]
 }
 
-function utf8Count(s: string): number { let n = 0; for (const _ of s) n++; return n }
 
 function emitFloorStartAndToast(n: number, meta: TowerFloorDef, hpMul: number, odStarted: string | null, activeWep: string, fails: number) {
   runWeapon_ = activeWep
