@@ -403,11 +403,12 @@ export class MainGame {
       propsClear()
       this.grinder.moveTo(GRINDER_POS, GRINDER_YAW)
       // 大地块那几台的挡人框收掉，换回街边这台的（原版 2bf27d7 这里只收不加，回到街道后街边粉碎机不挡人；两边一起修，PLAN §6）。
-      // 原版修法是粉碎机看得见（Grinder.Visible()，爬塔没藏街道）才加；233 还没接爬塔主循环，粉碎机一直看得见，
-      // 接 setTowerStreetHidden 时照原版补上这个判断（爬塔里打街边楼也走 leaveLevel，不能加回看不见的挡人框）
+      // 同原版修法（maker工程 5217c69）：粉碎机看得见（Grinder.Visible()，爬塔没藏街道）才加——爬塔里打街边楼也走 leaveLevel，不能加回看不见的挡人框
       this.player.removeBoxes('grinder_site')
-      const fp = this.grinder.footprint()
-      this.player.addBox(fp[0], fp[1], fp[2], fp[3], 'grinder_site')
+      if (this.grinder.visible) {
+        const fp = this.grinder.footprint()
+        this.player.addBox(fp[0], fp[1], fp[2], fp[3], 'grinder_site')
+      }
       this.player.removeBoxes('level_decor')
       this.applyLighting(false)
     }

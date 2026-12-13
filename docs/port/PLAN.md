@@ -234,9 +234,9 @@ assets/scripts/
 - Config.SortByPower：不在 ToolPowerOrder 里的工具按 15.5 排（原版写死）；ToolPowerOrder 插了爬塔巨锤后，15.5 从「炸药和吸渣机之间」挪到「蓝焰炮和炸药之间」（排到炸药前面）。合同模式所有工具都在表里，走不到。照搬。
 - **街边粉碎机挡人框（原版 2bf27d7 main.lua CreateScene）——已修（两边一起修，用户 2026-12-13 定）**：街边粉碎机的挡人框改记成 `grinder_site`（爬塔藏街道时按标签收 / 放），但 leaveLevel（从大地块回到街道）会把所有 `grinder_site` 一起收掉、不再加回来——
   打过第三章以后的单再回街边单 / 首页背景，街边粉碎机就不挡人了（能走进粉碎机里）；爬塔打过大地块层再退塔也一样（setTowerStreetHidden(false) 先加回，紧接着 loadHomeBackdrop → leaveLevel 又收掉）。
-  · 原版：分支 `fix/grinder-blocker`（从 feat/tower 2bf27d7 拉出），提交 `5217c69`（还没合进 feat/tower，下次出包带上）。leaveLevel 收掉 `grinder_site` 后，粉碎机看得见（新加 `Grinder.Visible()`，爬塔藏街道时为 false）就按街边那台的 `Grinder.Footprint()` 加回来；
+  · 原版：分支 `fix/grinder-blocker`（从 feat/tower 2bf27d7 拉出），提交 `5217c69`（12-13 已快进合进原版 feat/tower，下次出包带上）。leaveLevel 收掉 `grinder_site` 后，粉碎机看得见（新加 `Grinder.Visible()`，爬塔藏街道时为 false）就按街边那台的 `Grinder.Footprint()` 加回来；
     爬塔里打街边楼也会走 leaveLevel，这时粉碎机藏着，不加。回归测试 `Dev/grinder_block_test.lua`（大地块 ↔ 街边单 / 首页背景、爬塔进出），已加进 suites.txt。
-  · 233（port/grinder）：main/game.ts leaveLevel 照改。233 还没接爬塔主循环、粉碎机一直看得见，所以直接加回；**接爬塔主循环（setTowerStreetHidden）时照原版补上「粉碎机看得见才加」的判断**。
+  · 233（port/grinder）：main/game.ts leaveLevel 照改。合并爬塔 M1 后已照原版补上「粉碎机看得见（grinder.visible）才加」的判断，两边一致。
     game-levels 那条断言改成：大地块回街边单 / 首页背景后只有街边那一个 `grinder_site`、站不进粉碎机。
 - toggleBoard（开合同板）也会清本单广告次数（V2.Ads.ResetContract）、2bf27d7 起再加清出手冷却：开合同板不等于换单（再点一次才换），原版如此，照搬。
 - Training 埋点 stepEnd 用每帧缓存的进度那行字：刚进下一站的那一帧缓存的还是上一站的字（原版 Update 末尾才刷新），这一帧里退出会带上一站的进度。照搬。
