@@ -15,6 +15,7 @@ import { TowerWeapons } from '../game/tower/tower-weapons'
 import { TowerBuffs } from '../game/tower/tower-buffs'
 import { TowerCards } from '../game/tower/tower-cards'
 import { towerHudInfo, towerHudLine } from '../game/tower/tower-hud'
+import { arsenalPorted } from '../game/tower/arsenal/index'
 
 const fmt = formatNum
 const MAX_SLOTS = 9
@@ -251,9 +252,9 @@ const HAMMER_STAGE_TEXT = [
   '3 段：蓄满一锤震塌半面墙，毁天灭地',
 ]
 
-/** 已移植、能真用的超级武器（破城巨锤 + M2 三把）；M4 九把的武器本身还没移植（M4 做） */
+/** 已移植、能真用的超级武器（破城巨锤 + M2 三把 + M4 已移植的，game/tower/arsenal/index.ts；M4a 五把，M4b 四把还没移植的照旧拦下） */
 export function towerSuperPorted(id: string): boolean {
-  return id === 'tower_hammer' || TowerTune.M2_SUPER_IDS.indexOf(id) >= 0
+  return id === 'tower_hammer' || TowerTune.M2_SUPER_IDS.indexOf(id) >= 0 || arsenalPorted(id)
 }
 
 /**

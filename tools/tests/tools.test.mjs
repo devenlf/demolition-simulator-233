@@ -168,3 +168,106 @@ print(json({ ev = ev, rows = rows }))`)
   assert.ok(hImp >= 12, `巨锤连点（每 7 帧点一下）靠点按缓冲连出 ${hImp} 锤`)
   console.log(`tools（爬塔）ok：${TIDS.length} 段 ${tts.rows.length} 帧，命中 ${tts.ev.filter(e => e[0] === 'impact').length} 次（巨锤 ${hImp} 锤）与原版逐帧一致`)
 }
+
+// ---------------------------------------------------------------- 爬塔 M4a 超级武器（原版 2bf27d7 Tools.lua：W.poses / W.viewFit、按住型 hold → holding → return_strike、
+// 按住中切枪 / CancelAction 调 onRelease、蓄力型轨道炮、glow 呼吸：蓄力 1.2 + 3.2·蓄力 / 按住 1.5 + 0.4·sin(10t) / 待机 1.05 + 0.25·sin(6t)）。
+// 逐帧对拍命中 / 挥动 / 收回事件（帧、工具、charge）、蓄力、冷却倒计时、防穿模缩放、glow（× colors.glow 的红通道）
+{
+  const { towerToolDef, TowerArsenal } = await load(['assets/scripts/game/tower/tower-weapons', 'assets/scripts/game/tower/tower-arsenal'])
+  const AIDS = ['flail', 'railgun', 'chain_hammer', 'flail', 'cluster_gun', 'quake_piler', 'flail']
+  const ascript = []
+  AIDS.forEach((id, si) => {
+    for (let i = 0; i < 200; i++) {
+      // 按住 0–70 帧（链枷：挥到位停住；轨道炮：蓄满）→ 松开 → 90–96 点按 → 120–135 再按住；最后一段链枷按着就切走（触发收回钩子）
+      let held = (i < 70 || (i >= 90 && i < 96) || (i >= 120 && i < 135)) ? 1 : 0
+      if (si === AIDS.length - 1 && i >= 150) held = 1
+      const cancel = (si === 3 && i === 125) ? 1 : 0 // 链枷按住中被弹窗打断
+      const dt = (i % 29 === 7) ? 1 / 60 * 0.05 : 1 / 60
+      ascript.push([id, dt, held, cancel, 1 / 60, (i % 41 === 3) ? 0.5 : 10])
+    }
+  })
+  ascript.push(['chain_hammer', 1 / 60, 0, 0, 1 / 60, 10])
+  const ats = (() => {
+    const ev = []
+    let frame = 0
+    const t = new Tools((tool, c) => ev.push(['impact', frame, tool.id, c]), (tool, c) => ev.push(['swing', frame, tool.id, c ?? 0]),
+      tool => ev.push(['release', frame, tool.id, 0]))
+    t.rand = () => 0.5
+    t.defResolver = id => towerToolDef(id, true)
+    t.tower = { active: () => true, cooldownPaused: () => false, cdMul: () => 1 }
+    t.arsenalOf = id => TowerArsenal.get(id)
+    const rows = []
+    for (const [id, dt, held, cancel, realDt, clr] of ascript) {
+      frame++
+      t.equip(id)
+      if (cancel) t.cancelAction()
+      t.setWallClearance(clr)
+      t.update(dt, !!held, 0.3, frame * 0.1, false, realDt)
+      const [cl, cf] = t.cooldownStatus()
+      const W = TowerArsenal.get(id)
+      rows.push([t.chargeLevel(), cl, cf, t.glowPulse() * W.colors.glow[0], t.pose.scale, t.isHolding() ? 1 : 0])
+    }
+    return { ev, rows }
+  })()
+  const alua = runLua(`
+math.random = function() return 0.5 end
+Quaternion = function() return setmetatable({}, { __mul = function(q, v) return v end }) end
+local function stub()
+  local s = {}
+  return setmetatable(s, { __index = function(_, k)
+    if type(k) == 'number' then return nil end
+    -- 超武模型：没有 Body_Glow 子节点、没有组件（collectArsenalGlows 只收 W._glowMat）
+    if k == 'GetChild' or k == 'GetComponent' then return function() return nil end end
+    if k == 'GetChildren' then return function() return {} end end
+    return function() return stub() end
+  end })
+end
+package.loaded['Game.MeshKit'] = stub()
+package.loaded['Game.Mat'] = stub()
+package.loaded['Game.MeshData'] = stub()
+package.loaded['Data.WeaponMeshes.titan_hammer'] = {}
+for _, id in ipairs({ 'chain_hammer', 'cluster_gun', 'flail', 'railgun', 'quake_piler' }) do package.loaded['Data.WeaponMeshes.' .. id] = {} end
+local lastGlow = 0
+Material = { new = function()
+  return setmetatable({}, { __index = function(_, k)
+    if k == 'SetShaderParameter' then return function(_, name, v) if name == 'MatEmissiveColor' and type(v) == 'table' and v.r then lastGlow = v.r end end end
+    if k == 'GetShaderParameter' then return function() return { GetColor = function() return { r = 1, g = 1, b = 1 } end } end end
+    return function() return stub() end
+  end })
+end }
+Variant = function(v) return v end
+Color = function(r, g, b, a) return { r = r, g = g, b = b, a = a } end
+cache = stub()
+local State = require('Game.State')
+State.towerProvider = { Active = function() return true end, IsCooldownPaused = function() return false end, ToolCdMul = function() return 1 end }
+local Tools = require('Game.Tools')
+local TowerArsenal = require('Game.TowerArsenal')
+local frame = 0
+local ev = {}
+local cam = stub()
+Tools.Init(cam, function(tool, c) ev[#ev + 1] = { 'impact', frame, tool.id, c } end, function(tool, c) ev[#ev + 1] = { 'swing', frame, tool.id, c or 0 } end,
+  function(tool) ev[#ev + 1] = { 'release', frame, tool.id, 0 } end)
+local script = ${JSON.stringify(ascript).replace(/\[/g, '{').replace(/\]/g, '}')}
+local rows = {}
+for _, s in ipairs(script) do
+  frame = frame + 1
+  Tools.Equip(s[1])
+  if s[4] == 1 then Tools.CancelAction() end
+  Tools.SetWallClearance(s[6])
+  lastGlow = 0
+  Tools.Update(s[2], s[3] == 1, 0.3, frame * 0.1, false, s[5])
+  local cl, cf = Tools.CooldownStatus()
+  rows[#rows + 1] = { Tools.Charge(), cl, cf, lastGlow, Tools.ViewScale(), Tools.IsHolding() and 1 or 0 }
+end
+print(json({ ev = ev, rows = rows }))`)
+  assert.deepEqual(ats.ev.map(e => e.slice(0, 3)), alua.ev.map(e => e.slice(0, 3)), '超武：命中 / 挥动 / 收回事件的帧和工具一致')
+  for (let i = 0; i < ats.ev.length; i++) assert.ok(Math.abs(ats.ev[i][3] - alua.ev[i][3]) < 1e-9, `超武第 ${i} 个事件的 charge 一致`)
+  for (let i = 0; i < ats.rows.length; i++) {
+    const a = ats.rows[i], b = alua.rows[i]
+    for (let j = 0; j < 6; j++) assert.ok(Math.abs(a[j] - b[j]) < 1e-9, `超武第 ${i} 帧第 ${j} 项 TS ${a[j]} vs Lua ${b[j]}（蓄力 / 冷却剩余 / 冷却比例 / glow / 缩放 / 按住）`)
+  }
+  const holds = ats.rows.filter(r => r[5]).length, rel = ats.ev.filter(e => e[0] === 'release').length
+  const ret = ats.ev.filter(e => e[0] === 'impact' && e[3] === -1).length
+  assert.ok(holds > 60 && rel >= 1 && ret >= 4, `按住 ${holds} 帧、收回打 ${ret} 次、收回钩子 ${rel} 次`)
+  console.log(`tools（超武）ok：${AIDS.length} 段 ${ats.rows.length} 帧，命中 ${ats.ev.filter(e => e[0] === 'impact').length} 次（链枷收回 ${ret} 次、按住 ${holds} 帧、切枪 / 打断收回 ${rel} 次）与原版逐帧一致`)
+}

@@ -10,7 +10,10 @@
 //   · 点按缓冲 0.45 秒（第 45–47、1685–1691、1783 行）：冷却 / 收招 / 切枪期间点下的那一下先记住，能出手时立即补出；
 //   · 爬塔武器（破城巨锤 / 超级武器）：待机呼吸按真实时间、幅度 0.006 频率 14（原版 1664–1665 行）、切枪 0.25 秒、蓄满抖动 0.009；
 //   · 巨锤 glow 槽自发光（第 1668–1671 行）：蓄力 1.2 + 3.0·蓄力，否则 1.1 + 0.25·sin(6t)（glowPulse()，渲染层按它调亮）。
-// 超级武器的「按住型」（hold / holding / return_strike）和 AnimateView 是 M4，这一版没有。
+// 爬塔 M4a（原版 2bf27d7 Tools.lua 第 1380–1395 / 1536–1600 / 1672–1677 / 1820–1878 行）：超级武器的专属姿态 / 防穿模参数取模块的 W.poses / W.viewFit
+// （arsenalOf 钩子；缺的键按近战 / 枪械默认补，hold / returnPose 只有按住型有）；按住型（tool.hold，巨型铁球链枷）：挥到位先打一次（charge = 1），
+// 还按着就 holding（姿态停在 hold、微抖、glow 1.5 + 0.4·sin(10t)），松手 return_strike 收回再打一次（charge = -1，挥前 onSwing(-1)）；
+// 按住中切枪 / 弹窗打断（cancelAction）调 onRelease。AnimateView 原版 9 把都没用到，没搬。
 import { CONFIG } from './data/config'
 
 /** 透视等比微缩防穿模：base 统一缩放，maxZ 未缩放前模型最远前端距相机的估算 Z（米） */
@@ -26,8 +29,8 @@ export const VIEW_FIT: Record<string, { base: number; maxZ: number }> = {
 /** 原版第 58 行 DEFAULT_VIEW_FIT（超级武器没给 viewFit 时） */
 const DEFAULT_VIEW_FIT = { base: 0.27, maxZ: 1.28 }
 
-function fitOf(id: string): { base: number; maxZ: number } {
-  return VIEW_FIT[id] ?? DEFAULT_VIEW_FIT
+function fitOf(id: string, W?: ToolsArsenalSpec | null): { base: number; maxZ: number } {
+  return (W && W.viewFit) || VIEW_FIT[id] || DEFAULT_VIEW_FIT
 }
 
 type Pose6 = [number, number, number, number, number, number]
@@ -81,7 +84,14 @@ export interface ToolsTowerHooks {
   cdMul(id: string): number
 }
 
-type State = 'idle' | 'windup' | 'charging' | 'strike' | 'recover' | 'switch'
+type State = 'idle' | 'windup' | 'charging' | 'strike' | 'holding' | 'return_strike' | 'recover' | 'switch'
+type PoseSetFull = PoseSet & { hold?: number[]; returnPose?: number[] }
+
+/** 超级武器模块里和手持相关的字段（≈ 原版 W.poses / W.viewFit） */
+export interface ToolsArsenalSpec {
+  poses?: { idle?: number[]; windup?: number[]; strike?: number[]; hold?: number[]; returnPose?: number[] }
+  viewFit?: { base: number; maxZ: number }
+}
 const lerp = (a: number, b: number, f: number) => a + (b - a) * f
 const easeOut = (f: number) => 1 - (1 - f) * (1 - f)
 const easeIn = (f: number) => f * f
@@ -119,8 +129,43 @@ export class Tools {
   defResolver: ((id: string) => any) | null = null
   /** 爬塔钩子（主循环接 Tower / State；默认不在塔里） */
   tower: ToolsTowerHooks = { active: () => false, cooldownPaused: () => false, cdMul: () => 1 }
+  /** 超级武器模块（≈ 原版 Tools.lua 里 def.arsenal 时 TowerArsenal.Get(id)；主循环接注册表，只看 poses / viewFit） */
+  arsenalOf: ((id: string) => ToolsArsenalSpec | null | undefined) | null = null
 
-  constructor(private onImpact: (tool: any, charge: number) => void, private onSwing: (tool: any, charge?: number) => void) {}
+  constructor(private onImpact: (tool: any, charge: number) => void, private onSwing: (tool: any, charge?: number) => void,
+    private onRelease: ((tool: any) => void) | null = null) {}
+
+  private arsenalW(): ToolsArsenalSpec | null {
+    return this.cur && this.cur.arsenal && this.arsenalOf ? (this.arsenalOf(this.cur.id) ?? null) : null
+  }
+
+  /** 按住型武器正在挥 / 按着 / 收回（≈ 原版 wasHoldActive） */
+  private holdActive(): boolean {
+    const st = this.state
+    return !!this.cur && !!this.cur.hold && (st === 'windup' || st === 'strike' || st === 'holding' || st === 'return_strike')
+  }
+
+  /**
+   * 弹窗打断当前蓄力 / 按住（≈ Tools.CancelAction，原版 main.lua 第 5602 行：超级武器在弹窗 / 加载时调）：只取消超级武器的动作
+   * （force = 普通工具也取消）；起手 / 蓄力中的退还冷却，按住型调 onRelease
+   */
+  cancelAction(force = false) {
+    this.tapBuf = 0
+    const cur = this.cur
+    if (!cur) return
+    if (!force && !cur.arsenal) return
+    const st = this.state
+    if (!(st === 'windup' || st === 'charging' || st === 'strike' || st === 'holding' || st === 'return_strike')) return
+    if (st === 'windup' || st === 'charging') this.setCd(cur.id, 0)
+    if (cur.arsenal && this.holdActive() && this.onRelease) this.onRelease(cur)
+    this.firing = false
+    this.charge = 0
+    this.t = 0
+    this.state = 'idle'
+  }
+
+  /** ≈ Tools.IsHolding */
+  isHolding() { return this.state === 'holding' }
 
   // ---------------------------------------------------------------- 冷却（原版第 1337–1378 行）
   private cdKey(id: string | null | undefined): string | null {
@@ -192,6 +237,8 @@ export class Tools {
     const def = this.defResolver ? this.defResolver(id) : CONFIG.Tools.find((t: any) => t.id === id)
     if (!def) return
     if (this.cur && this.cur.id === id) return
+    // 原版第 1384–1389 行：按住型超级武器挥着 / 按着时切走，先轻量收回
+    if (this.cur && this.cur.arsenal && this.holdActive() && this.onRelease) this.onRelease(this.cur)
     this.cur = def
     this.firing = false
     this.state = 'switch'
@@ -199,7 +246,7 @@ export class Tools {
     this.charge = 0
     this.t = 0
     this.tapBuf = 0
-    this.viewScale = fitOf(id).base ?? 0.30
+    this.viewScale = fitOf(id, def.arsenal && this.arsenalOf ? this.arsenalOf(id) : null).base ?? 0.30
     this.pose.scale = this.viewScale
   }
   setHidden(h: boolean) { this.hidden = !!h }
@@ -221,7 +268,7 @@ export class Tools {
 
   /** 统一防穿模：贴墙时再平滑缩小，保证模型最远端在墙前 */
   private updateAntiClip(dt: number) {
-    const fit = fitOf(this.cur.id)
+    const fit = fitOf(this.cur.id, this.arsenalW())
     let want = fit.base ?? 0.28
     const safeMax = Math.max(0.055, this.wallClearance * 0.80)
     if (fit.maxZ * want > safeMax) want = Math.max(0.042, safeMax / fit.maxZ)
@@ -248,6 +295,21 @@ export class Tools {
     p.pitch = lerp(a[3], b[3], f); p.yaw = lerp(a[4], b[4], f); p.roll = lerp(a[5], b[5], f) + eroll
   }
 
+  /** 姿态表（≈ 原版第 1573–1585 行 resolvePoses）：超级武器的 W.poses 优先，缺的键按专属表 / 近战 / 枪械默认补 */
+  private resolvePoses(cur: any): PoseSetFull {
+    const def: PoseSetFull = POSES[cur.id] || ((cur.charge || (cur.range ?? 0) > 12) ? DEFAULT_POSES_GUN : DEFAULT_POSES_MELEE)
+    const W = this.arsenalW()
+    const wp = W && W.poses
+    if (!wp || typeof wp !== 'object') return def
+    return {
+      idle: (wp.idle || def.idle) as Pose6,
+      windup: (wp.windup || wp.idle || def.windup) as Pose6,
+      strike: (wp.strike || wp.idle || def.strike) as Pose6,
+      hold: wp.hold || def.hold,
+      returnPose: wp.returnPose || def.returnPose,
+    }
+  }
+
   /**
    * dt 模拟时间（顿帧时很小，已乘出手加速）；held 攻击键按住；bob / bobPhase 走路起伏；weakHint 抖一下表示砸不动；
    * realDt 真实时间（爬塔武器的待机呼吸 / 点击缓冲按它走；不给 = dt）
@@ -259,7 +321,7 @@ export class Tools {
     const isTowerWep = this.isTowerWeapon()
     const animDt = (towerOn && isTowerWep && realDt != null) ? realDt : dt
     this.updateAntiClip(dt)
-    const poses = POSES[cur.id] || ((cur.charge || (cur.range ?? 0) > 12) ? DEFAULT_POSES_GUN : DEFAULT_POSES_MELEE)
+    const poses = this.resolvePoses(cur)
     this.idleT += animDt
     const swayX = Math.sin(bobPhase) * 0.012 * bob
     const idleAmp = isTowerWep ? 0.006 : 0.004
@@ -270,7 +332,9 @@ export class Tools {
     if (cur.id === 'tower_hammer') {
       this.glow = this.state === 'charging' ? 1.2 + 3.0 * this.charge : 1.1 + 0.25 * Math.sin(this.idleT * 6.0)
     } else if (cur.arsenal === true) {
-      this.glow = this.state === 'charging' ? 1.2 + 3.2 * this.charge : 1.05 + 0.25 * Math.sin(this.idleT * 6.0)
+      this.glow = this.state === 'charging' ? 1.2 + 3.2 * this.charge
+        : this.state === 'holding' ? 1.5 + 0.4 * Math.sin(this.idleT * 10.0)
+          : 1.05 + 0.25 * Math.sin(this.idleT * 6.0)
     } else {
       this.glow = 0
     }
@@ -379,10 +443,40 @@ export class Tools {
       if (cur.charge) from = [from[0], from[1] + 0.06 * this.charge, from[2] - 0.04 * this.charge, from[3] - 18 * this.charge, from[4], from[5]]
       this.applyPose(from, poses.strike, easeIn(f), 0, 0, 0, 0)
       if (f >= 1) {
-        this.state = 'recover'; this.t = 0
         const c = this.charge
         this.charge = 0
-        this.onImpact(cur, c)
+        if (cur.hold) {
+          // 原版第 1829–1838 行：按住型挥到位先打一次，还按着就停住，松了直接收回
+          this.onImpact(cur, 1.0)
+          if (held) {
+            this.state = 'holding'; this.t = 0
+          } else {
+            this.state = 'return_strike'; this.t = 0
+            this.onSwing(cur, -1.0)
+          }
+        } else {
+          this.state = 'recover'; this.t = 0
+          this.onImpact(cur, c)
+        }
+      }
+    } else if (this.state === 'holding') {
+      // 第 1842–1851 行（按 dt 计时，不乘出手加速换算）
+      this.t += dt
+      const holdPose = poses.hold || poses.strike
+      this.applyPose(holdPose, holdPose, 0, swayX + (this.rand() - 0.5) * 0.005, swayY + (this.rand() - 0.5) * 0.005, 0, 0)
+      if (!held) {
+        this.state = 'return_strike'; this.t = 0
+        this.onSwing(cur, -1.0)
+      }
+    } else if (this.state === 'return_strike') {
+      // 第 1852–1863 行
+      this.t += stepDt
+      const dur = cur.returnDur ?? cur.strike ?? 0.14
+      const f = Math.min(this.t / dur, 1)
+      this.applyPose(poses.hold || poses.strike, poses.returnPose || poses.windup, easeIn(f), 0, 0, 0, 0)
+      if (f >= 1) {
+        this.state = 'recover'; this.t = 0
+        this.onImpact(cur, -1.0)
       }
     } else if (this.state === 'recover') {
       this.t += stepDt
@@ -393,7 +487,8 @@ export class Tools {
         this.applyPose(poses.strike, poses.idle, easeOut(f), swayX, swayY, 0, 0, ang)
       } else {
         const wobble = weakHint ? Math.sin(this.t * 60) * 0.01 * (1 - f) : 0
-        this.applyPose(poses.strike, poses.idle, easeOut(f), swayX + wobble, swayY, 0, 0)
+        const fromPose = cur.hold ? (poses.returnPose || poses.windup) : poses.strike
+        this.applyPose(fromPose, poses.idle, easeOut(f), swayX + wobble, swayY, 0, 0)
       }
       if (f >= 1) this.state = 'idle'
     }

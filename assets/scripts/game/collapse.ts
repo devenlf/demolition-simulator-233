@@ -31,6 +31,8 @@ export interface FallingChunk {
   kind: 'chunk'
   id: number
   wall: Wall
+  /** 爬塔超武的配额来源（原版 2bf27d7 ch.quota：落地砸击也算进这个配额；合同模式 / 普通塌落为空） */
+  quota?: any
   cells: WallCellRef[]
   mesh: CellsMesh
   px: number
@@ -75,6 +77,8 @@ export interface ToppleBody {
   kind: 'topple'
   id: number
   wall: Wall
+  /** 同 FallingChunk.quota */
+  quota?: any
   cells: WallCellRef[]
   mesh: CellsMesh
   /** 铰点（世界） */
@@ -100,7 +104,7 @@ export interface ToppleBody {
   rot: Quat
 }
 
-interface Pending { wall: Wall; cells: WallCellRef[]; shake: boolean; valueMul: number }
+interface Pending { wall: Wall; cells: WallCellRef[]; shake: boolean; valueMul: number; quota?: any }
 
 /**
  * 把一组格子（结构局部格子坐标）做成一个可整体移动的网格；顶点相对 (offX, offY, offZ)（结构局部米）≈ Collapse.BuildGeometry。
@@ -189,8 +193,8 @@ export class CollapseSystem {
 
   /** 整体倾倒落地：(落点 x, z, 方向 dx, dz, 长度) */
   onTopple: ((x: number, z: number, dx: number, dz: number, length: number) => void) | null = null
-  /** 落地冲击：(x, y, z, 格数, 速度) */
-  onImpact: ((x: number, y: number, z: number, cells: number, speed: number) => void) | null = null
+  /** 落地冲击：(x, y, z, 格数, 速度, 配额来源)（配额来源 = spawn / topple 时给的 quota，原版 2bf27d7 第 417 / 545 行） */
+  onImpact: ((x: number, y: number, z: number, cells: number, speed: number, quota?: any) => void) | null = null
   /** 砸到玩家（倾倒体砸到时参数为 null） */
   onPlayerHit: ((chunk: FallingChunk | null) => void) | null = null
   /** 音效（原版 Sfx.Play(name, opts)） */
@@ -271,7 +275,7 @@ export class CollapseSystem {
   }
 
   /** 用一组格子建一个整块（原版 makeChunk） */
-  private makeChunk(wall: Wall, cells: WallCellRef[], shake: boolean, valueMul: number): void {
+  private makeChunk(wall: Wall, cells: WallCellRef[], shake: boolean, valueMul: number, quota?: any): void {
     const R = this.random
     const nx = wall.nx, ny = wall.ny
     const set = new Set<number>()
@@ -304,6 +308,7 @@ export class CollapseSystem {
       fell: 0, hitPlayer: false, valueMul: valueMul * wall.vol * (wall.incomeMul ?? 1), gcx, gcy, gcz,
       rx: px, ry: py, rz: pz, rot: quatIdentity(),
     }
+    if (quota != null) ch.quota = quota
     this.chunks.push(ch)
     if (this.onAdd) this.onAdd(ch)
   }
@@ -314,7 +319,7 @@ export class CollapseSystem {
     let n = 0
     while (this.pending.length > 0) {
       const p = this.pending.shift()!
-      this.makeChunk(p.wall, p.cells, p.shake, p.valueMul)
+      this.makeChunk(p.wall, p.cells, p.shake, p.valueMul, p.quota)
       n++
       if (this.clock() - t0 > budget && n >= 1) break
     }
@@ -324,7 +329,7 @@ export class CollapseSystem {
    * 失去支撑的格子（已从网格移除）交给这里 ≈ Collapse.Spawn：按 blockSize³ 切块（同一碎块的格子一定同组）→ 整块下落；
    * 太小的（< minChunk 格）或整块数到上限的直接就地碎成碎渣（Debris.collapse）。一次塌得多（≥ shakeMinCells）先抖动预警、掉灰。
    */
-  spawn(wall: Wall, cells: WallCellRef[], valueMul: number): void {
+  spawn(wall: Wall, cells: WallCellRef[], valueMul: number, quota?: any): void {
     const R = this.random
     const CC = CONFIG.Collapse
     const total = cells.length
@@ -345,7 +350,7 @@ export class CollapseSystem {
       const list = blocks.get(k)!
       if (list.length >= CC.minChunk && this.chunks.length + this.pending.length < CC.maxChunks) {
         // 大楼整栋塌时一次要建上百个整块：排队，每帧按时间预算建一部分（避免卡一大帧）
-        this.pending.push({ wall, cells: list, shake, valueMul })
+        this.pending.push(quota != null ? { wall, cells: list, shake, valueMul, quota } : { wall, cells: list, shake, valueMul })
       } else {
         for (const c of list) loose.push(c)
       }
@@ -415,7 +420,7 @@ export class CollapseSystem {
   /**
    * 高耸结构整体倾倒 ≈ Collapse.Topple：cells 已从网格移除（wall.takeAbove）；绕铰点 pivot（世界坐标）朝水平方向 dir 倒下。
    */
-  topple(wall: Wall, cells: WallCellRef[], pivot: { x: number; y: number; z: number }, dir: { x: number; z: number }, valueMul: number): void {
+  topple(wall: Wall, cells: WallCellRef[], pivot: { x: number; y: number; z: number }, dir: { x: number; z: number }, valueMul: number, quota?: any): void {
     const ox = pivot.x - wall.ox, oy = pivot.y - wall.oy, oz = pivot.z - wall.oz
     const mesh = buildCellsMesh(wall, cells, null, ox, oy, oz, this.random)
     const C = wall.cell
@@ -430,6 +435,7 @@ export class CollapseSystem {
       valueMul: valueMul * wall.vol * (wall.incomeMul ?? 1), hitPlayer: false,
       rx: pivot.x, ry: pivot.y, rz: pivot.z, rot: quatIdentity(),
     }
+    if (quota != null) tb.quota = quota
     this.topples.push(tb)
     if (this.onAdd) this.onAdd(tb)
     this.sfx('rubble_fall', { gain: 0.8, minGap: 0.1 })
@@ -467,7 +473,7 @@ export class CollapseSystem {
       const size = 1.2 + R() * 0.8
       const vx = (R() - 0.5) * 2, vy = 0.6 + R(), vz = (R() - 0.5) * 2
       D.spawnDust(x, 0.3, z, size, c.mat, vx, vy, vz)
-      if (this.onImpact) this.onImpact(x, 0.0, z, Math.floor(n / (seg + 1)), 12.0)
+      if (this.onImpact) this.onImpact(x, 0.0, z, Math.floor(n / (seg + 1)), 12.0, tb.quota)
     }
     this.sfx('collapse_big', { minGap: 0.05, gain: 1.0 })
     if (this.onTopple) this.onTopple(tb.px + tb.dx * tb.L, tb.pz + tb.dz * tb.L, tb.dx, tb.dz, tb.L)
@@ -568,7 +574,7 @@ export class CollapseSystem {
           const n = ch.cells.length
           if (n >= 30) this.sfx('collapse_big', { minGap: 0.25, gain: Math.min(1.0, 0.5 + n / 200) })
           else this.sfx('rubble_fall', { minGap: 0.08, gain: Math.min(1.0, 0.4 + n / 60) })
-          if (this.onImpact) this.onImpact(ch.px, Math.max(bottom, 0.0), ch.pz, n, speed)
+          if (this.onImpact) this.onImpact(ch.px, Math.max(bottom, 0.0), ch.pz, n, speed, ch.quota)
           this.chunks.splice(i, 1)
           if (this.onRemove) this.onRemove(ch)
           removed = true

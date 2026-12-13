@@ -66,10 +66,27 @@ assets/scripts/
 | P4 | 第三至五章 60 单：生成器、大地块、按栋激活、连廊 / 分段起爆 / 夜班等特殊单 | |
 | P5 | 233 平台：激励视频 7 点位、存档（本机）、成绩（按决定）、百度统计、安全区、低内存 | 代码与本地验收完成（port/plat，见第 7 节）；百度站点 ID、appKey / cpId 待填，真机待验 |
 | P6 | 对照验收（截图、对拍、全单通关脚本）、打包、预览、提交预览给用户确认 | 打包 / 233 预览 / 界面验收脚本已有（port/plat）；原版画面对照、提交预览未做 |
-| P7 | 爬塔「拆遍全城」（原版 1.0.23 起，基线 2bf27d7）：方案 `docs/port/TOWER-PLAN.md`，按原版 M1 → M5 分阶段 | M0（数据 + 纯逻辑 + Wall 字段 + 方案）完成（port/tower）；M1 骨架完成（port/tower-m1）：首页进塔、1–20 层、整备 / 四张卡 / 顶栏 / 右上方块 / 搬运中、7 个广告位、塔存档 / 钱包、爬塔最高层成绩；**M2 武器与升级完成（port/tower-m2）**：破城巨锤 .glb 模型 / 三段 / 无冷却 / 点按缓冲 / 冲击波 / 震裂区 / 打击特效、TowerFx、Lv1–30 与 9 技能接进手感、三把档位、技能键 / 攻击键倒计时、超武入口和面板、爬塔称号 13 个；**M3 区段与规则完成（port/tower-m3）**：21–40 层大地块、41–80 层整图（同区段不重载、光柱 / 直达下一栋、过图不计时）、Boss 四规则、词缀、黄金屋 / 极脆层、三选一换一批、结构疲软、夜间层；**M5 前半完成（port/tower-m5）**：81–120 层全城加固 + 4 个 Boss、121 层起无限层（循环 81–120、耐久 ×2.5^圈、存档只留两圈）整局打通，T06–T09 按真实楼层、成绩页写圈数，8 个 tower_* 埋点核对，node 全流程测试 1–240 层 + 真拆压测，整图分画质性能；M4（9 把超级武器）、M5 后半（同步原版最新数值、真机性能、提交预览）待做 |
-
+| P7 | 爬塔「拆遍全城」（原版 1.0.23 起，基线 2bf27d7）：方案 `docs/port/TOWER-PLAN.md`，按原版 M1 → M5 分阶段 | M0（数据 + 纯逻辑 + Wall 字段 + 方案）完成（port/tower）；M1 骨架完成（port/tower-m1）：首页进塔、1–20 层、整备 / 四张卡 / 顶栏 / 右上方块 / 搬运中、7 个广告位、塔存档 / 钱包、爬塔最高层成绩；**M2 武器与升级完成（port/tower-m2）**：破城巨锤 .glb 模型 / 三段 / 无冷却 / 点按缓冲 / 冲击波 / 震裂区 / 打击特效、TowerFx、Lv1–30 与 9 技能接进手感、三把档位、技能键 / 攻击键倒计时、超武入口和面板、爬塔称号 13 个；**M3 区段与规则完成（port/tower-m3）**：21–40 层大地块、41–80 层整图（同区段不重载、光柱 / 直达下一栋、过图不计时）、Boss 四规则、词缀、黄金屋 / 极脆层、三选一换一批、结构疲软、夜间层；**M5 前半完成（port/tower-m5）**：81–120 层全城加固 + 4 个 Boss、121 层起无限层（循环 81–120、耐久 ×2.5^圈、存档只留两圈）整局打通，T06–T09 按真实楼层、成绩页写圈数，8 个 tower_* 埋点核对，node 全流程测试 1–240 层 + 真拆压测，整图分画质性能；**M4a 超武框架 + 5 把单发超武完成（port/tower-m4a）**：Wall 只读支撑分析器、分帧塌落队列（每帧 3000 格 / 配额来源 / Boss 60%）、ctx 公共接口、出错停用、爬塔塌落改分帧，链锤 / 集束枪 / 链枷 / 轨道炮 / 打桩机能解锁 / 装备 / 试用；M4b（空袭 / 黑洞 / 核爆 / 龙卷风）、M5 后半（同步原版最新数值、真机性能、提交预览）待做 |
 ## 4. 进度记录
 
+- 2026-12-14（port/tower-m4a，从 master 703cb1f）：**爬塔 M4a：超级武器框架 + 5 把单发超武**（TOWER-PLAN §8 M4a 行；原版 2bf27d7；接入点对照 TOWER-PLAN §2.5，M4b 怎么接 §11）。逐项：
+  · Wall 支撑分析器（一，1c5b69c）：wall.ts 加原版 BeginAnalyzeSupport / StepAnalyzeSupport / AnalyzeSupport / DetachCells（只读传播 + excluded 表 + 碎块预演最多两轮，工作量记法照抄）和 damageSeq
+    （ApplyDamage 打碎了东西 / DestroyBox +1）。新对拍 tower-wall-analyze：oldhouse / factory / 外壳碎块楼各 1545 步（预算 1 / 120 / 800 / 整层 0.6 倍 / 不限，分析做到一半再打墙，危楼 1.8 / 2.6，
+    按批 37 / 64 / 200 / 512 抠格）逐步一致；分析结果 = SolveSupport。合同模式不调这些，wall.test 照旧。
+  · 框架纯逻辑（二，3a4c0a2）：game/tower/arsenal/settle.ts（≈ main.lua ars_ 队列第 1062–2040 行：sliced / deferred 3 帧 / hitSeq 按「墙 × 配额来源」/ settledDmgSeq / impactFeedback，
+    flushSlicedSettle 每帧 3000 格 + 分析工作量 max(调用上限 × 3, 6000) + 6 / 18 毫秒时间预算、8³ 块分批 detachCells + Collapse.spawn 带配额），damage.ts（damageWallSelective / ctx.Damage / DamageBox / Raycast /
+    RaycastAll / FindSolidCells，luaSort 复现 table.sort），ctx.ts（ensureCtx 同名同参，Lua 多返回值见第 6 节），5 个武器模块 chain_hammer / cluster_gun / flail / railgun / quake_piler（install 到注册表的模块对象，
+    数据照旧从导出数据来），fx-root.ts（≈ TowerFx.Root：武器自己挂的场景节点）。新对拍 tower-arsenal-m4a：原版那边真 Wall.lua + 抠出来的 main.lua ars_ / damageWallSelective / ensureCtx + 真 Arsenal/<id>.lua，
+    233 这边 wall.ts + settle / damage / ctx + 注册表里的模块，同剧本（站位 / 朝向 / Lv1–30 / boost / 蓄力 / 收回 / 帧推进）逐步比特效全部参数、音效、震屏 / 顿帧、飘字、每次 Damage 打碎格数、喷碎渣、
+    分帧塌落批次（含配额来源）、塌落飘字、剩余实心格、每帧用格数、队列长度：5 把 56–156 步 + 配额剧本 37 步全一致。
+  · 接主循环（三，26ff360）：main/arsenal-glue.ts（makeCtx、出手 / 挥动 / 收回 / 大招的超武分支、持续体 Update / HasActive（通关卡背面接着跑）、爬塔 settleStructure / 范围爆破 / 塌落砸击 / 连续工具统一进分帧队列、
+    出手塌落提示推迟到真掉下来、ars_.clear、准星 AimText、超武 .glb 懒加载 + 占位模型 + glow 每帧 colors.glow × 呼吸、ArsenalFxRoot 世界模型）；game.ts 只加一行一行的挂钩（构造、onImpact / onSwing / fireUltimate /
+    settleStructure / applyRadialDemolish / 出手塌落 / onChunkImpact / 每帧 / clearTowerSkillCds / viewModel / 准星 / 调试口）。tools.ts：超武 W.poses / W.viewFit、按住型 hold → holding → return_strike、CancelAction /
+    onRelease（tools 对拍加超武 7 段 1401 帧逐帧一致）。collapse.ts：块带配额来源、onImpact 第 6 个参数（合同模式不给）。界面：towerSuperPorted 读 arsenalPorted，超武面板「视频解锁」/「装备」、Boss 卡「解锁<短名>」、
+    失败卡 / 整备「试用」对这 5 把打通（M4b 四把照旧拦下「暂未实装」）。新整局测试 game-tower-m4a；game-tower-m2 / m3 跟着改（见第 6 节）。
+  · 构建 / 验收（四 / 五，8f92c49 / 635dd90）：5 个 .glb 进 assets/resources/weapons，Cocos 3.8.8 gltf 导入（Body / Body_Glow 网格、各槽材质、预制体），运行时 render/weapon-mesh.ts 照 M2 读；触控出手键显示武器动词
+    （原版 TouchPad status_.verb：甩链 / 连射 / 甩锤 / 蓄炮 / 砸地）；截图脚本 tower-m4a-shots、性能场景 scenarios/perf-arsenal。验收见第 7 节末「爬塔 M4a」。
+  · 没做（留给后面）：M4b 四把（双模普攻 + 大招、球形吸碎渣 ctx.PullDebris 要先给 game/debris.ts 加 PullSphere）；settleStructure 的 12 毫秒期限（233 同步算完，第 6 节）；Collapse 爬塔版建块预算（第 6 节）。
 - 2026-12-13（port/tower-m5，从 master 5bea07f）：**爬塔 M5 前半：81–120 层（全城加固 + 4 个 Boss）、121 层起无限层、全流程收尾**（TOWER-PLAN §8 M5 行；原版 2bf27d7 / 1ffe03b）。
   原版 1ffe03b 的逻辑（clearedRegionKey / worldSegment_ / FloorMeta 无限元数据 / Hardness ×2.5^圈 / PruneEndless / 「已开启无限加固！」/ 90–120 层 Boss 解锁）是 2bf27d7 的祖先，
   M0 移植 Tower / TowerTune / TowerSave / TowerCards 时已带上、M3 接整图时已按 opts.clearedKey 读拆平记录，所以这一轮主要是在主循环里整局打通、补测试和验收（接入点对照见 TOWER-PLAN §2.4）：
@@ -452,8 +469,9 @@ assets/scripts/
 - ~~【移植改动】巨锤 glow 自发光：233 的材质参数在顶点里，自发光 = 底色 (1.0, 0.84, 0.26) × pulse、8/255 一级量化换网格；MatSpecColor 按 Rec.709 灰度 0.20~~
   → **port/fxcolor 已改成和原版一致**：glow_gold 单独一个材质，自发光色走 uniform = (1.0, 0.76, 0.16) × pulse（不量化、不换网格），F0 按原版运行时 shader 取 MatSpecColor 最大分量 0.25。
   M4 超级武器的 glow 槽照同一个办法（opaqueGlow + glowChannel + setGlowPulse，见第 4 节 port/fxcolor）。
-- 【移植改动】超武分帧塌落队列（ars_.queueTowerSettle / recordCellsUsed）是 M4：爬塔里范围伤害 / 脉冲强化先照合同走 pendingSettle（下一拍结算）。
+- ~~【移植改动】超武分帧塌落队列（ars_.queueTowerSettle / recordCellsUsed）是 M4：爬塔里范围伤害 / 脉冲强化先照合同走 pendingSettle（下一拍结算）。~~ → M4a 已接（爬塔统一进分帧队列，同原版）。
 - 【移植改动】M4 的 9 把超级武器只有数据（注册表照常加载），超武列表照原版显示「第 N 层首领解锁 / 视频解锁」，但点「视频解锁」/「装备」在 glue 里拦下提示「暂未实装」（M1–M2 只开放 1–20 层，正常走不到）。
+  → M4a 起链锤 / 集束枪 / 链枷 / 轨道炮 / 打桩机已移植、不再拦；只剩 M4b 四把（空袭 / 黑洞 / 核爆 / 龙卷风）照旧拦。
 - 【移植改动】同步 2bf27d7（合同模式部分）时漏掉的两处，M2 一并补上：火箭弹半径 × 工具范围加成、硬度用 effectivePower；奇点炮伤害 / 半径 × State.UltBoost、硬度用 effectivePower（原版这两处不分模式）。
 - 【移植改动】全屏闪光（Hud.ScreenFlash）做成 DOM 层，在提示 / 加载层之上、黑场之下，不吃点击，按真实时间淡出。
 
@@ -490,7 +508,7 @@ assets/scripts/
 - 【M1 移植错误，M3 修】碎渣 / 塌落折现原版是 `wall.incomeMul or 1`（Lua 里 0 不算假，保留楼 / 整图别的地块 incomeMul = 0 → 不折现），233 写成 `|| 1` 把 0 当成 1，
   爬塔保留楼的碎渣照样进钱。debris.ts / collapse.ts 改成 `?? 1`；合同模式 incomeMul 从不为 0，不受影响（合同测试全过）。
 - 【移植改动】M3 开放到第 80 层后，第 30 / 50 / 60 / 70 / 80 层 Boss 卡的「解锁<武器>」和失败卡 / 整备战前助推的「试用<武器>」会指向 M4 还没移植的超级武器（雷霆链锤、集束爆破枪 …）：
-  tower-glue 拦下提示「暂未实装」、不拉视频（同 M2 超武面板的兜底）；M4 移植完去掉。
+  tower-glue 拦下提示「暂未实装」、不拉视频（同 M2 超武面板的兜底）；M4 移植完去掉。→ M4a 起这 5 把放行（towerSuperPorted 读注册表的 arsenalPorted），M4b 四把照旧拦。
 - 【移植改动】浏览器里大地块 / 整图开打前先把这块地（整张图上没拆平的地块）用到的楼型二进制读好（「搬运中…」遮罩挡着，算 Tower 的暂停），原版同步读本地文件。
 - 【233 版省内存，原版没有】整图（41–80）冻结楼时：一格没拆的退回代理（样子一样，走近照样重建）、整栋拆空的（emptyDone）不留冻结外观，只有拆了一部分的留冻结外观
   （District.leanFreeze，只在整图模式开）。原因：233 的冻结外观是带 1.5 倍余量的动态网格、JS 里还留一份，实测每栋约 3.5 MB，整图走一个区段冻结上百栋会吃掉几百 MB；
@@ -518,6 +536,31 @@ assets/scripts/
   （原版同步装完才弹，和遮罩不会同时出现）。233 在界面层（ui/DomUi.ts）遮罩挂着时先按住提示条、遮罩收了再照常显示，时长从那时算；只在爬塔遮罩时生效，合同模式不受影响。
 - 【测试工具】整局测试的「杀进程重开」（tools/tests/_game.mjs newGame keepStore）原来先 State.reset()（会顺手存一份默认存档）再读档，盘上的合同存档被默认档盖掉，
   连杀两次时第二次读到的是默认档（M5 全流程测试第 57 层查出来的；游戏本身开机不 reset，不受影响）。改成读完把原样放回。
+
+爬塔 M4a（port/tower-m4a，原版 2bf27d7）：
+- 【原版】main.lua 第 1340 行 cancelWallSettle：`local targetQ = (onlyQuota == ars_.NO_QUOTA) and nil or onlyQuota`——Lua 的 `a and nil or b` 恒等于 b，传 NO_QUOTA 时 targetQ 还是 NO_QUOTA：
+  无配额任务（job.quota 是 nil）删不掉、塌落飘字状态不清、markClean 时不同步 settledDmgSeq / settledSolid（不是 markClean 时还会把 NO_QUOTA 当配额「作废」掉）。NO_QUOTA 只在 markClean 的两处传进来
+  （ctx.Settle 显式 0、enqueueSlicedSettle cap ≤ 0），正常流程走不到。照搬（settle.ts 注明）。
+- 【原版】5 把 M4a 武器的 ctx.Damage 都传 `hitX = hp.x`（世界坐标），而 Wall:ApplyDamage 的 hitX 要格子下标；它们每次都带 maxCells，走 damageWallSelective（不看 hitX），所以没出事。
+  要是哪次不带 maxCells 走到 ApplyDamage，原版会按世界坐标当下标索引越界报错（模块被停用）；233 越界是 undefined、直接跳过直击格。照搬（M4b 四把不传 hitX）。
+- 【原版】集束枪粘弹的发光核 `Mat.Glow(1.00, 0.22, 0.01, 1.55)`、链枷甩球发光带 `Mat.Glow(1.00, 0.10, 0.08, 1.7)` 把发光倍率当透明度传了（M0 记过）：Urho 里透明度 > 1 就是不透明，
+  233 按「不透明 + 自发光」：opaqueGlow(glowChannel(键, glowWarm(r, g, b)), r, g, b, 粗糙 1, 金属 0, 高光 0)（fx-root.ts opaqueMatGlow）。
+- 【原版】链枷 Fire 第 154 行用 `W.colors.iron`（不存在），光束恒用兜底色 (0.45, 0.48, 0.52)。照搬。
+- 【原版】打桩机射线第 120 行用 `W.tool.range`（不乘范围加成，别的武器都乘 b.range）。照搬。
+- 【原版】集束枪的 W.colors.glow (1.00, 0.22, 0.01) 和模型 VIEW_SPEC.glowRgb (1.00, 0.20, 0.01) 不一样：建材质用后者、每帧呼吸用前者（Tools.lua collectArsenalGlows）。照搬。
+- 【原版】碎块格子表 pieceCells 用 pairs(d.pieceOf) 建（Wall.lua 第 317 行，碎块内先后不定）；超武每次 Damage 都带 maxCells，截断常落在碎块中途，先掉哪几格原版自己也不定。233 按下标从小到大，
+  对拍时把原版的排成按下标（tower-arsenal-m4a 注明）。
+- 【移植改动】settleStructure 爬塔分支原版给 SolveSupport 12 毫秒期限（超时把碎块多算的那一两轮推到下一帧、跨楼支撑的楼进队列）：233 的 solveSupport 一口气算完（只影响一帧里碎块楼的那一两轮，
+  外壳楼巨锤一锤塌很大一块时可能多花几毫秒）。
+- 【移植改动】原版 ars_ 的表是弱键表、用 pairs 遍历（同一帧多栋楼的 deferSettle 同时到期时谁先进队不定）：233 用 Map（按插入先后）。对拍剧本避开了多栋同帧到期。
+- 【移植改动】时间预算（每次 6 毫秒、整帧 18 毫秒）原版用 os.clock（CPU 时间），233 用 performance.now（墙钟）。只影响一帧里分析 / 抠格做到哪儿停（格数预算不变）。
+- 【移植改动】Collapse 爬塔版建块预算（原版 Collapse.Update 第 469 行 flushBudget：这一帧 Lua 已经用了 4 毫秒就 0、否则 2 毫秒，连延两帧兜底放行）没跟：233 照旧每帧 5 毫秒。
+- 【移植改动】Lua 多返回值：ctx.Damage / DamageBox 返回打碎格数，第二个返回值 { destroyed, damaged, blocked } 放 ctx.lastDamageInfo；ctx.Settle 返回 [掉了几格, 合计]。
+- 【移植改动】超武 .glb 第一次装备时才读（懒加载，巨锤照旧开机读）：读到之前手上是原版 buildFallbackModel 那个占位（黑钢长方块 + 手套），读到换掉（浏览器里通常一两帧）。
+- 【移植改动】Tools.lua 的 W.AnimateView 钩子没搬（原版 9 把都没用到）。
+- 【移植改动】ctx.Toast 的颜色是原版 { r, g, b, a }（0–255）时换成 CSS rgb()；ctx.PullDebris 走 CtxEnv.pullDebris，233 碎渣还没有球形吸附（M4b 黑洞 / 龙卷风要补）。
+- 【移植改动】M4a 起爬塔塌落 / 范围伤害 / 塌落砸击都进分帧队列（原版如此），整局测试里的随机数序列跟着变：game-tower-m2 的挑格辅助会挑到朝屋里的面 / 背后太薄的墙，
+  改成挑站位在楼外的、脉冲强化每级最多换 20 个格子直到出现该级那一下；game-tower-m3 第 30 层 Boss 卡「解锁链锤」从「暂未实装」改成看完到手。
 
 ## 7. 233 平台验收（port/plat，2026-12-11 夜）
 
@@ -672,6 +715,40 @@ assets/scripts/
   第 120 层「双金·限时·加固」、第 121 层「加固·危楼·加速」、第 130 层「危楼·加固·限时」、第 161 层「危楼·限时·加固」）。
 - 性能（81–120 / 无限层整图，三档）：见第 7.1 节末「爬塔 M5 前半」。Mac 上三档都 60 帧、和 M3 / 合同 #80 一个量级，没超预算，**没启用降档**。
 - 没验：真机帧率 / 发热 / 内存；百度后台实看（站点 ID 已在构建默认值里，`_hmt` 本地核对过）；超级武器（M4）；出包前同步原版最新数值后的复跑（主会话）。
+
+爬塔 M4a 验收（port/tower-m4a，2026-12-14，`sh tools/locked-build.sh` 的 build/web-mobile，357 个文件；新 .ts 的 .meta 是 importer typescript、5 个 .glb 是 gltf，构建后没有 `importer: "*"`）：
+- `npm test` 61/61（新 tower-wall-analyze、tower-arsenal-m4a、game-tower-m4a；tools 加超武一段；game-tower-m2 / m3 跟着改见第 6 节）；`npx tsc --noEmit`、`-p tsconfig.ui.json`、`npm run check:logic` 全过；
+  合同模式（wall / collapse / game-contract / levels / training …）、M0–M3 爬塔对拍和整局测试全过。
+  · 分析器对拍：3 栋楼 × 1545 步逐步一致（分帧 4500 步，其中 743 步是没做完就让出的）；整条链对拍：5 把 × 56–156 步 + 配额剧本 37 步逐步一致（特效 984 次、Damage 582 次、分帧塌落 11161 格）。
+  · 每把武器锁住（game-tower-m4a）：链锤 Lv1 最多 4 跳、每跳 × 0.82，Lv10 6 跳，Lv20 每 5 击天雷，Lv30 不衰减；集束枪弹匣 6 → 打空装弹（准星「装弹中」、再按提示「装弹中」）→ 1 秒起爆 + 2 米连爆，
+    Lv10 弹匣 10（准星「粘弹 10/10」）、Lv20 引信 0.5、Lv30 连爆 3 米，粘弹模型挂世界、起爆删掉；链枷按住挥出去 4 点、松手收回 4 点，Lv10 球径变大、Lv20 双球（16 点）、Lv30 收回冲击波；
+    轨道炮隧道 1.5 米 + 横切、Lv10 2 米、Lv20 蓄力 0.8 秒、Lv30 末端爆裂；打桩机半径 10 / 冷却 4 秒（× ToolCdMul → 攻击键倒计时）、Lv10 14 米、Lv20 冷却 2.5、Lv30 两次余震。
+    模型：5 把都是 .glb（Body / Body_Glow / 手套 / muzzle），主色槽 = 原版调色板，glow 槽自发光通道每帧 = colors.glow × 呼吸。
+  · 单帧 ≤3000：5 把真打期间每帧峰值 2548 格；第 21 层大地块「d2」轨道炮 Lv30 连轰打掉约 3.4 万格（34165–34181）、130–151 帧有掉落、每帧峰值 2583–2703（塌落有用到真实时间片，几次跑数字略有出入）；
+    Boss 层（第 10 层）配额 = 剩余 28762 × 60% = 17257，直伤 / 分帧塌落 / 带配额的碎块落地（112–130 次）合计正好打掉 17257 格就停。出错自动停用：模块抛错 → 停用、主循环照跑；换层清粘弹 / 持续体 / 队列。
+  · 解锁和广告：首领层没打不能看；超武面板「视频解锁」看完 → 永久拥有并装上，关闭 / 失败不发奖不计次（node 整局 + 浏览器 ads 场景）；Boss 卡「解锁链锤」看完到手；
+    失败卡「试用集束枪 / 链锤」看完重开本层直接拿在手上；M4b 四把照旧「暂未实装」；不支持视频（ads --ad none）超武面板没有「视频解锁」和看视频字样、点了不拉视频。局内提示全部 ≤10 字。
+- 浏览器截图：`node tools/browser/run.mjs tools/browser/tower-m4a-shots.mjs --gpu --size 844x390@2 --port 18530 --out .cache/tower-m4a-shots/mobile`（电脑 `--pc --size 1280x590@1 --port 18531 … /pc`），各 26 张，没有脚本报错（唯一一条 `ERR_FAILED` 是 run.mjs 拦掉的外站请求，所有场景都有）：
+  超武面板、5 把各 待机 / 普攻命中 / 命中后 / 强化（链锤 Lv30 天雷、集束枪粘弹 + 起爆 + Lv30 连爆、链枷挥出 / 按住 / 收回 / Lv30 冲击波、轨道炮蓄力 / 贯穿 / Lv30 末端爆裂、打桩机砸地 / 塌方 / Lv30 余震）、
+  第 30 层 Boss 卡「解锁链锤」、失败卡「试用链锤」。对照图 `.cache/tower-m4a-shots/cmp_models.png`（左原版 资料/爬塔验收/M4全部截图 *_hold、右 233 待机）、`cmp_fire.png`、`sheet_ui.png`。
+  · 和原版对照：5 把模型的位置 / 大小 / 角度 / 主色 / 发光色一致（链锤深蓝 + 电青、集束枪军绿 + 橙、链枷铁黑 + 红、轨道炮陶瓷白 + 电蓝、打桩机工程黄 + 土橙）；特效是同一套 TowerFx（叠加光束 / 爆点 / 贴地环 / 折线电弧），
+    链枷甩球残影、粘弹模型同原版形状；出手键动词同原版（甩链 / 连射 / 甩锤 / 蓄炮 / 砸地）。原版截图（M4全部截图）是 1.0.2x 的 80% 达标版本、站位不同，只做定性对比；手机实录里没有超武（手机账号没解锁）。
+- masks（844×390 / 568×320 / 1024×768）：28 个弹层全部铺满、0 个按钮出屏 / 被裁 / 进安全区（超武面板、爬塔 HUD「超武」方块照旧）；ads、ads --ad none 场景全过（新加超武「视频解锁」三分支 / 不支持视频）。
+- 性能（`node tools/browser/run.mjs tools/browser/scenarios/perf-arsenal.mjs --gpu --size 844x390@3 --port 18533 --quality <画质>`，Mac + ANGLE Metal 无头 Chrome，画布 1266×585，负载 4.8–5.4；**不代表手机**）：
+  第 21 层大地块站在最大那栋楼（3.4 万格）前，5 把都 Lv30、各按住打 6 秒（集束枪 / 链锤 / 打桩机每 0.25 秒清一次出手冷却；链枷 / 轨道炮按住 / 松手交替），每格「帧率 / 绘制 / 三角形 / 每帧 + gl.finish 中位·95%（ms）/ TowerFx 实例峰值 / 每帧掉落峰值格数」：
+
+  | 武器 | 低 | 中 | 高 |
+  |---|---|---|---|
+  | 集束枪 | 59.7 / 139 / 11 万 / 3.0·5.8 / 12 / 2597 | 59.7 / 287 / 25 万 / 3.3·4.9 / 12 / 2739 | 59.5 / 233 / 36 万 / 2.9·4.8 / 12 / 2597 |
+  | 链锤 | 59.8 / 163 / 9 万 / 2.7·4.8 / 26 / 2561 | 59.5 / 210 / 22 万 / 3.0·4.8 / 26 / 2979 | 59.8 / 271 / 34 万 / 3.1·5.1 / 26 / 2573 |
+  | 链枷 | 60.0 / 122 / 9 万 / 3.4·5.6 / 12 / 2559 | 59.8 / 165 / 15 万 / 3.3·5.2 / 12 / 2559 | 59.8 / 219 / 30 万 / 3.2·5.2 / 12 / 2559 |
+  | 轨道炮 | 59.8 / 213 / 11 万 / 3.2·5.5 / 26 / 2559 | 59.6 / 268 / 26 万 / 3.0·4.7 / 26 / 2559 | 59.8 / 300 / 36 万 / 3.2·5.1 / 26 / 2559 |
+  | 打桩机 | 59.8 / 168 / 7 万 / 2.5·5.0 / 12 / 2597 | 59.6 / 178 / 9 万 / 2.4·4.5 / 12 / 2586 | 59.8 / 220 / 19 万 / 2.2·4.4 / 10 / 2586 |
+
+  · rAF 一直 60；引擎每帧 JS 中位 2.3–3.1 ms、95% 7.0–8.4 ms，每帧逻辑中位 0.7–1.3 ms、6 秒里最慢一帧逻辑 30–34 ms（偶发单帧尖峰，出帧最慢 17–33 ms；原因没细查，疑为大塌方起头建批 / GC）；分帧塌落每帧都压在 3000 格以内，大塌方摊成上百帧；
+    JS 堆 92–196 MB（塌落 / 碎渣多时高，GC 前）；贴图显存 低 1.7 / 中 3.7 / 高 9.7 MB。超武自己的特效峰值不大（TowerFx 10–26 个实例、武器自己挂的场景节点 ≤3），主要开销还是塌落块和碎渣。
+  · **手机要主会话真机测**（尤其低端机上大塌方期间的 JS 时间、发热）。
+- 没验：真机触控手感 / 帧率 / 内存；M4b 四把（双模大招、球形吸碎渣）；泛光开关对超武发光件的观感（泛光仍默认关）。
 
 ### 7.1 画面升级分画质实测（port/render2，2026-12-13）
 

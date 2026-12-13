@@ -269,6 +269,7 @@ export class UiGlue {
     p.active = g.isMobile
     p.forced = g.padForced
     p.tool = curId
+    p.verb = (g.tools.current() as any)?.verb ?? null // 原版 main.lua 第 5653 行
     p.charge = g.tools.chargeLevel()
     p.charging = g.tools.isCharging()
     p.blast = g.blast.count() > 0 && !g.blast.armed() ? g.blast.count() : 0
