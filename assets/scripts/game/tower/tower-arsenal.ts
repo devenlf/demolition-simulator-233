@@ -8,6 +8,7 @@
 //   · SafeCall 里的 print 换成 console.warn；pcall → try/catch。
 //   · PerpAxes 用纯 {x,y,z}（原版 Vector3）。BuildMeshView（模型 + 调色板 + glow 材质）属渲染层，见 docs/port/TOWER-PLAN.md。
 import { TOWER_ARSENAL } from '../data/tower-arsenal'
+import { ARSENAL_IMPLS } from './arsenal/index'
 
 export type Rgb = [number, number, number]
 export interface Vec3 { x: number; y: number; z: number }
@@ -200,6 +201,9 @@ export function moduleFromData(d: any): ArsenalWeapon {
   delete (W as any).hasSkillCooldownFn
   if (d.hasSkillFn) W.Skill = SKILL_PLACEHOLDER
   if (d.hasSkillCooldownFn && SKILL_CD_FN[d.id]) W.SkillCooldown = SKILL_CD_FN[d.id]
+  // M4 起：已移植的武器把函数挂上（game/tower/arsenal/index.ts；M4a 五把，M4b 四把照加）
+  const install = ARSENAL_IMPLS[d.id]
+  if (install) install(W)
   return W
 }
 
