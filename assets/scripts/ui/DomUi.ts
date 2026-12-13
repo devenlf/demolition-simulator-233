@@ -357,6 +357,19 @@ export class DomUi {
     if (f > 0.001) css(this.fadeEl, 'opacity', f.toFixed(3))
   }
 
+  private measureCtx: CanvasRenderingContext2D | null = null
+  /** 量一行粗体字的宽（基准像素；飘字摆位置用，≈ 原版 UI.MeasureTextWidth） */
+  measureText(text: string, px: number): number {
+    if (!this.measureCtx) {
+      const c = document.createElement('canvas')
+      this.measureCtx = c.getContext('2d')
+    }
+    const ctx = this.measureCtx
+    if (!ctx) return Array.from(text).length * px
+    ctx.font = `700 ${px}px MiSans, Twemoji, "PingFang SC", "Microsoft YaHei", sans-serif`
+    return ctx.measureText(text).width
+  }
+
   /** 称号解锁横幅：不挡操作，几条叠起来各自 3.3 秒消失 */
   pushTitleToast(name: string, icon?: string) {
     const live = Array.from(this.titleToasts.children) as HTMLElement[]

@@ -268,15 +268,23 @@ export interface FloatView {
   /** 稳定 id（同一条飘字每帧同一个 id） */
   id: number
   text: string
-  /** 屏幕坐标（已经加上上升量） */
+  /**
+   * 摆好的框中心（基准像素，已经加上上升量、避开别的飘字和连击字、夹在屏幕里；原版 2bf27d7 Hud.Update 飘字那段）。
+   * 界面照原版：字条宽 260、左边 = x − 130、上边 = y − h / 2
+   */
   x: number
   y: number
-  /** 出现了多少秒（原版 life 1.1 秒：前 60% 不透明，之后淡出；前 0.12 秒放大弹一下） */
+  /** 框高（基准像素，没缩放） */
+  h?: number
+  /** 出现了多少秒（上浮用；合并后不回退） */
   t: number
+  /** 不透明度（前 60% 寿命不透明，之后淡出）、弹一下的缩放（刚出现 / 刚合并时 0.12 秒） */
+  alpha?: number
+  scale?: number
   color?: UiColor
   /** 字号 pt（原版默认 18） */
   size?: number
-  /** 投影失败（在背后）时给 false 隐藏 */
+  /** 投影失败（在背后）或屏幕上摆不下时给 false 隐藏 */
   visible?: boolean
 }
 

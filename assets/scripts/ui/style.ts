@@ -213,7 +213,7 @@ ${gaps()}
 .notice-a{font-size:${pt(18)};color:${C.orange};font-weight:700;flex-shrink:0;}
 .notice-t{width:230px;text-align:center;font-size:${pt(18)};color:${C.yellow};font-weight:700;white-space:normal;flex-shrink:0;}
 .toast-t{max-width:720px;width:100%;text-align:center;font-size:${pt(20)};font-weight:700;text-shadow:${TS};white-space:pre-line;transition:opacity 0.2s;}
-.float{position:absolute;left:0;top:0;width:200px;text-align:center;font-weight:700;text-shadow:${TS};white-space:nowrap;will-change:transform,opacity;}
+.float{position:absolute;left:0;top:0;width:260px;text-align:center;font-weight:700;text-shadow:${TS};white-space:nowrap;will-change:transform,opacity;}
 .wlabel{position:absolute;left:0;top:0;width:220px;text-align:center;font-size:${pt(13)};text-shadow:${TS};white-space:nowrap;}
 .fade{position:absolute;left:0;top:0;right:0;bottom:0;background:#000;pointer-events:none;}
 .perf{position:absolute;top:132px;left:12px;right:12px;font-size:${pt(13)};color:rgba(255,255,255,0.92);text-shadow:${TS};white-space:pre-line;}

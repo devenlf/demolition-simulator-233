@@ -619,7 +619,7 @@ export class HudLayer {
     }
   }
 
-  /** 飘字（原版 life 1.1 秒：前 60% 不透明后淡出，前 0.12 秒放大弹一下）、场景标签 */
+  /** 飘字（位置、不透明度、弹一下的缩放都由主循环摆好，见 main/hud-state.ts）、场景标签 */
   private updateWorld(v: HudView, scale: number) {
     const k = 1 / Math.max(0.01, scale)
     const seen = new Set<number>()
@@ -630,15 +630,16 @@ export class HudLayer {
         e = div('float', this.worldLayer)
         this.floats.set(f.id, e)
       }
-      const life = 1.1
-      const a = f.t < life * 0.6 ? 1 : Math.max(0, 1 - (f.t - life * 0.6) / (life * 0.4))
-      const pop = f.t < 0.12 ? 1 + (0.12 - f.t) * 3 : 1
+      const a = f.alpha ?? 1
+      const pop = f.scale ?? 1
+      const h = f.h ?? 28
       show(e, f.visible !== false && a > 0)
       setText(e, f.text)
       css(e, 'color', color(f.color, C.gold))
       css(e, 'font-size', pt(f.size || 18))
+      css(e, 'line-height', `${h}px`)
       css(e, 'opacity', a.toFixed(3))
-      css(e, 'transform', `translate(${(f.x * k - 100).toFixed(1)}px,${(f.y * k - 12).toFixed(1)}px) scale(${pop.toFixed(3)})`)
+      css(e, 'transform', `translate(${(f.x - 130).toFixed(1)}px,${(f.y - h * 0.5).toFixed(1)}px) scale(${pop.toFixed(3)})`)
     }
     for (const [id, e] of this.floats) {
       if (!seen.has(id)) {

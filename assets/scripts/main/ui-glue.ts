@@ -77,7 +77,8 @@ export class UiGlue {
   }
 
   /** 每帧拼界面数据（≈ Hud.Update / UpdateContract / Home.Refresh / 各面板 Refresh） */
-  build(toScreen: (x: number, y: number, z: number) => { x: number; y: number } | null): UiView {
+  /** screen = 1 基准像素多少 CSS 像素 + 视口 CSS 宽高（飘字在基准像素里摆位置；Boot 给 DomUi 的；node 测试不给按 1 倍 1150×531） */
+  build(toScreen: (x: number, y: number, z: number) => { x: number; y: number } | null, screen?: { scale: number; w: number; h: number }): UiView {
     const g = this.g, v = this.view
     const pop = g.popups
     const modal = g.isModal()
@@ -125,7 +126,8 @@ export class UiGlue {
     h.ult = cur && cur.id === 'ad_plasma' ? { cd: g.ultCd } : null
     h.banner = g.ui.banner ? { kind: g.ui.banner.kind, text: g.ui.banner.text, remain: g.ui.banner.remain ?? null, total: g.ui.banner.total ?? null } : null
     h.boost = g.ui.boost && !g.ui.cratesModal ? V.boostCardView(g.ui.boost, g.ui.boostLeft) : null
-    const pr = g.hud.project(toScreen)
+    g.hud.combo = g.combo   // 飘字要让开准星旁的连击字
+    const pr = g.hud.project(toScreen, screen)
     h.floats = pr.floats
     h.labels = pr.labels
     h.perf = g.hud.perf

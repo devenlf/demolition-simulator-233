@@ -177,6 +177,7 @@ export class Boot extends Component {
       if (modal && typeof document !== 'undefined' && document.pointerLockElement) document.exitPointerLock()
     }
     g.onLoopOff = () => ui.pad.setLoop(false)
+    g.hud.measure = (text, px) => ui.measureText(text, px)   // 飘字摆位置按真实字宽（≈ UI.MeasureTextWidth）
     const glue = new UiGlue(g, {
       onTryPad: () => { g.isMobile = true; g.padForced = true },
       iap: () => (platform.iap.available() || platform.iap.owned())
@@ -258,7 +259,8 @@ export class Boot extends Component {
       // 激励视频是启动后异步探测的：每帧同步一次（不支持时看视频按钮全不出）
       AdService.provider = this.platform.hasAds() ? this.platform.adProvider : null
       g.update(dt, this.readInput(), toolbarIdsSafe())
-      const v = this.glue.build((x, y, z) => this.world.worldToScreen(x, y, z))
+      const v = this.glue.build((x, y, z) => this.world.worldToScreen(x, y, z),
+        { scale: this.ui.scale, w: window.innerWidth || 1, h: window.innerHeight || 1 })
       this.ui.update(v, dt)
       this.badFrames = 0
     } catch (e) {
