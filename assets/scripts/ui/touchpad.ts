@@ -687,7 +687,7 @@ export class TouchPad {
     const rim: RGBA = pressed ? [255, 222, 150, 1] : [236, 200, 130, 1]
     this.disc(kx, ky, r, top, bot, rim, 4.5 * S, a)
     this.icon('tool_' + this.status.tool, kx, ky - r * 0.16, r * 1.02, a)
-    this.label(VERB[this.status.tool] || '砸', kx, ky + r * 0.56, r * 0.3, a)
+    this.label(this.status.verb || VERB[this.status.tool] || '砸', kx, ky + r * 0.56, r * 0.3, a)
     // 冷却倒计时（原版 2bf27d7 TouchPad.lua 第 585–601 行）：按钮上盖一层随剩余时间收缩的暗扇形，外圈蓝色进度，中间大号剩余秒数
     const cdLeft = this.status.cdLeft || 0, cdFrac = this.status.cdFrac || 0
     if (cdLeft > 0.05 && cdFrac > 0) {

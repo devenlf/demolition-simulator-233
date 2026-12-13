@@ -31,7 +31,7 @@ export default async function (t) {
   const face = (dist = 3, pitch = 4, yawOff = 0) => t.ev((dist, pitch, yawOff) => {
     const g = globalThis.__chailou.game, m = g.site.main
     if (!m) return 'no main'
-    g.placeTowerFloorStart(m)
+    g.placeTowerFloorStart(null, null, m)
     const [x0, , z0, x1, , z1] = m.bounds()
     const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2
     const px = g.player.x, pz = g.player.z
@@ -55,7 +55,7 @@ export default async function (t) {
     await press(true)
     await t.wait(hold)
     await press(false)
-    await untilRaf((i0, n) => globalThis.__chailou.game.impacts >= i0 + n, 5000, i0, n)
+    await untilRaf(a => globalThis.__chailou.game.impacts >= a[0] + a[1], 5000, [i0, n])
   }
   /** 拥有 + 等级 + 开第 floor 层 + 装上，等 .glb 读到（懒加载） */
   const equip = async (id, lv, floor) => {
@@ -105,10 +105,9 @@ export default async function (t) {
   await face(6, 3)
   await t.wait(900)
   await shot('20_cluster_idle', '（集束枪待机：军绿枪身 + 橙色发光、双手；准星「粘弹 6/6」）')
-  for (let k = 0; k < 4; k++) { await face(6, 3, (k - 1.5) * 3); await fireAndWait(); await t.wait(120) }
-  await t.wait(100)
-  await shot('21_cluster_stuck', '（粘弹贴墙：军绿弹壳 + 发光橙核脉动，1 秒后起爆）')
   const d0 = await t.ev(() => globalThis.__chailou.towerArsenal.get('cluster_gun')._DebugState().detonations)
+  for (let k = 0; k < 3; k++) { await face(6, 3, (k - 1) * 6); await fireAndWait(); await t.wait(30) }
+  await shot('21_cluster_stuck', '（粘弹贴墙：军绿弹壳 + 发光橙核脉动，1 秒后起爆）')
   await untilRaf(d0 => globalThis.__chailou.towerArsenal.get('cluster_gun')._DebugState().detonations > d0, 5000, d0)
   await shot('22_cluster_detonate', '（起爆：爆点 + 贴地环 + 相邻 2 米连环引爆的光束）')
   await t.wait(300)

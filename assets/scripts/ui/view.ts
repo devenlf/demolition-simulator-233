@@ -1034,6 +1034,8 @@ export interface PadView {
   forced?: boolean
   /** 手上的工具（出手键图标 tool_<id> 与动词） */
   tool: string
+  /** 出手键上的动词（原版 2bf27d7 TouchPad SetStatus verb = 当前工具的 verb：超级武器「甩链 / 连射 / 甩锤 / 蓄炮 / 砸地」；没有按工具表） */
+  verb?: string | null
   /** 蓄力 */
   charge: number
   charging: boolean
