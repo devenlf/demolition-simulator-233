@@ -725,6 +725,73 @@ console.log(`  第 1–${LAST} 层逐层打通（${floorsSec.toFixed(1)} 秒）�
   console.log(`  三选一满 4 槽：${before.join(' ')} → 槽位 1 换成 ${nid} ✓`)
 }
 
+// ================================================================ 4b. 81–120 真拆压测（≈ 原版 tower_m5floors_test F3：第 116 / 114 / 108 / 90 层大地块 + 第 106 层厂区整图，
+// Lv30 破城巨锤 / 火箭筒 / 蓝焰炮每 0.25 秒轮换朝主楼 35–40% 高处外露的格子出手，每层 2.15 秒、合计 ≥10 秒；同时可拆 ≤10 万格、稳态单帧 ≤50 ms（node 计时，不代表手机））
+let f3 = null
+{
+  for (const id of ['tower_hammer', 'ad_rocket', 'ad_plasma']) { TowerSave.ownWeapon(id, false); TowerSave.setWeaponLevel(id, 30) }
+  TowerSave.setSkillLevel('strength', 20)
+  const api = g.debugApi()
+  const findExposed = (w, iy, ixStart) => {
+    const y = Math.max(1, Math.min(w.ny - 2, iy))
+    for (let step = 0; step < w.nx; step++) {
+      const ix = (ixStart + step) % w.nx
+      for (let iz = 0; iz < w.nz; iz++) if (w.isSolid(ix, y, iz)) { const c = w.cellCenter(ix, y, iz); return [c.x, c.y, c.z, ix] }
+    }
+    return [w.ox + w.nx * w.cell * 0.5, w.oy + 1.5, w.oz, 0]
+  }
+  const gone = slots => slots.reduce((n, s) => n + (s.wall ? s.wall.total - s.wall.solid : (s.destroyed ? s.destroyed.length : 0)), 0)
+  let combat = 0, destroyed = 0, maxCells = 0, maxMs = 0, worst = ''
+  for (const f of [116, 114, 108, 90, 106]) {
+    TowerCards.closeAll()
+    Tower.startFloor(f)
+    await waitFloorReady(f)
+    const pSlots = district.plotSlots(TowerTune.floorMeta(f).srcNo)
+    const s = pSlots.find(s => s.def.main && !s.def.keep)
+    g.player.teleport(s.x0 - 2.2, s.z0 - 2.2, 0)
+    district.freezeOutside((s.x0 + s.x1) / 2, (s.z0 + s.z1) / 2, district.radius + 6.0)
+    district.request(s, true)
+    for (let i = 0; i < 600 && !(s.state === 'active' && s.wall && s.wall.solid > 0); i++) run(1 / 60)
+    assert.ok(s.wall, `第 ${f} 层压测主楼激活`)
+    const w = s.wall
+    const before = gone(pSlots)
+    let shot = 0, fire = 0, scan = 0
+    const n = Math.round(2.15 * 60)
+    for (let step = 1; step <= n; step++) {
+      const t = performance.now()
+      if (fire <= 0) {
+        shot++
+        const wep = shot % 3 === 0 ? 'ad_rocket' : shot % 3 === 1 ? 'ad_plasma' : 'tower_hammer'
+        const [wx, wy, wz, ix] = findExposed(w, Math.floor(w.ny * 0.35) + (shot % 3), scan + (shot % 3 === 0 ? 2 : 0))
+        scan = ix
+        api.equipForce(wep)
+        const stand = wep === 'tower_hammer' ? 1.8 : 5.5
+        const gy = Math.max(0, wy - 1.5)
+        api.place(wx, wz - stand, 0, -Math.atan2(wy - (gy + 1.62), stand) * 180 / Math.PI, gy)
+        api.impact(wep, 1.0)
+        fire = 0.25
+      }
+      T.run(g, 1 / 60)
+      fire -= 1 / 60
+      const ms = performance.now() - t
+      const ac = district.activeCells()
+      maxCells = Math.max(maxCells, ac)
+      if (step > 3 && ms > maxMs) { maxMs = ms; worst = `第 ${f} 层第 ${step} 帧` }
+      assert.ok(ac <= 100000, `第 ${f} 层实拆可拆格 ${ac} ≤ 10 万`)
+    }
+    run(0.25)
+    destroyed += Math.max(0, gone(pSlots) - before)
+    combat += 2.15
+  }
+  assert.ok(combat >= 10 && destroyed > 0, `真拆 ${combat.toFixed(2)} 秒、打掉 ${destroyed} 格`)
+  assert.ok(maxMs <= 50, `81–120 真拆稳态单帧 ≤50 ms（${maxMs.toFixed(1)} ms，${worst}）`)
+  f3 = { combat, destroyed, maxCells, maxMs }
+  console.log(`  81–120 真拆压测（第 116 / 114 / 108 / 90 / 106 层各 2.15 秒，Lv30 巨锤 / 火箭 / 蓝焰轮换）：打掉 ${destroyed} 格、同时可拆最多 ${maxCells}、稳态单帧最慢 ${maxMs.toFixed(1)} ms（${worst}）✓`)
+  Tower.startFloor(TowerSave.data.best + 1)
+  await waitFloorReady(TowerSave.data.best + 1)
+  Tower.onReached()
+}
+
 // ================================================================ 5. 成绩页「爬塔最高层」写圈数；退塔合同零污染
 {
   assert.ok(cards().winOpen)
