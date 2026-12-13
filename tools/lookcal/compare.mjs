@@ -100,7 +100,9 @@ function regionDark(img, x0, y0, x1, y1) {
     for (const v of L) { if (v < med * 0.6) continue; if (Math.abs(v - lo) < Math.abs(v - hi)) { sl += v; nl++ } else { sh += v; nh++ } }
     lo = sl / Math.max(1, nl); hi = sh / Math.max(1, nh)
   }
-  const sel = px.filter((c, i) => L[i] >= med * 0.6 && Math.abs(L[i] - lo) < Math.abs(L[i] - hi) && Math.abs(L[i] - lo) < 8)
+  let sel = px.filter((c, i) => L[i] >= med * 0.6 && Math.abs(L[i] - lo) < Math.abs(L[i] - hi) && Math.abs(L[i] - lo) < 8)
+  // 两堆差不到 8 级、或者暗的那堆太少：框里没有投影（比如低画质关了阴影），就取整个框里最多的颜色
+  if (!(hi - lo >= 8) || sel.length < px.length * 0.05) return regionMode(img, x0, y0, x1, y1)
   const mean = [0, 1, 2].map(i => sel.reduce((t, c) => t + c[i], 0) / Math.max(1, sel.length))
   return { mean, sd: 0, n: sel.length }
 }
