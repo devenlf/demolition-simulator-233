@@ -14,11 +14,12 @@ import { Tools } from '../game/tools'
 import { Collapse } from '../game/collapse'
 import { Debris } from '../game/debris'
 import * as Synty from '../game/synty'
-import { district, DistrictHost, DistrictWall } from '../game/district'
-import { LEVEL_BY_NO, LEVEL_OX, LEVEL_OZ, LevelInfo, levelSiteInZone, levelSiteLoad, levelSiteLoaded, levelSitePlaceProps, levelSiteSlots, levelSiteUnload } from '../game/level-site'
+import { district, DistrictHost, DistrictSlot, DistrictWall } from '../game/district'
+import { isPlotCleared, LEVEL_BY_NO, LEVEL_LIST, LEVEL_OX, LEVEL_OZ, LevelInfo, levelSiteInZone, levelSiteLoad, levelSiteLoaded, levelSiteLoadTowerWorld, levelSitePlaceProps,
+  levelSitePlotClearedSlab, levelSitePlotInfo, levelSiteSlots, levelSiteSwitchTowerPlot, levelSiteUnload } from '../game/level-site'
 import { BOUNDS as STREET_BOUNDS, GRINDER_POS, GRINDER_YAW, PLAYER_START, SHED_POS, streetBuild, streetProps } from '../game/street'
 import { propsClear, propsDamage, propsDamageSphere, propsInit, propsList, propsRaycast, propsRemove, propsSetGround, propsSpawn, propsUpdate, PropInst, setPropsOnBreak, setPropsOnClear } from '../game/props'
-import { furnish, furnishSlotSteps, interiorReset, interiorSetGround, interiorUpdate } from '../game/interior'
+import { furnish, furnishSlot, furnishSlotSteps, interiorReset, interiorSetGround, interiorUpdate } from '../game/interior'
 import { SeqTarget, sequenceCheck, sequenceDescribe, sequenceTargets } from '../game/sequence'
 import '../game/train-yard' // 注册 train_yard（≈ require("Game.TrainYard")）
 import { State } from '../game/state'
@@ -57,6 +58,7 @@ import { TowerTune } from '../game/tower/tower-tune'
 import { crumbleRestTargets } from '../game/tower/tower-hud'
 import { TowerGlue, isTowerContract } from './tower-glue'
 import { TowerFx } from '../game/art/tower-fx'
+import { buildTowerBeacon } from '../game/art/tower-beacon'
 import { buildTowerHammer, setWeaponGlow, WEAPON_GLB, WeaponMeshData } from '../game/art/tower-weapon-model'
 
 const { min, max, floor, sqrt, abs, sin, cos, atan2, ceil } = Math
@@ -441,6 +443,7 @@ export class MainGame {
       levelSiteUnload()
       this.lightWalls.forget('level')   // ≈ LevelSite.Unload 里的 LightWall.Forget("level")
       this.world.unloadScene('level')
+      this.unloadTowerScenes()           // 爬塔整图的本层叠加 / 拆平底坪 / 指路光柱（合同模式没有，什么都不做）
       propsClear()
       this.grinder.moveTo(GRINDER_POS, GRINDER_YAW)
       // 大地块那几台的挡人框收掉，换回街边这台的（原版 2bf27d7 这里只收不加，回到街道后街边粉碎机不挡人；两边一起修，PLAN §6）。
@@ -468,6 +471,7 @@ export class MainGame {
     const r = levelSiteLoad(no, State.contracts)
     if (!r) return null
     const info: LevelInfo & { loadMs?: number } = r.info
+    this.unloadTowerScenes()           // 从爬塔整图退回来：本层叠加 / 拆平底坪 / 光柱（合同模式没有，什么都不做）
     this.world.unloadScene('level')
     this.world.loadScene(r.scene, 'level')
     // 拆除区光墙（原版 bf6a7dc：HazardTape.Build 顺手立的，归属 level）
@@ -530,6 +534,9 @@ export class MainGame {
     const self = this
     this.district.onActivate = function* (s, w) {
       const wall = w as unknown as Wall
+      // 原版 2bf27d7 第 4374–4392 行：爬塔里楼一激活就按本层设墙系数（本层地块的才打折 / 加血 / 极脆，整图里别的地块不折现、保留楼只保本层的），
+      // 绘制距离 / 投影按是不是本层；不是本层的不摆家具、不摆箱子
+      if (Tower.active() && !self.towerActivate(s, wall)) return
       try {
         const n = yield* furnishSlotSteps(s as any, wall as any, new Synty.YieldBatch())
         if (n > 0) self.log(`[Interior] 大地块 ${s.label || wall.skin?.name || s.model} 摆了 ${n} 件室内道具`)
@@ -675,11 +682,21 @@ export class MainGame {
       applyChunk: (wall, _ch, mesh) => { if (mesh) w.applyChunk(wall as unknown as Wall, mesh as any) },
       setWallEnabled: (wall, on) => w.setWallVisible(wall as unknown as Wall, on),
       destroyWall: wall => w.removeWall(wall as unknown as Wall),
-      freezeWall: wall => w.freezeWall(wall as unknown as Wall),
+      freezeWall: wall => {
+        const h = w.freezeWall(wall as unknown as Wall)
+        // 爬塔：冻结外观沿用这栋墙的投影 / 绘制距离（原版冻结后留着的就是那栋墙的分块网格，SetRenderDistances 设过的）
+        if (Tower.active() && this.district.towerMode && w.setRenderDistance) {
+          const cur = this.isCurrentTowerPlotWall(wall as unknown as Wall)
+          w.setRenderDistance(h, cur, cur ? 195.0 : 165.0)
+        }
+        return h
+      },
       placeProxy: (model, x, z, vv) => {
         const p = Synty.proxyPlacement(model, x, z, vv)
         return w.placeSynty({ kind: 'proxy', model, x: p.x, y: p.y, z: p.z, yaw: p.yaw, scale: p.scale, mirror: p.mirror, pal: p.pal, castShadows: true, group: 'district' })
       },
+      // 原版 2bf27d7 District.Load / SetTowerMode：爬塔里代理不投影、170 米绘制距离
+      setProxyRender: (h, cast, dist) => { if (h && w.setRenderDistance) w.setRenderDistance(h, cast, dist) },
       placeGenProxy: (d, origin) => {
         const mesh = Synty.skinMesh(d as any)
         return mesh ? w.placeMesh(mesh, origin, true, 'district') : null
@@ -851,9 +868,31 @@ export class MainGame {
     if ((achievements.length > 0 || titles.length > 0)) { this.ui.boardRev++; Records.save() }
   }
 
+  /**
+   * 爬塔整图（41–80）里这栋楼是不是本层目标地块的 ≈ 原版 2bf27d7 main.lua 第 390–397 行 isCurrentTowerPlotWall：
+   * 不在爬塔 / 不是整图 / 楼不属于哪块地都算是（按 Tower.DisplayFloor() 的 srcNo 判）
+   */
+  isCurrentTowerPlotWall(w: Wall | null | undefined): boolean {
+    if (!w) return false
+    if (!Tower.active() || !this.district.towerWholeWorld) return true
+    const d = (w.district && (w.district as any).def) as any
+    if (!d || !d.floorNo) return true
+    const curMeta = TowerTune.floorMeta(Tower.displayFloor())
+    return !(curMeta && curMeta.srcNo != null && d.floorNo !== curMeta.srcNo)
+  }
+
+  /** 过图行走期间：打中本层目标地块的楼（有伤到）就算到了，结束过图 ≈ 第 403–409 行 finishTransitIfTargetHit */
+  finishTransitIfTargetHit(w: Wall | null | undefined, nDestroyed: number, damaged?: number) {
+    if (!(Tower.active() && Tower.inTransit())) return
+    if ((nDestroyed || 0) <= 0 && (damaged || 0) <= 0) return
+    if (w && !w.protected && this.isCurrentTowerPlotWall(w)) Tower.finishTransitOnAction()
+  }
+
   /** 碰坏保留建筑：计数 + 提示（限频）≈ hurtProtected */
   hurtProtected(w: Wall, n: number) {
     if (!w.protected || n <= 0) return
+    // 原版 2bf27d7：整图里别的地块的保留楼（protected 只给本层的设）不算
+    if (Tower.active() && this.district.towerWholeWorld && !this.isCurrentTowerPlotWall(w)) return
     Contract.onProtectedDamage(n)
     if (this.protectedToastTimer <= 0 && Contract.working()) {
       const pen = Contract.def ? (Contract.def.penalty || 0) : 0
@@ -936,7 +975,8 @@ export class MainGame {
   crumbleTowerRest() {
     const def = Contract.def
     if (def && def.level) {
-      const targets = crumbleRestTargets(this.district.slots().map(s => ({ wall: s.wall as unknown as Wall | null, def: s.def })))
+      // 原版 2bf27d7 第 532 行 District.PlotSlots(def.level)：整图里只塌本层那块地的主楼
+      const targets = crumbleRestTargets(this.district.plotSlots(def.level).map(s => ({ wall: s.wall as unknown as Wall | null, def: s.def })))
       for (const w of targets) {
         w.cleared = true
         const rest = w.crumbleAll()
@@ -1136,11 +1176,15 @@ export class MainGame {
     const def = this.dynamiteDef()
     // 原版 2bf27d7：爬塔炸药伤害 × 楼层耐久（impactScale）× 防爆词缀，半径 × 三选一爆破范围
     const towerOn = Tower.active()
+    const inTransit = towerOn && Tower.inTransit()
     const blastDmg = def.blastDamage * (towerOn ? Tower.impactScale() * Tower.explosiveMul() : 1.0)
     const blastRad = def.blastRadius * (towerOn ? Tower.radiusMul() : 1.0)
     this.district.wake(x, z, blastRad + 3.0)
     for (const w of this.walls.slice()) {
+      // 原版 2bf27d7：整图过图途中只伤得到本层目标地块的楼；打中本层就算到了（结束过图）
+      if (inTransit && !this.isCurrentTowerPlotWall(w)) continue
       const r = w.applyDamage(x, y, z, blastRad, blastDmg, 6, null, null, null, null)
+      this.finishTransitIfTargetHit(w, r.destroyed.length, r.damaged)
       if (r.destroyed.length > 0) {
         this.scatter(w, r.destroyed, nx, 0.6, nz, 1.0, 1.0)
         this.lootSafes(w, r.destroyed)
@@ -1226,12 +1270,14 @@ export class MainGame {
    */
   applyRadialDemolish(pos: V3T, normal: V3T, radius: number, damage: number, power: number, isUltimate: boolean, tool?: ToolDef | null) {
     const towerOn = Tower.active()
+    const inTransit = towerOn && Tower.inTransit()
     const isExp = !tool || (tool as any).mode === 'rocket' || (tool as any).explosive === true || EXPLOSIVE_TOOLS[tool.id] === true
     const effDmg = damage * ((towerOn && isExp) ? Tower.explosiveMul() : 1.0)
     this.district.wake(pos[0], pos[2], radius + 4.0)
     let totalGone = 0
     const r0 = radius || 1.0
     for (const w of this.walls.slice()) {
+      if (inTransit && !this.isCurrentTowerPlotWall(w)) continue // 原版 2bf27d7 第 1007 行
       let dmg = effDmg, pw = power
       if (tool && towerOn && !w.protected && w.overlapsAABB(pos[0] - r0, pos[1] - r0, pos[2] - r0, pos[0] + r0, pos[1] + r0, pos[2] + r0)) {
         const ix = min(max(floor((pos[0] - w.ox) / w.cell), 0), w.nx - 1)
@@ -1242,6 +1288,7 @@ export class MainGame {
         pw = pw - pDrop
       }
       const r = w.applyDamage(pos[0], pos[1], pos[2], radius, dmg, pw, null, null, null, null)
+      this.finishTransitIfTargetHit(w, r.destroyed.length, r.damaged)
       if (r.destroyed.length > 0) {
         totalGone += r.destroyed.length
         this.scatter(w, r.destroyed, normal[0], max(0.4, normal[1]), normal[2], isUltimate ? 1.3 : 1.0, 1.25)
@@ -1448,7 +1495,8 @@ export class MainGame {
         return
       }
     }
-    if (!wall) {
+    // 原版 2bf27d7 第 2830 行：整图过图途中砸到别的地块的楼 = 挥空
+    if (!wall || (towerOn && Tower.inTransit() && !this.isCurrentTowerPlotWall(wall))) {
       if (!auto) {
         this.sfx('whoosh', { gain: 0.5 + charge * 0.5 })
         this.player.addTrauma(0.04)
@@ -1471,6 +1519,7 @@ export class MainGame {
     const res = wall.applyDamage(cx, cy, cz, radius, damage, toolPow - powerDrop, hit.x, hit.y, hit.z, tool.bonus)
     const destroyed = res.destroyed, blocked = res.blocked, matKey = res.matKey
     let nDestroyed = destroyed.length
+    this.finishTransitIfTargetHit(wall, nDestroyed, res.damaged)
     // 原版 2bf27d7：爬塔三选一「余震」：命中处再来一圈小范围伤害
     if (towerOn && !wall.protected && nDestroyed > 0) {
       const [ashR, ashRatio] = Tower.aftershockInfo()
@@ -1660,12 +1709,13 @@ export class MainGame {
         const h = w.raycast(o2, dir, tool.range + boostRange)
         if (h && h.t < bestT2) { bestW2 = w; bestT2 = h.t; h2 = h }
       }
-      if (bestW2 && h2) {
+      if (bestW2 && h2 && !(Tower.inTransit() && !this.isCurrentTowerPlotWall(bestW2))) { // 原版 2bf27d7 第 2917 行
         const p2x = o2.x + dir.x * bestT2, p2y = o2.y + dir.y * bestT2, p2z = o2.z + dir.z * bestT2
         this.adWeaponFx.pulseFlash([p2x + h2.nx * 0.08, p2y + h2.ny * 0.08, p2z + h2.nz * 0.08])
         const [lm2, pd2] = this.loadPenalty(this.loadStoreys(bestW2, h2.x, h2.y, h2.z), tool)
         const r2 = bestW2.applyDamage(p2x - h2.nx * 0.06, p2y - h2.ny * 0.06, p2z - h2.nz * 0.06, radius * 0.85,
           damage * 0.65 * lm2 / max(0.01, loadMul), toolPow - pd2, h2.x, h2.y, h2.z, tool.bonus)
+        this.finishTransitIfTargetHit(bestW2, r2.destroyed.length, r2.damaged)
         if (r2.destroyed.length > 0) {
           this.scatter(bestW2, r2.destroyed, h2.nx, h2.ny, h2.nz, power01, valueMul)
           Flow.noteCells(r2.destroyed.length * bestW2.vol)
@@ -1726,8 +1776,11 @@ export class MainGame {
     // 原版 2bf27d7：爬塔塌落砸击 × 楼层耐久（impactScale，和 towerHpMul 同比例）
     const damage = (CFG.Collapse.crushBase + speed * CFG.Collapse.crushPerSpeed) * (Tower.active() ? Tower.impactScale() : 1.0)
     propsDamageSphere(x, y + 0.5, z, radius + 0.8, damage * 2 + cells * 0.3, 4)
+    const inTransit = Tower.active() && Tower.inTransit()
     for (const w of this.walls.slice()) {
+      if (inTransit && !this.isCurrentTowerPlotWall(w)) continue // 原版 2bf27d7 第 3162 行（爬塔的单帧预算 / 来源配额是 M4）
       const r = w.applyDamage(x, y + 0.12, z, radius, damage, 3, null, null, null, null)
+      this.finishTransitIfTargetHit(w, r.destroyed.length, r.damaged)
       if (r.destroyed.length > 0) {
         this.scatter(w, r.destroyed, 0, 1, 0, 0.4, 1.0)
         this.lootSafes(w, r.destroyed)
@@ -1898,7 +1951,12 @@ export class MainGame {
   // ================================================================== 起点 / 脱困（≈ 第 1196–1260 行）
   /** 把玩家放回本单起点，面朝主楼 ≈ placeAtStart */
   placeAtStart(main: Wall | null) {
-    if (Tower.active()) { this.placeTowerFloorStart(main); return } // 原版 2bf27d7：爬塔用安全出生点
+    if (Tower.active()) {
+      // 原版 2bf27d7 第 3513–3518 行：爬塔用安全出生点（按 Tower.Floor() 的层取 srcNo，不是 DisplayFloor，见 PLAN §6）
+      const meta = TowerTune.floorMeta(Tower.floor())
+      this.placeTowerFloorStart(this.levelInfo, meta ? meta.srcNo ?? null : null, main)
+      return
+    }
     if (this.levelInfo) {
       this.player.teleport(this.levelInfo.start.x, this.levelInfo.start.z, 0)
       this.player.yaw = 0; this.player.pitch = 4.0
@@ -2401,17 +2459,40 @@ export class MainGame {
     return this.missing.size > 0
   }
 
+  /** 爬塔大地块 / 整图要用到的城市包楼型（第 21–40 层一块地；41–80 整张图上没拆平的地块 + 本层） */
+  private towerLevelModels(def: any, meta: any, opts?: any): string[] {
+    const out = new Set<string>()
+    const add = (lv: any) => { if (lv) for (const s of levelSiteSlots(lv)) if (s.model) out.add(s.model) }
+    if (opts && opts.wholeWorld && meta && meta.map) {
+      const cleared = TowerSave.clearedMap((opts.clearedKey as string) || meta.map)
+      for (const lv of LEVEL_LIST) if (lv.map === meta.map && (lv.no === def.level || !isPlotCleared(lv.no, cleared))) add(lv)
+    } else {
+      add(LEVEL_BY_NO[def.level])
+    }
+    return Array.from(out)
+  }
+
   /**
    * 装第 N 层（≈ Tower.Init onLoadFloor）。浏览器里楼型二进制按需读：缺数据时先挂「搬运中…」遮罩、读好再装（遮罩算弹窗，
-   * Tower 的倒计时暂停）；node 测试同步读，直接装
+   * Tower 的倒计时暂停）；node 测试同步读，直接装。第 21 层起的大地块 / 整图先把这块地（整张图）用到的楼型都读好
    */
   loadTowerFloor(def: any, hpMul: number, meta: any, opts?: any) {
-    if (def.building && !def.level && this.buildingMissing(def.building)) {
+    let need: (() => boolean) | null = null
+    if (def.building && !def.level) need = () => this.buildingMissing(def.building)
+    else if (def.level && this.deps.syntyFetch) {
+      const models = this.towerLevelModels(def, meta, opts)
+      need = () => {
+        this.missing.clear()
+        for (const m of models) if (!this.bins.has('bld/' + m)) this.missing.add('bld/' + m)
+        return this.missing.size > 0
+      }
+    }
+    if (need && need()) {
       if (Contract.working() || Contract.state !== 'none') Contract.abandon()
       this.tower.assetBusy = true
       this.tower.loadingText = '搬运中…'
       const go = async () => {
-        for (let round = 0; round < 6 && this.buildingMissing(def.building); round++) {
+        for (let round = 0; round < 6 && need!(); round++) {
           if (!(await this.fetchMissing())) break
         }
       }
@@ -2431,8 +2512,8 @@ export class MainGame {
     this.loadTowerFloorNow(def, hpMul, meta, opts)
   }
 
-  /** ≈ 原版 2bf27d7 main.lua 第 4689–4833 行 onLoadFloor（M1 只有街边单：原地换楼；大地块 / 整图是 M3） */
-  private loadTowerFloorNow(def: any, hpMul: number, meta: any, _opts?: any) {
+  /** 换层 / 换图前的清场（≈ onLoadFloor / onSwitchFloor 开头那一串：合同放弃不记、碎渣折现、炸药 / 塌落 / 碎渣 / 道具 / 特效 / 标签清掉） */
+  private towerFloorReset() {
     if (Contract.working() || Contract.state !== 'none') Contract.abandon() // 不记放弃（进塔暂存不算放弃，原版 suppressAbandonReport_）
     this.blast.clear()
     this.tower.flushPendingCoins()
@@ -2443,7 +2524,6 @@ export class MainGame {
     this.player.removeBoxes('level_decor')
     this.adWeaponFx.clear()
     TowerFx.clear()
-    this.clearTowerSkillCds() // ≈ ars_.clear(true)
     for (let i = 1; i <= 6; i++) this.hud.setLabel(i, null) // ≈ Hud.ClearWorldLabels
     Tower.resetHammerHits()
     this.toppleDone = false
@@ -2451,16 +2531,25 @@ export class MainGame {
     this.safesOpened = []
     this.blastDirty.clear()
     this.pendingSettle.clear()
-    this.freeRebuildWait = -1.0
     this.loadTipT = 0.0
     this.combo = 0
     this.toppleIn = 0.0; this.toppleAll = 0.0
     this.seqTargets = []
+  }
+
+  /** ≈ 原版 2bf27d7 main.lua 第 4694–4833 行 onLoadFloor：街边单原地换楼；第 21–40 层装一块大地块；41–80 层 LoadTowerWorld 装整张图 */
+  private loadTowerFloorNow(def: any, hpMul: number, meta: any, opts?: any) {
+    this.towerFloorReset()
+    this.clearTowerSkillCds() // ≈ ars_.clear(true)
+    this.freeRebuildWait = -1.0
     this.propCash = true
     this.forceHeld = false
     if (this.onLoopOff) this.onLoopOff() // ≈ TouchPad.SetLoop(false)
+    this.setTowerNext(false)       // ≈ Hud.SetTowerNextVisible(false)
+    this.setTowerBeacon(null)      // ≈ LevelSite.SetTowerBeacon(nil)
     // 碎渣生成即折现、开箱金币 / 统计进塔存档（原版 Debris.onTowerSpawn / Crates.onTowerCoins / onTowerStat）
     Debris.onTowerSpawn = (x, y, z, value, mat, cells) => Tower.onDebrisSpawn(x, y, z, value, mat, cells)
+    this.propsGlue.towerMode = true // ≈ Props.SetTowerMode(true)：街边道具不投影、68 米绘制距离
     Crates.onTowerCoins = amount => { Tower.addCoins(amount) }
     Crates.onTowerStat = kind => {
       Tower.addStat('crates', 1)
@@ -2476,38 +2565,64 @@ export class MainGame {
     const isFrag = Tower.isFragile(def.towerFloor)
     const lossMul = Tower.supportLossMul()
     if (def.level) {
-      // 第 21 层起的大地块 / 整图（LevelSite.LoadTowerWorld、District 爬塔模式）是 M3；M1 只开放到第 20 层
-      this.log(`[Tower] 第 ${def.towerFloor} 层是大地块（M3 才接），先按单栋装不了`)
-    }
-    if (this.district.loaded()) {
-      this.district.unload()
-      this.player.setBounds(STREET_BOUNDS[0], STREET_BOUNDS[1], STREET_BOUNDS[2], STREET_BOUNDS[3])
-    }
-    this.leaveLevel()
-    this.setTowerStreetHidden(true) // leaveLevel 会把粉碎机挪回街边、收掉挡人框：再藏一次
-    this.applyLighting(isNight)
-    const main = def.building ? this.site.load(def.building) : null
-    for (const w of this.walls) {
-      if (w.protected) {
-        w.incomeMul = 0.0
+      // 第 21 层起：大地块（lot）/ 整图（park、town），楼都交给 District 按栋激活（爬塔模式）
+      this.site.unload()
+      interiorReset()
+      if (this.district.loaded()) this.district.unload()
+      let info: LevelInfo | null
+      if (opts && opts.wholeWorld) {
+        const clearedKey = (opts.clearedKey as string) || meta.map
+        info = this.loadTowerWorldScene(meta.map, TowerSave.clearedMap(clearedKey), def.level)
       } else {
-        w.incomeMul = this.siteIncomeMul
-        w.setTowerHpMul(hpMul)
-        w.setTowerSupportLossMul(lossMul)
-        w.setTowerFragile(isFrag)
+        info = this.loadTowerLotScene(def.level, TowerSave.clearedMap(meta.map || 'lot'))
       }
+      if (info) {
+        this.player.setBounds(info.bounds[0], info.bounds[1], info.bounds[2], info.bounds[3])
+        this.levelInfo = info
+        for (const p of levelSitePlaceProps(info)) propsSpawn(p.name, p.x, p.z, p.yaw)
+        this.district.wakePlot(def.level)
+      }
+      this.applyLighting(isNight)
+      const pSlots = this.district.plotSlots(def.level)
+      if (def.special === 'sequence') this.seqTargets = sequenceTargets(pSlots)
+      this.placeTowerFloorStart(info, def.level, null)
+      Crates.beginContract(def, {
+        resuming: false, slots: pSlots as any, cash: true, tower: true, noGold: true,
+        luckLv: Tower.skillLevel('luck'), cratePay, extraSafes, extraCrates,
+      })
+      const lvNo = def.level as number
+      Contract.setup(def.id, null, () => this.district.measurePlot(lvNo, true))
+    } else {
+      if (this.district.loaded()) {
+        this.district.unload()
+        this.player.setBounds(STREET_BOUNDS[0], STREET_BOUNDS[1], STREET_BOUNDS[2], STREET_BOUNDS[3])
+      }
+      this.leaveLevel()
+      this.setTowerStreetHidden(true) // leaveLevel 会把粉碎机挪回街边、收掉挡人框：再藏一次
+      this.applyLighting(isNight)
+      const main = def.building ? this.site.load(def.building) : null
+      for (const w of this.walls) {
+        if (w.protected) {
+          w.incomeMul = 0.0
+        } else {
+          w.incomeMul = this.siteIncomeMul
+          w.setTowerHpMul(hpMul)
+          w.setTowerSupportLossMul(lossMul)
+          w.setTowerFragile(isFrag)
+        }
+      }
+      this.placeStreetProps()
+      this.furnishMain()
+      this.setTrainMark(false)
+      this.crateWalls = this.walls.slice()
+      Crates.beginContract(def, {
+        resuming: false, walls: this.crateWalls.map(w => this.crateWallOf(w)), cash: true,
+        safeSpots: this.site.def && this.site.def.safes ? (this.site.def.safes as any) : undefined,
+        tower: true, noGold: true, luckLv: Tower.skillLevel('luck'), cratePay, extraSafes, extraCrates,
+      })
+      this.placeTowerFloorStart(null, null, main)
+      Contract.setup(def.id, main, null)
     }
-    this.placeStreetProps()
-    this.furnishMain()
-    this.setTrainMark(false)
-    this.crateWalls = this.walls.slice()
-    Crates.beginContract(def, {
-      resuming: false, walls: this.crateWalls.map(w => this.crateWallOf(w)), cash: true,
-      safeSpots: this.site.def && this.site.def.safes ? (this.site.def.safes as any) : undefined,
-      tower: true, noGold: true, luckLv: Tower.skillLevel('luck'), cratePay, extraSafes, extraCrates,
-    })
-    this.placeTowerFloorStart(main)
-    Contract.setup(def.id, main, null)
     Contract.begin()
     this.prevTool = null
     const eq = TowerSave.equipped()
@@ -2516,33 +2631,295 @@ export class MainGame {
     this.tools.equip(eq)
     this.player.setVehicle(!!(eqDef && eqDef.vehicle))
     this.ensureTowerPlayUiVisible()
-    this.log(`[Tower] 第 ${def.towerFloor} 层 ${meta ? meta.name : ''}：耐久 ×${hpMul.toFixed(2)}、工期 ${Math.round(def.time)} 秒`)
+    this.log(`[Tower] 第 ${def.towerFloor} 层 ${meta ? meta.name : ''}：耐久 ×${hpMul.toFixed(2)}、工期 ${Math.round(def.time)} 秒` +
+      (def.level ? `、${opts && opts.wholeWorld ? '整图' : '大地块'} ${this.district.slots().length} 栋` : ''))
+  }
+
+  // ------------------------------------------------------------------ 爬塔大地块 / 整图的场景（≈ LevelSite.Load / LoadTowerWorld / SwitchTowerPlot 的显示部分）
+  /** 整图的本层叠加层、拆平底坪挂在哪些清单标签上（换层 / 退塔一起收） */
+  private towerScenes = new Set<string>()
+  /** 指路光柱（≈ LevelSite beaconRoot_） */
+  private beacon: Handle | null = null
+  /** 指路光柱立在哪（测试 / 截图看；null = 没有） */
+  beaconPos: { x: number; z: number } | null = null
+
+  /** 收掉爬塔整图额外装的清单（本层叠加、拆平底坪）和光柱；没装过什么都不做（合同模式不受影响） */
+  private unloadTowerScenes() {
+    for (const t of this.towerScenes) this.world.unloadScene(t)
+    this.towerScenes.clear()
+    this.setTowerBeacon(null)
+  }
+
+  /** 第 21–40 层：装一块大地块（≈ LevelSite.Load(Scene_, def.level, nil, cleared) + District.Load(…, { towerMode = true })） */
+  private loadTowerLotScene(no: number, cleared: Record<string, boolean>): LevelInfo | null {
+    this.lightWalls.forget('level')
+    const r = levelSiteLoad(no, cleared)
+    if (!r) return null
+    this.unloadTowerScenes()
+    this.world.unloadScene('level')
+    this.world.loadScene(r.scene, 'level')
+    for (const lw of r.lightWalls) this.lightWalls.build(lw)
+    // 原版爬塔这里不传 addCollider：周边装饰楼不挡人（合同模式挡；照搬，见 PLAN §6）
+    this.district.load(r.info.list, 'tower_lot_' + no, { towerMode: true })
+    return r.info
+  }
+
+  /** 第 41–80 层：整张厂区 / 小镇一次装好（≈ LevelSite.LoadTowerWorld + District.Load(…, { towerMode = true, wholeWorld = true })） */
+  private loadTowerWorldScene(mapKind: string, cleared: Record<string, boolean>, firstNo: number): LevelInfo | null {
+    this.lightWalls.forget('level')
+    const r = levelSiteLoadTowerWorld(mapKind, cleared, firstNo)
+    if (!r) return null
+    this.unloadTowerScenes()
+    this.world.unloadScene('level')
+    this.world.loadScene(r.scene, 'level')
+    this.world.loadScene(r.overlay, 'level-plotfx')
+    this.towerScenes.add('level-plotfx')
+    for (const lw of r.lightWalls) this.lightWalls.build(lw)
+    this.district.load(r.info.list, 'tower_' + mapKind, { towerMode: true, wholeWorld: true })
+    this.towerWorldLoads++
+    return r.info
+  }
+  /** 整图装了几次（同区段换层不重载：测试看这个数不变） */
+  towerWorldLoads = 0
+
+  /** ≈ LevelSite.SetTowerBeacon：指路光柱（null 清掉） */
+  setTowerBeacon(pos: { x: number; z: number } | null) {
+    if (this.beacon) { this.world.remove(this.beacon); this.beacon = null }
+    this.beaconPos = null
+    if (!pos || !levelSiteLoaded()) return
+    const m = buildTowerBeacon(pos.x, pos.z)
+    this.beacon = this.world.addStaticModel ? this.world.addStaticModel(m, 'level') : this.world.addModel(m, 'world')
+    this.beaconPos = { x: pos.x, z: pos.z }
+  }
+
+  /** ≈ Hud.SetTowerNextVisible：右上「直达下一栋」 */
+  setTowerNext(on: boolean) {
+    this.tower.nextVisible = on === true
+  }
+
+  /** ≈ main.lua 第 4287–4291 行 applyTowerWallDistances：本层地块的墙投影、195 米；别的地块不投影、165 米 */
+  private applyTowerWallDistances(w: Wall, isCurPlot: boolean) {
+    if (this.world.setWallRender) this.world.setWallRender(w, isCurPlot, isCurPlot ? 195.0 : 165.0)
   }
 
   /**
-   * 爬塔出生点 ≈ 原版 2bf27d7 placeTowerFloorStart + findSafeSpawn + minTowerBoxDist（第 3404–3509 行，街边单那一支）：
-   * 从马路起点出发，离所有楼 ≥ 4.2 米；朝主楼中下部（不超过 10 米高）
+   * District.onActivate 的爬塔那段（≈ 原版 2bf27d7 第 4375–4392 行）：返回 false = 不是本层地块的楼（不摆家具、不摆箱子）
    */
-  placeTowerFloorStart(main: Wall | null) {
+  private towerActivate(s: DistrictSlot, w: Wall): boolean {
+    const f = (Contract.def && (Contract.def as any).towerFloor) || Tower.displayFloor()
+    const meta = TowerTune.floorMeta(f)
+    const isCurPlot = !(s.def && s.def.floorNo && meta.srcNo != null && s.def.floorNo !== meta.srcNo)
+    if (this.district.towerWholeWorld) w.protected = (s.def && s.def.keep === true) ? isCurPlot : false
+    if (w.protected || !isCurPlot) {
+      w.incomeMul = 0.0
+    } else {
+      w.incomeMul = this.siteIncomeMul
+      w.setTowerHpMul(Tower.hpMul(f))
+      w.setTowerSupportLossMul(Tower.supportLossMul())
+      w.setTowerFragile(Tower.isFragile(f))
+    }
+    this.applyTowerWallDistances(w, isCurPlot)
+    return isCurPlot
+  }
+
+  /** ≈ Tower.Init CanSwitchPlot：同一张图里有这块地的楼就能不重载换层 */
+  canSwitchTowerPlot(srcNo: number | null | undefined): boolean {
+    return srcNo != null && levelSiteLoaded() && this.district.loaded() && this.district.hasPlotSlots(srcNo)
+  }
+
+  /**
+   * 整图同区段换层（≈ 原版 2bf27d7 第 4837–4942 行 onSwitchFloor）：不重载大地形和 District，只复原这一块拆过的楼、换叠加层 / 光墙 /
+   * 墙系数 / 保留楼；过图（walkTransit）时立指路光柱让玩家走过去（不计时），否则直接传送到这块的出生点
+   */
+  switchTowerFloor(def: any, hpMul: number, meta: any, swOpts?: any) {
+    this.towerFloorReset()
+    const isNight = (meta && meta.night === true) || def.special === 'night'
+    this.applyLighting(isNight)
+    const srcNo: number = def.level ?? (meta && meta.srcNo)
+    this.siteIncomeMul = Tower.incomeMul(def.towerFloor)
+    this.district.incomeMul = this.siteIncomeMul
+    const isFrag = Tower.isFragile(def.towerFloor)
+    const lossMul = Tower.supportLossMul()
+    // 重开同一块（或需复原的未破 / 已破地块）时只重置这块地的楼，不重载其余地块
+    this.district.resetSlotsWhere(s => {
+      if (!(s.def && s.def.floorNo === srcNo)) return false
+      if (s.destroyed && s.destroyed.length > 0) return true
+      if (s.wall && s.wall.solid < s.wall.total) return true
+      return false
+    })
+    const sw = levelSiteSwitchTowerPlot(srcNo)
+    let info: LevelInfo | null = null
+    if (sw) {
+      info = sw.info
+      this.levelInfo = info
+      this.lightWalls.forget('level')
+      this.world.unloadScene('level-plotfx')
+      this.world.loadScene(sw.overlay, 'level-plotfx')
+      this.towerScenes.add('level-plotfx')
+      for (const lw of sw.lightWalls) this.lightWalls.build(lw)
+      this.player.setBounds(info.bounds[0], info.bounds[1], info.bounds[2], info.bounds[3])
+      for (const p of levelSitePlaceProps(info)) propsSpawn(p.name, p.x, p.z, p.yaw)
+    }
+    const whole = this.district.towerWholeWorld
+    const pSlots = this.district.plotSlots(srcNo)
+    for (const s of pSlots) {
+      const w = s.wall as unknown as Wall | null
+      if (!w) continue
+      if (whole) w.protected = !!(s.def && s.def.keep === true)
+      if (w.protected) {
+        w.incomeMul = 0.0
+      } else {
+        w.incomeMul = this.siteIncomeMul
+        w.setTowerHpMul(hpMul)
+        w.setTowerSupportLossMul(lossMul)
+        w.setTowerFragile(isFrag)
+      }
+      this.applyTowerWallDistances(w, true)
+    }
+    for (const s of this.district.slots()) {
+      const w = s.wall as unknown as Wall | null
+      if (w && s.def && s.def.floorNo !== srcNo) {
+        if (whole) w.protected = false
+        w.incomeMul = 0.0
+        this.applyTowerWallDistances(w, false)
+      }
+    }
+    if (def.special === 'sequence') this.seqTargets = sequenceTargets(pSlots)
+    Crates.beginContract(def, {
+      resuming: false, slots: pSlots as any, cash: true, tower: true, noGold: true,
+      luckLv: Tower.skillLevel('luck'), cratePay: TowerTune.floorIncome(def.towerFloor),
+      extraSafes: meta && meta.kind === 'gold_rush' ? 5 : 0,
+      extraCrates: Tower.hasAffix('crate_floor') ? 3 : 0,
+    })
+    // 已经是格子楼的本层楼：当场摆家具、摆箱子（还是代理的等激活时在 onActivate 里摆）
+    for (const s of pSlots) {
+      const w = s.wall as unknown as Wall | null
+      if (!w) continue
+      try { furnishSlot(s as any, w as any) } catch (err) { this.log('[Interior] 大地块摆家具出错：' + String(err)) }
+      Crates.onSlotActive(s.id, this.spotGrid(w), w.hasStairs === true)
+    }
+    if (info) {
+      if (swOpts && swOpts.walkTransit) {
+        this.setTowerBeacon(info.center || info.start)
+      } else {
+        this.district.freezeOutside(info.start.x, info.start.z, this.district.radius + 6.0, srcNo)
+        this.placeTowerFloorStart(info, srcNo, null)
+      }
+      this.district.wakePlot(srcNo)
+    }
+    Contract.setup(def.id, null, () => this.district.measurePlot(srcNo, true))
+    Contract.begin()
+    this.ensureTowerPlayUiVisible()
+    this.towerSwitches++
+    this.log(`[Tower] 第 ${def.towerFloor} 层 ${meta ? meta.name : ''}：同图换层（${swOpts && swOpts.walkTransit ? '走过去' : '传送'}）`)
+  }
+  /** 同图换层了几次（测试看） */
+  towerSwitches = 0
+
+  /** ≈ Tower.Init onPlotCleared：这块地通关了，底坪换成拆平的碎石色（≈ LevelSite.MarkTowerPlotCleared） */
+  markTowerPlotCleared(srcNo: number | null | undefined) {
+    if (srcNo == null) return
+    const s = levelSitePlotClearedSlab(srcNo)
+    if (!s) return
+    if (this.world.setGroupVisible) this.world.setGroupVisible('plot' + srcNo, false)
+    const tag = 'level-plot' + srcNo
+    this.world.loadScene(s, tag)
+    this.towerScenes.add(tag)
+  }
+
+  /** ≈ onTransitFinished：走到了（或打中了本层），光柱和「直达下一栋」收起 */
+  onTowerTransitFinished() {
+    this.setTowerBeacon(null)
+    this.setTowerNext(false)
+  }
+
+  /** ≈ onTeleportNext：「直达下一栋」——别的楼冻结、传到这块的出生点、本层主楼插队 */
+  teleportToTowerPlot(srcNo: number) {
+    const p = levelSitePlotInfo(srcNo)
+    if (p) {
+      this.district.freezeOutside(p.start.x, p.start.z, this.district.radius + 6.0, srcNo)
+      this.placeTowerFloorStart({ start: p.start, center: p.center, region: p.region } as any, srcNo, null)
+      this.district.wakePlot(srcNo)
+    }
+    this.setTowerBeacon(null)
+    this.setTowerNext(false)
+    this.ensureTowerPlayUiVisible()
+  }
+
+  /** ≈ PlotRegion / IsInRegion：玩家在不在这块地（往外放 pad 米，默认 10）里 */
+  towerPlotRegion(srcNo: number): number[] | null {
+    const p = levelSitePlotInfo(srcNo)
+    return p ? p.region : null
+  }
+  inTowerRegion(r: number[] | null | undefined, pad?: number): boolean {
+    if (!r) return false
+    const p = pad ?? 10.0
+    const x = this.player.x, z = this.player.z
+    return x >= r[0] - p && x <= r[2] + p && z >= r[1] - p && z <= r[3] + p
+  }
+
+  /**
+   * 爬塔出生点 ≈ 原版 2bf27d7 placeTowerFloorStart + findSafeSpawn + minTowerBoxDist（第 3404–3509 行）：
+   * 街边单从马路起点出发、朝主楼中下部；大地块 / 整图从这块地的出生点出发、朝本层最大的主楼（高 × 100 + 占地面积最大）；
+   * 离所有楼 ≥ 4.2 米（大地块按 District 的楼外接框算，拆空的不算），不出活动范围
+   */
+  placeTowerFloorStart(info: { start: { x: number; z: number }; center?: { x: number; z: number }; region?: number[]; bounds?: number[] } | null,
+    srcNo: number | null, main: Wall | null) {
     let aimX = 0.0, aimY = 4.0, aimZ = 0.0
     let sx = PLAYER_START.x, sz = PLAYER_START.z
-    const b = STREET_BOUNDS
-    main = main || this.site.main
-    if (main) {
-      const [x0, y0, z0, x1, y1, z1] = main.bounds()
-      aimX = (x0 + x1) * 0.5; aimZ = (z0 + z1) * 0.5
-      aimY = y0 + min(10.0, (y1 - y0) * 0.45)
+    let slots: DistrictSlot[] | null = null
+    let b: number[] = this.player.getBounds() || STREET_BOUNDS
+    if (info) {
+      sx = info.start.x; sz = info.start.z
+      slots = this.district.loaded() ? this.district.slots() : null
+      const targetSlots = (srcNo != null && this.district.loaded()) ? this.district.plotSlots(srcNo) : slots
+      let bestSlot: DistrictSlot | null = null, bestScore = -1
+      for (const s of targetSlots || []) {
+        if (s.def && s.def.main && !s.def.keep && !s.emptyDone) {
+          const sc = (s.y1 - s.y0) * 100.0 + (s.x1 - s.x0) * (s.z1 - s.z0)
+          if (sc > bestScore) { bestSlot = s; bestScore = sc }
+        }
+      }
+      if (bestSlot) {
+        aimX = (bestSlot.x0 + bestSlot.x1) * 0.5
+        aimZ = (bestSlot.z0 + bestSlot.z1) * 0.5
+        aimY = bestSlot.y0 + min(10.0, (bestSlot.y1 - bestSlot.y0) * 0.45)
+      } else if (info.center) {
+        aimX = info.center.x; aimZ = info.center.z
+      } else if (info.region) {
+        aimX = (info.region[0] + info.region[2]) * 0.5
+        aimZ = (info.region[1] + info.region[3]) * 0.5
+      }
+      b = info.bounds || b
+    } else {
+      main = main || this.site.main
+      if (main) {
+        const [x0, y0, z0, x1, y1, z1] = main.bounds()
+        aimX = (x0 + x1) * 0.5; aimZ = (z0 + z1) * 0.5
+        aimY = y0 + min(10.0, (y1 - y0) * 0.45)
+      }
     }
+    // ≈ minTowerBoxDist：大地块按槽的外接框（拆空的 / 没格子了的不算），街边按墙
     const minDist = (px: number, pz: number) => {
       let md = 1e9
-      for (const w of this.walls) {
-        if (w.solid <= 0) continue
-        const [x0, , z0, x1, , z1] = w.bounds()
-        const dx = max(x0 - px, 0.0, px - x1), dz = max(z0 - pz, 0.0, pz - z1)
-        md = min(md, sqrt(dx * dx + dz * dz))
+      if (slots && slots.length > 0) {
+        for (const s of slots) {
+          if (!s.emptyDone && (!s.wall || s.wall.solid > 0)) {
+            const dx = max(s.x0 - px, 0.0, px - s.x1), dz = max(s.z0 - pz, 0.0, pz - s.z1)
+            md = min(md, sqrt(dx * dx + dz * dz))
+          }
+        }
+      } else {
+        for (const w of this.walls) {
+          if (w.solid <= 0) continue
+          const [x0, , z0, x1, , z1] = w.bounds()
+          const dx = max(x0 - px, 0.0, px - x1), dz = max(z0 - pz, 0.0, pz - z1)
+          md = min(md, sqrt(dx * dx + dz * dz))
+        }
       }
       return md
     }
+    // ≈ findSafeSpawn
     const clampB = (x: number, z: number): [number, number] => [max(b[0] + 1.2, min(b[2] - 1.2, x)), max(b[1] + 1.2, min(b[3] - 1.2, z))]
     ;[sx, sz] = clampB(sx, sz)
     const MIN_DIST = 4.2
@@ -2577,8 +2954,11 @@ export class MainGame {
    */
   restoreFromTower() {
     Debris.onTowerSpawn = null
+    this.propsGlue.towerMode = false // ≈ Props.SetTowerMode(false)
     Crates.onTowerCoins = null
     Crates.onTowerStat = null
+    this.setTowerBeacon(null)
+    this.setTowerNext(false)
     for (let i = 1; i <= 6; i++) this.hud.setLabel(i, null)
     propsClear()
     this.player.removeBoxes('level_decor')

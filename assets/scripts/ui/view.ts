@@ -195,6 +195,11 @@ export interface TowerHudView {
    * 在「整备」和「脱困」之间，第 1979 行爬塔时才显示）；点了回调 onTowerSuper
    */
   superTile?: boolean
+  /**
+   * 右上「直达下一栋」（原版 2bf27d7 Hud.lua 第 1158 行 hud_tower_next：104×38 金色切角、13 号粗体深棕字，在「待领」下面；
+   * 整图过图 3 秒还没走到本层地块时出现，Hud.SetTowerNextVisible）；点了回调 onTowerNext
+   */
+  next?: boolean
 }
 
 // ============================================================================ 爬塔（原版 2bf27d7 TowerPanel / TowerCards）
@@ -1121,6 +1126,8 @@ export interface UiCallbacks {
   onTowerPrep?(): void
   /** 爬塔右上「超武」（≈ main.lua 第 4468 行 onTowerSuper：同整备一样暂停本层，直接打开超武面板，关掉回到本层） */
   onTowerSuper?(): void
+  /** 爬塔右上「直达下一栋」（≈ main.lua 第 4472 行 onTowerNext → Tower.TeleportToNext） */
+  onTowerNext?(): void
 
   // ---- 爬塔整备面板（≈ TowerPanel 各按钮）
   /** 页签 weapons / skills */

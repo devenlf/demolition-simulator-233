@@ -73,6 +73,8 @@ export class Player {
     this.fallFrom = this.y
   }
   setBounds(minx: number, minz: number, maxx: number, maxz: number) { this.boundsXZ = [minx, minz, maxx, maxz] }
+  /** 活动范围 [minx, minz, maxx, maxz]（≈ Player.Bounds()，爬塔出生点夹在里面） */
+  getBounds(): [number, number, number, number] { return this.boundsXZ }
 
   look(dyaw: number, dpitch: number) {
     this.yaw += dyaw

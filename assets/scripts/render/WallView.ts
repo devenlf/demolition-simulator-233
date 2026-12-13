@@ -7,7 +7,7 @@
 import { Material, Node, Texture2D } from 'cc'
 import { CHUNK } from '../game/wall'
 import type { Wall, ChunkMesh } from '../game/wall'
-import { DynamicMeshSlot, RenderRes, getMaterial } from './meshes'
+import { DynamicMeshSlot, RenderRes, getMaterial, setShadowFlags } from './meshes'
 import { chunkGeo, ChunkGeo, concatGeos } from './wallgeo'
 import { urhoPos } from './coords'
 
@@ -39,6 +39,8 @@ export class WallView {
   private ncy: number
   /** 上次重建花的毫秒（性能面板用） */
   lastMs = 0
+  /** 投不投影（爬塔 M3：整图里别的地块的楼不投影，World.setWallRender；默认投） */
+  private castShadows = true
 
   constructor(parent: Node, readonly wall: Wall, eager = true) {
     this.node = new Node('wall_' + wall.name)
@@ -106,7 +108,7 @@ export class WallView {
         const geos = concatGeos(g.chunks.map(ci => this.cache.get(ci)?.[k]))
         const slots = g.slots[k]
         for (let i = 0; i < geos.length; i++) {
-          if (!slots[i]) slots[i] = new DynamicMeshSlot(this.node, `g${gi}_${k}${i}`, m[k], k !== 'alpha')
+          if (!slots[i]) slots[i] = new DynamicMeshSlot(this.node, `g${gi}_${k}${i}`, m[k], this.castShadows && k !== 'alpha')
           slots[i].set(geos[i])
         }
         for (let i = geos.length; i < slots.length; i++) slots[i].set(null)
@@ -124,6 +126,13 @@ export class WallView {
   }
 
   setVisible(on: boolean) { this.node.active = on }
+
+  /** （爬塔 M3）改投影：已经建好的分块槽和之后新建的都按这个 */
+  setCastShadows(on: boolean) {
+    if (this.castShadows === on) return
+    this.castShadows = on
+    for (const [, g] of this.groups) for (const k of KINDS) for (const s of g.slots[k]) setShadowFlags(s.renderer, on && k !== 'alpha', true)
+  }
 
   destroy() {
     for (const [, g] of this.groups) for (const k of KINDS) for (const s of g.slots[k]) s.destroy()

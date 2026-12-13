@@ -85,6 +85,8 @@ export class HudLayer {
   private readonly offerTitle: HTMLSpanElement
   private readonly offerTime: HTMLSpanElement
   private offerIconSrc = ''
+  /** 爬塔整图「直达下一栋」（原版 2bf27d7 hud_tower_next，在「待领」下面） */
+  readonly towerNextTile: HTMLDivElement
   private flashT = 0
   // 左侧道具
   private readonly buffCol: HTMLDivElement
@@ -243,6 +245,12 @@ export class HudLayer {
     this.offerTime = span('offer-s', offerCol, '05:00')
     onTap(this.offerBtn, () => this.cb.onOffer())
     show(this.offerBtn, false)
+    // 「直达下一栋」（原版 2bf27d7 Hud.lua 第 1158–1167 行：104×38、cornerShape bevel BEVEL_SM、GOLD 底、(215,118,28) 2 px 边、13 号粗体 (46,30,12) 字）
+    this.towerNextTile = div('tw-next bv bvs', tr)
+    this.towerNextTile.id = 'hud_tower_next'
+    span('', this.towerNextTile, '直达下一栋')
+    onTap(this.towerNextTile, () => { if (this.cb.onTowerNext) this.cb.onTowerNext() })
+    show(this.towerNextTile, false)
 
     // ---- 开箱加倍卡片（CratePanel buildBoost）
     this.boost = div('boost col', this.safe)
@@ -454,6 +462,7 @@ export class HudLayer {
     show(this.bagBox, !tw)
     show(this.towerPrepTile, tw)
     show(this.towerSuperTile, tw && !!v.tower!.superTile)
+    show(this.towerNextTile, tw && !!v.tower!.next)
     const full = v.bag >= v.bagCap
     setText(this.bagText, full ? `渣土袋 ${v.bag}/${v.bagCap} · 满了！` : `渣土袋 ${v.bag}/${v.bagCap}`)
     css(this.bagText, 'color', full ? C.warn : '#fff')

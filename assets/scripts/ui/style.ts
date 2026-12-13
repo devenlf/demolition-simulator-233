@@ -183,6 +183,9 @@ ${gaps()}
 @keyframes superBd{0%,100%{background-color:rgb(118,76,196);}50%{background-color:rgb(246,218,255);}}
 .tile-super .tile-t{color:rgb(250,242,255);font-weight:700;}
 .offer-row{width:204px;justify-content:flex-start;}
+/* 爬塔整图「直达下一栋」（原版 2bf27d7 Hud.lua 第 1158 行 hud_tower_next） */
+.tw-next{width:104px;height:38px;flex-shrink:0;display:flex;align-items:center;justify-content:center;padding:0 12px;
+  --bg:${C.gold};--bd:rgb(215,118,28);--bw:2px;color:rgb(46,30,12);font-size:${pt(13)};font-weight:700;white-space:nowrap;}
 .offer-btn{height:50px;max-width:204px;padding:0 12px 0 6px;--bg:${C.yellow};--bd:${C.orange};--bw:2px;color:${C.ink};}
 .offer-btn>*+*{margin-left:6px;}
 .offer-ic{position:relative;width:34px;height:34px;flex-shrink:0;}

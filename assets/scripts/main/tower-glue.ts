@@ -6,7 +6,8 @@
 //   · 埋点：TowerGrowth 走 hooks.logEvent（→ 百度，Analytics.ts 有映射），页面切换接 platform.trackPage；
 //   · 成绩：Ranking.OnTowerFloor（cl_tower 云排行榜）换成本机成绩 Records.onTowerFloor（用户 2026-12-13 定）。
 // 场景相关（装楼层、换武器、退塔恢复合同 / 首页背景）在 game.ts（loadTowerFloor / restoreFromTower …），这里只做接线和爬塔界面状态。
-// M1 只有 1–20 层（街边单原地换楼）；大地块 / 整图（CanSwitchPlot / onSwitchFloor / 过图行走）是 M3，回调不接（Tower 走「不能复用」分支）。
+// M1 接 1–20 层（街边单原地换楼）；M3 接 21–80 层：大地块 / 整图（CanSwitchPlot / onSwitchFloor / onPlotCleared / 过图行走 onTransitChanged /
+// onTransitFinished / onTeleportNext / PlotRegion / IsInRegion / IsNearTargetPlot，原版 2bf27d7 第 4834–4979 行），场景那一半在 game.ts。
 import type { MainGame } from './game'
 import { Tower } from '../game/tower/tower'
 import { TowerSave } from '../game/tower/tower-save'
@@ -68,6 +69,8 @@ export class TowerGlue {
   loadingText: string | null = null
   /** 浏览器里楼型数据还在读（遮罩不收、出手冻结） */
   assetBusy = false
+  /** 右上「直达下一栋」（≈ Hud.SetTowerNextVisible：整图过图 3 秒还没走到时出现） */
+  nextVisible = false
 
   constructor(private g: MainGame) {}
 
@@ -120,6 +123,16 @@ export class TowerGlue {
       onBeforeEnter: () => g.onTowerBeforeEnter(),
       onCloseAll: () => this.closeAll(),
       onLoadFloor: (def: any, hpMul: number, meta: any, opts: any) => g.loadTowerFloor(def, hpMul, meta, opts),
+      // M3：41–80 整图同区段换层不重载、过图行走 + 指路光柱 + 「直达下一栋」（原版 2bf27d7 第 4834–4979 行）
+      CanSwitchPlot: (srcNo: number) => g.canSwitchTowerPlot(srcNo),
+      onSwitchFloor: (def: any, hpMul: number, meta: any, swOpts: any) => g.switchTowerFloor(def, hpMul, meta, swOpts),
+      onPlotCleared: (srcNo: number) => g.markTowerPlotCleared(srcNo),
+      onTransitChanged: (showBtn: boolean) => g.setTowerNext(showBtn),
+      onTransitFinished: () => g.onTowerTransitFinished(),
+      onTeleportNext: (srcNo: number) => g.teleportToTowerPlot(srcNo),
+      PlotRegion: (srcNo: number) => g.towerPlotRegion(srcNo),
+      IsInRegion: (r: number[], pad?: number) => g.inTowerRegion(r, pad),
+      IsNearTargetPlot: (srcNo: number) => g.inTowerRegion(g.towerPlotRegion(srcNo), 10.0),
       onGrantBuff: (id: string, sec: number) => { Buffs.add(id, sec) },
       onBeforeExit: () => this.flushPendingCoins(),
       onRestoreMode: () => g.restoreFromTower(),

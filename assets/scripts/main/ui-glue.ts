@@ -148,7 +148,7 @@ export class UiGlue {
       // 原版 2bf27d7：爬塔顶栏一行 + 词缀小字；耗材行、渣土袋藏起来
       h.cost = null
       h.contract = null
-      h.tower = towerHudView()
+      h.tower = towerHudView(g.tower.nextVisible)
       if (h.tower.bar) g.hud.checkTip('special', h.tower.bar.special, true)
     } else {
       h.tower = null
@@ -319,6 +319,8 @@ export class UiGlue {
       onTowerPrep: () => { if (Tower.active()) Tower.openPrep() },
       // 右上「超武」≈ main.lua 第 4468–4471 行：RequestView("super") + Tower.OpenPrep（同整备一样暂停本层，关掉回本层）
       onTowerSuper: () => { if (Tower.active()) g.tower.openSuper(false) },
+      // 右上「直达下一栋」≈ main.lua 第 4472 行 onTowerNext → Tower.TeleportToNext（过图途中才有）
+      onTowerNext: () => { if (Tower.active()) Tower.teleportToNext() },
       onTowerPrepTab: tab => { g.tower.prepTab = tab === 'skills' ? 'skills' : 'weapons'; g.tower.prepRev++ },
       onTowerPrepAction: (action, id) => g.tower.prepAction(action, id),
       onTowerSuperTab: tab => g.tower.setSuperTab(tab),
