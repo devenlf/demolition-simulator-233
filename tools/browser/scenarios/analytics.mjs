@@ -1,5 +1,6 @@
 // 验收 D4 统计 / D5 外网请求 / A4 233 有意改动（构建产物 + 本地记录队列，不发真实请求）：
-//   走一遍：启动 → 首页（点合同板）→ 第 1 单开工 → 砸一会儿 → 收工验收单 → 回首页 → 看一次视频（Mock）→ 切后台再回来；
+//   走一遍：启动 → 首页（点合同板）→ 第 1 单开工 → 砸一会儿 → 收工验收单 → 回首页 → 看一次视频（Mock）→ 切后台再回来 →
+//   爬塔（第 1 层保留巨锤、第 2 层续时 / 助推、第 5 层换一批 / 选卡、整备升级：TowerGrowth 8 个 tower_* 事件 + /tower/* 页面，M5 加）；
 //   收集页面推给百度 _hmt 的全部命令，检查：有 pv（/home、/playing/<单>、/result/<单>）、启动（app_start / load_* / game_ready）、
 //   激励视频支持（ad/ad_support）、首页按钮（ui/home_click）、接单 / 收工（contract/start、finish）、广告漏斗（ad/request、complete）、前后台；
 //   每个标签只有 [A-Za-z0-9_.:/-]、数值都是整数、没有长串数字（账号 / 订单号）。
@@ -57,6 +58,48 @@ export default async function (t) {
   assert.equal(r.ok, true)
   await background(t); await t.wait(400); await background(t, true); await t.wait(400)
 
+  // 爬塔（TowerGrowth 8 个事件 → 百度，原版 2bf27d7 的时机）：首页进塔第 1 层 → 通关看视频保留巨锤（weapon_unlock）→ 第 2 层超时、续时（revive）、
+  // 再超时看助推（overdrive，先补一条 floor_end lose）→ 重开通关 → 第 5 层精英通关、换一批（reroll）、选卡（buff_pick）→ 整备升级大锤（upgrade）→ 回首页
+  const towerGo = async n => {
+    await until(t, n => {
+      const c = globalThis.__chailou
+      return c.tower.active() && c.tower.phase() === 'play' && c.contract.def && c.contract.def.id === 'tower_f' + n && c.contract.working() && !c.game.tower.loadingText
+    }, 60000, n)
+  }
+  await t.ev(() => globalThis.__chailou.game.openHome())
+  await t.wait(600)
+  await t.cb('onHomeTower')
+  await towerGo(1)
+  await hit(t, 1200)
+  await t.ev(() => globalThis.__chailou.towerWin())
+  await t.wait(500)
+  await grab('爬塔通关卡')
+  await t.cb('onTowerCard', 'winStarter'); await t.wait(1500)
+  await t.cb('onTowerCard', 'winNext')
+  await towerGo(2)
+  await t.ev(() => globalThis.__chailou.towerFail()); await t.wait(400)
+  await grab('爬塔失败卡')
+  await t.cb('onTowerCard', 'failRevive'); await t.wait(1500)
+  await towerGo(2)
+  await t.ev(() => globalThis.__chailou.towerFail()); await t.wait(400)
+  await t.cb('onTowerCard', 'failFrenzy'); await t.wait(1500)
+  await towerGo(2)
+  await t.ev(() => globalThis.__chailou.towerWin()); await t.wait(400)
+  await t.ev(() => { const c = globalThis.__chailou; c.towerCards.closeAll(); c.towerStart(5) })
+  await towerGo(5)
+  await t.ev(() => globalThis.__chailou.towerWin()); await t.wait(400)
+  await t.cb('onTowerCard', 'winBuff'); await t.wait(300)
+  await t.cb('onTowerCard', 'buffReroll'); await t.wait(1500)
+  await t.cb('onTowerCard', 'buffCard', 0); await t.wait(300)
+  await t.cb('onTowerCard', 'winPrep'); await t.wait(500)
+  await grab('爬塔整备')
+  await t.ev(() => globalThis.__chailou.towerSetCoins(1e6))
+  await t.cb('onTowerPrepAction', 'up', 'sledge'); await t.wait(300)
+  // 关整备回通关卡：原版只有这时报「爬塔·结算」页面（Tower.ClosePrep 第 1846 行；弹通关卡本身不报，照搬）
+  await t.cb('onTowerPrepAction', 'close'); await t.wait(300)
+  await t.cb('onTowerCard', 'winHome')
+  await until(t, () => !globalThis.__chailou.tower.active() && globalThis.__chailou.game.popups.list().includes('home'), 30000)
+
   const cmds = await t.hmt()
   await writeFile(join(t.outDir, 'hmt.json'), JSON.stringify(cmds, null, 1))
   const pages = cmds.filter(c => c[0] === '_trackPageview').map(c => c[1])
@@ -70,6 +113,19 @@ export default async function (t) {
   for (const k of want) assert.ok(has(k), `有事件 ${k}`)
   const homeClicks = events.filter(c => c[1] === 'ui' && c[2] === 'home_click').map(c => c[3])
   ok(`页面浏览、启动里程碑、激励视频支持、首页按钮（${homeClicks.join(' ')}）、接单 / 收工、广告请求 / 看完、切后台 / 回前台都有上报`)
+
+  // 爬塔：8 个事件、3 个虚拟页面；时机（标签里的层号 / 结果）照原版
+  for (const p of ['/tower/play', '/tower/result', '/tower/prep']) assert.ok(pages.includes(p), `有页面 ${p}`)
+  const tw = events.filter(c => c[1] === 'tower').map(c => `${c[2]} ${c[3]}${c[4] !== undefined ? ' =' + c[4] : ''}`)
+  for (const k of ['floor_start', 'floor_end', 'weapon_unlock', 'upgrade', 'revive', 'overdrive', 'reroll', 'buff_pick']) assert.ok(has('tower/' + k), `有事件 tower/${k}`)
+  const lab = k => events.filter(c => c[1] === 'tower' && c[2] === k).map(c => c[3])
+  assert.ok(lab('floor_start').some(s => /^1:normal:tower_hammer$/.test(s)), `第 1 层开打（巨锤试用）：${lab('floor_start')}`)
+  assert.deepEqual(lab('floor_end').filter(s => s.startsWith('2:')), ['2:lose:revived', '2:win'], `第 2 层：续过时再超时、看助推先补 lose，重开通关：${lab('floor_end')}`)
+  assert.ok(lab('weapon_unlock').includes('tower_hammer:ad:s1'), '保留巨锤（看视频 1 段）')
+  assert.deepEqual([lab('revive'), lab('overdrive')], [['2'], ['2:frenzy']])
+  assert.ok(lab('reroll')[0] === '5:elite' && /:1:reroll$/.test(lab('buff_pick')[0]), `第 5 层换一批、选卡：${lab('reroll')} / ${lab('buff_pick')}`)
+  assert.ok(lab('upgrade').includes('weapon:sledge:paid'), `整备升级大锤：${lab('upgrade')}`)
+  ok(`爬塔 8 个事件都有、时机对（${tw.length} 条：${tw.join(' | ')}）；页面 /tower/play、/tower/result、/tower/prep`)
 
   // 隐私：标签只有安全字符、值都是整数、没有 8 位以上的数字串（账号 / 订单号）
   const bad = []
