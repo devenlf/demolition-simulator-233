@@ -334,7 +334,7 @@ export class DebrisSystem {
     const vy = 1.0 + R() * 2.5 + ny * sp
     const vz = nz * sp * (0.5 + R()) + (R() - 0.5) * 2.2
     const size = (0.13 + R() * 0.06) * sz
-    this.spawnPiece(cx, cy, cz, vx, vy, vz, size, def.value * valueMul * vol * (wall.incomeMul || 1), cell.mat, cell.tone, vol)
+    this.spawnPiece(cx, cy, cz, vx, vy, vz, size, def.value * valueMul * vol * (wall.incomeMul ?? 1), cell.mat, cell.tone, vol)
     for (let k = 0; k < 2; k++) {
       const a = nx * sp * 1.6 + (R() - 0.5) * 4
       const b = 1.5 + R() * 3
@@ -358,7 +358,8 @@ export class DebrisSystem {
       const budget = Math.max(CONFIG.Debris.maxPieces - this.pieces.length, 0)
       if (budget > 0 && Math.ceil(n / group) > budget) group = Math.ceil(n / budget)
     }
-    const inc = wall.incomeMul || 1
+    // 原版 `wall.incomeMul or 1`：Lua 里 0 不算假（爬塔保留楼 / 整图别的地块 incomeMul = 0 → 不折现），所以这里用 ??（爬塔 M3 修）
+    const inc = wall.incomeMul ?? 1
     let i = 0
     while (i < n) {
       const c = cells[i]

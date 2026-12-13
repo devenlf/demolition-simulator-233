@@ -1,12 +1,12 @@
 // 主循环整局测试的公共部分：打包 main/game（+ NullWorld、界面拼装），城市包数据同步读 assets/resources/synty，
 // 存档 / 成绩 / 中途存档写进内存存储，广告通道可换（成功 / 失败 / 免广告卡）。
-//   const T = await loadGame()          // 每个测试文件调一次（单例在同一个打包里共享）
+//   const T = await loadGame(extra?)    // 每个测试文件调一次（单例在同一个打包里共享；extra = 另外要导出的模块）
 //   const g = T.newGame()               // 新档开一局（清存储、各单例复位、进首页）
 //   T.run(g, 秒, input?)                // 按 1/60 秒推进
 import { readFileSync, existsSync } from 'node:fs'
 import { load } from './_bundle.mjs'
 
-export async function loadGame() {
+export async function loadGame(extra = []) {
   const M = await load([
     'assets/scripts/main/game', 'assets/scripts/main/null-world', 'assets/scripts/main/ui-glue',
     'assets/scripts/game/state', 'assets/scripts/game/records', 'assets/scripts/game/resume', 'assets/scripts/game/config-fn',
@@ -17,6 +17,7 @@ export async function loadGame() {
     'assets/scripts/game/tower/tower', 'assets/scripts/game/tower/tower-save', 'assets/scripts/game/tower/tower-cards', 'assets/scripts/game/tower/tower-tune',
     'assets/scripts/game/tower/tower-growth', 'assets/scripts/game/tower/tower-buffs', 'assets/scripts/main/tower-views', 'assets/scripts/game/wall',
     'assets/scripts/game/art/tower-fx', 'assets/scripts/game/art/tower-weapon-model', 'assets/scripts/game/tower/tower-weapons',
+    ...extra,
   ])
   const store = new Map()
   const storage = {

@@ -247,7 +247,7 @@ export class CollapseSystem {
         if (def && def.value) total += def.value * mul
       }
     }
-    for (const p of this.pending) sum(p.cells, (p.valueMul ?? 1) * (p.wall ? p.wall.vol : 1) * (p.wall ? (p.wall.incomeMul || 1) : 1))
+    for (const p of this.pending) sum(p.cells, (p.valueMul ?? 1) * (p.wall ? p.wall.vol : 1) * (p.wall ? (p.wall.incomeMul ?? 1) : 1))
     for (const ch of this.chunks) sum(ch.cells, ch.valueMul || 0)
     for (const tb of this.topples) sum(tb.cells, tb.valueMul || 0)
     if (total > 0 && payFn) payFn(total)
@@ -301,7 +301,7 @@ export class CollapseSystem {
       ax: Math.cos(a), az: Math.sin(a), angle: 0, angVel,
       state: shake ? 'shake' : 'fall', t: 0, shakeTime,
       minY: y0 * C - gcy, hx: (x1 - x0 + 1) * C * 0.5, hy: (y1 - y0 + 1) * C * 0.5, hz: (z1 - z0 + 1) * C * 0.5,
-      fell: 0, hitPlayer: false, valueMul: valueMul * wall.vol * (wall.incomeMul || 1), gcx, gcy, gcz,
+      fell: 0, hitPlayer: false, valueMul: valueMul * wall.vol * (wall.incomeMul ?? 1), gcx, gcy, gcz,
       rx: px, ry: py, rz: pz, rot: quatIdentity(),
     }
     this.chunks.push(ch)
@@ -427,7 +427,7 @@ export class CollapseSystem {
       kind: 'topple', id: this.nextId++, wall, cells, mesh,
       px: pivot.x, py: pivot.y, pz: pivot.z, ox, oy, oz,
       dx, dz, theta: 0.025, omega: 0.06, L: Math.max(top, 1.0),
-      valueMul: valueMul * wall.vol * (wall.incomeMul || 1), hitPlayer: false,
+      valueMul: valueMul * wall.vol * (wall.incomeMul ?? 1), hitPlayer: false,
       rx: pivot.x, ry: pivot.y, rz: pivot.z, rot: quatIdentity(),
     }
     this.topples.push(tb)

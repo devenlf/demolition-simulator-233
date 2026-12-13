@@ -3634,7 +3634,8 @@ export class MainGame {
     // 原版 2bf27d7（11c7e0b）：大地块里没有单栋场地的保留建筑时，标第一栋还没拆光的保留楼（不一定是最近那栋，同原版）
     let protW: Wall | null = prot || null
     if (!protW && this.levelInfo) {
-      for (const w of this.walls) if (w.protected && w.solid > 0) { protW = w; break }
+      // 原版 2bf27d7 第 5985 行：爬塔整图只标本层地块的保留楼（合同模式 isCurrentTowerPlotWall 恒为真）
+      for (const w of this.walls) if (w.protected && w.solid > 0 && this.isCurrentTowerPlotWall(w)) { protW = w; break }
     }
     if (protW) H.setLabel(3, protW.topCenter(), '保留建筑，别碰坏', WARN)
     else H.setLabel(3, null)
