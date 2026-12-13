@@ -36,11 +36,12 @@ export interface WeaponMeshData {
 
 /**
  * 武器 id → .glb 文件名（assets/resources/weapons/<名>.glb）。破城巨锤开机就读；超级武器第一次装备时才读（懒加载，main/arsenal-glue.ts）。
- * M4a 五把；M4b 四把（airstrike / black_hole / nuke / tornado）照加一行
+ * M4a 五把（BuildMeshView：导出数据 viewSpec 套调色板）；M4b 四把（自建调色板：模块里的 W.BuildView）
  */
 export const WEAPON_GLB: Record<string, string> = {
   tower_hammer: 'titan_hammer',
   chain_hammer: 'chain_hammer', cluster_gun: 'cluster_gun', flail: 'flail', railgun: 'railgun', quake_piler: 'quake_piler',
+  black_hole: 'black_hole', airstrike: 'airstrike', tornado: 'tornado', nuke: 'nuke',
 }
 
 /** 原版 Tools.lua 第 1078–1083 行：破城巨锤的调色板（glow_gold 是 1070–1076 行的不透明强自发光材质，见 hammerGlowMat） */
