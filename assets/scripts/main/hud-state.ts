@@ -309,6 +309,28 @@ export class HudState {
 
   label(i: number): LabelSlot | undefined { return this.labels[i] }
 
+  /** 全屏闪光（≈ Hud.ScreenFlash，原版 2bf27d7 Hud.lua 第 1803–1821 / 1919–1924 行；爬塔巨锤蓄满一锤、M4 核爆用）：颜色 0–255、按剩余比例淡出 */
+  readonly flash = { r: 255, g: 255, b: 255, alpha: 0, t: 0, dur: 0.25 }
+  /** color：[r,g,b]（都 ≤1 按 0–1 算，否则 0–255）或空（白）；seconds 夹在 0.05–0.45（默认 0.22）；alpha 夹在 0.05–0.85（默认 0.65） */
+  screenFlash(color?: number[] | null, seconds?: number, alpha?: number) {
+    let r = 255, g = 255, b = 255
+    if (color && color.length) {
+      const c1 = color[0] ?? 1, c2 = color[1] ?? 1, c3 = color[2] ?? 1
+      if (c1 <= 1.0 && c2 <= 1.0 && c3 <= 1.0) { r = Math.floor(c1 * 255 + 0.5); g = Math.floor(c2 * 255 + 0.5); b = Math.floor(c3 * 255 + 0.5) }
+      else { r = Math.floor(c1); g = Math.floor(c2); b = Math.floor(c3) }
+    }
+    const f = this.flash
+    f.r = r; f.g = g; f.b = b
+    f.dur = Math.min(0.45, Math.max(0.05, seconds ?? 0.22))
+    f.t = f.dur
+    f.alpha = Math.min(0.85, Math.max(0.05, alpha ?? 0.65))
+  }
+  /** 这一帧闪光层的不透明度（0 = 不显示） */
+  flashOpacity(): number {
+    const f = this.flash
+    return f.t > 0 ? f.alpha * (f.t / Math.max(0.01, f.dur)) : 0
+  }
+
   fadeIn(seconds = 0.35) { this.fadeT = seconds }
   flashUnstuck(seconds: number) { this.flashT = seconds }
   isUnstuckFlashing(): boolean { return this.flashT > 0 }
@@ -322,6 +344,7 @@ export class HudState {
     this.clock += dt
     if (this.fadeT > 0) this.fadeT = Math.max(0, this.fadeT - dt)
     if (this.flashT > 0) this.flashT = Math.max(0, this.flashT - dt)
+    if (this.flash.t > 0) this.flash.t = Math.max(0, this.flash.t - dt)
     for (const f of this.floats) {
       if (!f.active) continue
       f.t += dt

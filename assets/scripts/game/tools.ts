@@ -2,6 +2,15 @@
 // 模式：挥击（大锤可蓄力）/ 连续出手（电锤、风镐、切割机、液压剪、神装）/ 远程吸渣 / 放置（炸药）/ 载具（挖掘机、长臂机、铁球吊车）。
 // 命中在挥到位那一帧（或连续出手的每一拍）回调 onImpact(tool, charge)。
 // 每帧 update 之后，pose 里是视图模型的姿态（相机局部坐标，原版 UrhoX 左手系；角度为度），渲染层照着摆。
+//
+// 爬塔（原版 2bf27d7 Tools.lua，主循环通过 tower 钩子告诉这里「在不在塔里 / 冷却停没停 / 单武器冷却倍率」）：
+//   · 出手冷却分开记：合同模式所有工具共用一份（CONTRACT_CD_KEY），爬塔每把武器一份（"tower:<id>"），
+//     爬塔里按 State.ToolCdMul（Tower.ToolCdMul）折算：冷却按 dt / 倍率走（第 1358–1378 行 tickToolCds）；暂停（整备 / 卡片 / 广告）时冻结；
+//   · 冷却倍率 < 1 的武器（快枪）动作也一起加快（第 1776–1778 行 animScale）；
+//   · 点按缓冲 0.45 秒（第 45–47、1685–1691、1783 行）：冷却 / 收招 / 切枪期间点下的那一下先记住，能出手时立即补出；
+//   · 爬塔武器（破城巨锤 / 超级武器）：待机呼吸按真实时间、幅度 0.006 频率 14（原版 1664–1665 行）、切枪 0.25 秒、蓄满抖动 0.009；
+//   · 巨锤 glow 槽自发光（第 1668–1671 行）：蓄力 1.2 + 3.0·蓄力，否则 1.1 + 0.25·sin(6t)（glowPulse()，渲染层按它调亮）。
+// 超级武器的「按住型」（hold / holding / return_strike）和 AnimateView 是 M4，这一版没有。
 import { CONFIG } from './data/config'
 
 /** 透视等比微缩防穿模：base 统一缩放，maxZ 未缩放前模型最远前端距相机的估算 Z（米） */
@@ -11,17 +20,20 @@ export const VIEW_FIT: Record<string, { base: number; maxZ: number }> = {
   cutter: { base: 0.30, maxZ: 0.92 }, shears: { base: 0.30, maxZ: 0.98 }, dynamite: { base: 0.30, maxZ: 0.92 },
   vac_basic: { base: 0.28, maxZ: 1.05 }, vac_mid: { base: 0.27, maxZ: 1.15 }, vac_pro: { base: 0.26, maxZ: 1.24 },
   ad_pulse: { base: 0.29, maxZ: 1.08 }, ad_rocket: { base: 0.26, maxZ: 1.32 }, ad_plasma: { base: 0.27, maxZ: 1.22 },
+  tower_hammer: { base: 0.24, maxZ: 2.10 },
   excavator: { base: 0.088, maxZ: 3.60 }, longarm: { base: 0.062, maxZ: 5.60 }, ball: { base: 0.082, maxZ: 4.40 },
 }
+/** 原版第 58 行 DEFAULT_VIEW_FIT（超级武器没给 viewFit 时） */
+const DEFAULT_VIEW_FIT = { base: 0.27, maxZ: 1.28 }
 
-/** 爬塔破城巨锤 M1 借大锤的模型，视野缩放也借大锤的（原版 VIEW_FIT.tower_hammer = 0.24 / 2.10 配它自己的大模型，M2 换上） */
-function fitOf(id: string): { base: number; maxZ: number } | undefined {
-  return VIEW_FIT[id] ?? (id === 'tower_hammer' ? VIEW_FIT.sledge : undefined)
+function fitOf(id: string): { base: number; maxZ: number } {
+  return VIEW_FIT[id] ?? DEFAULT_VIEW_FIT
 }
 
 type Pose6 = [number, number, number, number, number, number]
+type PoseSet = { idle: Pose6; windup: Pose6; strike: Pose6 }
 /** 姿态：{ 位置 x,y,z, 旋转 pitch,yaw,roll }（相机局部坐标，未乘微缩前）— 原版 Tools.lua POSES 照抄 */
-export const POSES: Record<string, { idle: Pose6; windup: Pose6; strike: Pose6 }> = {
+export const POSES: Record<string, PoseSet> = {
   fist: { idle: [0.30, -0.30, 0.46, 8, -12, -6], windup: [0.36, -0.30, 0.28, 18, -20, -14], strike: [0.07, -0.13, 0.78, -6, -2, 4] },
   hammer: { idle: [0.36, -0.40, 0.56, -12, -14, 0], windup: [0.40, -0.20, 0.38, -78, -22, 8], strike: [0.12, -0.30, 0.66, 52, -6, -4] },
   sledge: { idle: [0.44, -0.62, 0.80, -10, -26, 8], windup: [0.30, -0.12, 0.34, -95, -14, 10], strike: [0.06, -0.40, 0.70, 58, -4, -2] },
@@ -41,7 +53,12 @@ export const POSES: Record<string, { idle: Pose6; windup: Pose6; strike: Pose6 }
   ad_pulse: { idle: [0.30, -0.28, 0.48, 0, -7, 0], windup: [0.30, -0.28, 0.48, 0, -7, 0], strike: [0.20, -0.22, 0.58, 0, -3, 0] },
   ad_rocket: { idle: [0.33, -0.22, 0.38, -2, -6, 0], windup: [0.34, -0.22, 0.34, -4, -7, 0], strike: [0.36, -0.18, 0.22, -14, -5, 2] },
   ad_plasma: { idle: [0.31, -0.24, 0.42, -3, -8, 1], windup: [0.31, -0.24, 0.42, -3, -8, 1], strike: [0.26, -0.20, 0.46, -1, -4, 0] },
+  // 原版 2bf27d7 第 190–194 行：爬塔破城巨锤
+  tower_hammer: { idle: [1.01, -0.59, 1.30, -8, -26, 2], windup: [0.50, -0.22, 0.56, -86, -16, 10], strike: [0.14, -0.44, 0.88, 64, -4, -4] },
 }
+/** 原版第 59–68 行：没有专属姿态的（超级武器没给 poses 时）按近战 / 枪械两套默认 */
+const DEFAULT_POSES_MELEE: PoseSet = { idle: [0.48, -0.44, 0.72, -8, -18, 4], windup: [0.40, -0.22, 0.50, -56, -14, 8], strike: [0.14, -0.34, 0.80, 42, -4, -4] }
+const DEFAULT_POSES_GUN: PoseSet = { idle: [0.40, -0.32, 0.60, -2, -9, 0], windup: [0.40, -0.31, 0.54, -4, -9, 0], strike: [0.43, -0.28, 0.42, -12, -8, 2] }
 
 /** 视图模型这一帧的姿态（渲染层照着摆；子部件角度没有的保持上次） */
 export interface ViewPose {
@@ -54,10 +71,25 @@ export interface ViewPose {
   boom: number; pendulum: number   // 铁球吊车：吊臂回震、摆锤摆角（度）
 }
 
+/** 主循环给的爬塔钩子（≈ 原版 Tools.lua 读 State.towerProvider / State.ToolCdMul） */
+export interface ToolsTowerHooks {
+  /** 在塔里（State.towerProvider.Active） */
+  active(): boolean
+  /** 爬塔冷却冻结（Tower.IsCooldownPaused：整备 / 卡片 / 广告 / 任何弹窗时） */
+  cooldownPaused(): boolean
+  /** 单武器出手冷却倍率（State.ToolCdMul；合同模式 1） */
+  cdMul(id: string): number
+}
+
 type State = 'idle' | 'windup' | 'charging' | 'strike' | 'recover' | 'switch'
 const lerp = (a: number, b: number, f: number) => a + (b - a) * f
 const easeOut = (f: number) => 1 - (1 - f) * (1 - f)
 const easeIn = (f: number) => f * f
+
+/** 原版第 46 行：爬塔点击缓冲 */
+export const TAP_BUFFER_SEC = 0.45
+/** 原版第 1324 行：合同模式所有工具共用一份冷却 */
+const CONTRACT_CD_KEY = '__contract__'
 
 export class Tools {
   cur: any = null
@@ -67,26 +99,94 @@ export class Tools {
   private spin = 0
   private t = 0
   private charge = 0
-  private cooldown = 0
+  /** 出手冷却（合同一份 / 爬塔每把一份，≈ 原版 toolCds_） */
+  private cds = new Map<string, number>()
   private switchT = 0
   private idleT = 0
+  private tapBuf = 0
+  private prevHeld = false
   private wallClearance = 10
+  /** 爬塔武器 glow 槽这一帧的自发光倍数（≈ 原版 MatEmissiveColor 的 pulse；不是爬塔武器时 0） */
+  private glow = 0
   viewScale = 0.30
   readonly pose: ViewPose = { x: 0, y: 0, z: 0, pitch: 0, yaw: 0, roll: 0, scale: 0.3, spin: 0, rotor: 0, midRotor: 0, jaw: 14, arm: 0, boom: 0, pendulum: 0 }
   /** 抖动用的随机数（测试可换成固定序列） */
   rand: () => number = Math.random
   /**
    * 工具定义从哪查（默认合同工具表 Config.Tools）。爬塔要能拿破城巨锤 / 超级武器（≈ 原版 Tools.lua toolDef = State.ToolDef），
-   * 主循环设成 State.toolDef。爬塔武器没有自己的姿态 / 视野缩放时借大锤的（破城巨锤的模型和手感是 M2）
+   * 主循环设成 State.toolDef
    */
   defResolver: ((id: string) => any) | null = null
+  /** 爬塔钩子（主循环接 Tower / State；默认不在塔里） */
+  tower: ToolsTowerHooks = { active: () => false, cooldownPaused: () => false, cdMul: () => 1 }
 
-  constructor(private onImpact: (tool: any, charge: number) => void, private onSwing: (tool: any) => void) {}
+  constructor(private onImpact: (tool: any, charge: number) => void, private onSwing: (tool: any, charge?: number) => void) {}
 
-  /** 合同模式的出手冷却清零（接单、自由拆、开合同板时；原版 2bf27d7 Tools.ResetContractCooldown——原版冷却按「合同 / 爬塔各工具」分开记，合同模式这一份就是这里的 cooldown） */
-  resetContractCooldown() {
-    this.cooldown = 0
+  // ---------------------------------------------------------------- 冷却（原版第 1337–1378 行）
+  private cdKey(id: string | null | undefined): string | null {
+    if (!id) return null
+    return this.tower.active() ? 'tower:' + id : CONTRACT_CD_KEY
   }
+  private getCd(id: string | null | undefined): number {
+    const k = this.cdKey(id)
+    return (k && this.cds.get(k)) || 0
+  }
+  private setCd(id: string | null | undefined, v: number | null | undefined) {
+    const k = this.cdKey(id)
+    if (!k) return
+    if (v && v > 0) this.cds.set(k, v)
+    else this.cds.delete(k)
+  }
+  private tickCds(dt: number) {
+    if (dt <= 0) return
+    const towerOn = this.tower.active()
+    if (towerOn && this.tower.cooldownPaused()) return
+    if (!towerOn) {
+      const cd = this.cds.get(CONTRACT_CD_KEY)
+      if (cd) {
+        const nv = cd - dt
+        if (nv > 0) this.cds.set(CONTRACT_CD_KEY, nv); else this.cds.delete(CONTRACT_CD_KEY)
+      }
+      return
+    }
+    for (const [k, cd] of Array.from(this.cds)) {
+      if (k.slice(0, 6) !== 'tower:') continue
+      const mul = this.tower.cdMul(k.slice(6))
+      const nv = cd - (mul > 0 ? dt / mul : dt)
+      if (nv > 0) this.cds.set(k, nv); else this.cds.delete(k)
+    }
+  }
+
+  /** 合同模式的出手冷却清零（接单、自由拆、开合同板时；原版 2bf27d7 Tools.ResetContractCooldown） */
+  resetContractCooldown() {
+    this.cds.delete(CONTRACT_CD_KEY)
+  }
+  /** 爬塔各武器冷却清零（原版 Tools.ResetArsenalCooldowns：进塔 / 换层时） */
+  resetTowerCooldowns() {
+    for (const k of Array.from(this.cds.keys())) if (k.slice(0, 6) === 'tower:') this.cds.delete(k)
+  }
+  /** 当前（或指定）武器剩余冷却（≈ Tools.CooldownOf） */
+  cooldownOf(id?: string): number {
+    return this.getCd(id ?? (this.cur ? this.cur.id : null))
+  }
+  /**
+   * 主攻击按钮倒计时用（≈ Tools.CooldownStatus）：挥完动作后仍在等冷却时返回 [剩余, 剩余比例]（连续出手 / 吸渣类不显示）。
+   * 剩余是冷却计时单位：真实秒 = 剩余 × State.ToolCdMul ÷ 出手加速
+   */
+  cooldownStatus(): [number, number] {
+    const cur = this.cur
+    if (!cur || cur.mode === 'auto' || cur.mode === 'suck') return [0, 0]
+    if (this.state !== 'idle' && this.state !== 'switch') return [0, 0]
+    const total = cur.cooldown || 0
+    if (total <= 0) return [0, 0]
+    const left = this.getCd(cur.id)
+    if (left <= 0) return [0, 0]
+    return [left, Math.min(1, left / total)]
+  }
+  /** 丢弃还没补出的爬塔点击缓冲（弹窗 / 加载遮罩 / 砸晕期间，免得关掉后自己挥一下；≈ Tools.ClearTapBuffer） */
+  clearTapBuffer() { this.tapBuf = 0 }
+  /** 点击缓冲还剩多少秒（测试用） */
+  tapBuffer(): number { return this.tapBuf }
 
   equip(id: string) {
     const def = this.defResolver ? this.defResolver(id) : CONFIG.Tools.find((t: any) => t.id === id)
@@ -98,7 +198,8 @@ export class Tools {
     this.switchT = 0
     this.charge = 0
     this.t = 0
-    this.viewScale = fitOf(id)?.base ?? 0.30
+    this.tapBuf = 0
+    this.viewScale = fitOf(id).base ?? 0.30
     this.pose.scale = this.viewScale
   }
   setHidden(h: boolean) { this.hidden = !!h }
@@ -107,13 +208,21 @@ export class Tools {
   chargeLevel() { return this.state === 'charging' && this.cur?.charge ? this.charge : 0 }
   isCharging() { return this.state === 'charging' }
   isFiring() { return this.firing }
+  /** 动作阶段（测试 / 调试用；≈ Tools.DebugState().state） */
+  phase(): State { return this.state }
+  /** 爬塔武器 glow 槽这一帧的自发光倍数（巨锤：蓄力 1.2 + 3.0·蓄力，否则 1.1 + 0.25·sin(6t)；不是爬塔武器 0） */
+  glowPulse(): number { return this.glow }
   /** 打到硬物：往回弹一点 */
   recoil() { if (this.state === 'recover') this.t = 0 }
 
+  private isTowerWeapon(): boolean {
+    return !!this.cur && (this.cur.id === 'tower_hammer' || this.cur.arsenal === true)
+  }
+
   /** 统一防穿模：贴墙时再平滑缩小，保证模型最远端在墙前 */
   private updateAntiClip(dt: number) {
-    const fit = fitOf(this.cur.id) ?? { base: 0.30, maxZ: 1.0 }
-    let want = fit.base
+    const fit = fitOf(this.cur.id)
+    let want = fit.base ?? 0.28
     const safeMax = Math.max(0.055, this.wallClearance * 0.80)
     if (fit.maxZ * want > safeMax) want = Math.max(0.042, safeMax / fit.maxZ)
     const k = Math.min(1, (dt || 0.016) * 22)
@@ -139,20 +248,45 @@ export class Tools {
     p.pitch = lerp(a[3], b[3], f); p.yaw = lerp(a[4], b[4], f); p.roll = lerp(a[5], b[5], f) + eroll
   }
 
-  /** dt 模拟时间（顿帧时很小）；held 攻击键按住；bob / bobPhase 走路起伏；weakHint 抖一下表示砸不动 */
-  update(dt: number, held: boolean, bob: number, bobPhase: number, weakHint: boolean) {
+  /**
+   * dt 模拟时间（顿帧时很小，已乘出手加速）；held 攻击键按住；bob / bobPhase 走路起伏；weakHint 抖一下表示砸不动；
+   * realDt 真实时间（爬塔武器的待机呼吸 / 点击缓冲按它走；不给 = dt）
+   */
+  update(dt: number, held: boolean, bob: number, bobPhase: number, weakHint: boolean, realDt?: number) {
     const cur = this.cur
     if (!cur) return
+    const towerOn = this.tower.active()
+    const isTowerWep = this.isTowerWeapon()
+    const animDt = (towerOn && isTowerWep && realDt != null) ? realDt : dt
     this.updateAntiClip(dt)
-    const poses = POSES[cur.id] || POSES.sledge
-    this.cooldown = Math.max(0, this.cooldown - dt)
-    this.idleT += dt
+    const poses = POSES[cur.id] || ((cur.charge || (cur.range ?? 0) > 12) ? DEFAULT_POSES_GUN : DEFAULT_POSES_MELEE)
+    this.idleT += animDt
     const swayX = Math.sin(bobPhase) * 0.012 * bob
-    const swayY = -Math.abs(Math.cos(bobPhase)) * 0.018 * bob + Math.sin(this.idleT * 1.7) * 0.004
+    const idleAmp = isTowerWep ? 0.006 : 0.004
+    const idleFreq = isTowerWep ? 14.0 : 1.7
+    const swayY = -Math.abs(Math.cos(bobPhase)) * 0.018 * bob + Math.sin(this.idleT * idleFreq) * idleAmp
+
+    // 原版第 1668–1671 行：巨锤 glow 槽自发光（超级武器的 glows：蓄力 1.2 + 3.2·蓄力 / 按住 1.5 + 0.4·sin(10t) / 1.05 + 0.25·sin(6t)，按住型是 M4）
+    if (cur.id === 'tower_hammer') {
+      this.glow = this.state === 'charging' ? 1.2 + 3.0 * this.charge : 1.1 + 0.25 * Math.sin(this.idleT * 6.0)
+    } else if (cur.arsenal === true) {
+      this.glow = this.state === 'charging' ? 1.2 + 3.2 * this.charge : 1.05 + 0.25 * Math.sin(this.idleT * 6.0)
+    } else {
+      this.glow = 0
+    }
+
+    // 切枪动画期间同步推进各自剩余冷却（爬塔暂停期间冻结）
+    this.tickCds(dt)
+
+    // 爬塔点击缓冲（仅挥砍 / 蓄力类；连续出手工具按住就打，不需要）：按下沿记一次，0.45 秒内能出手就补出
+    const pressed = held && !this.prevHeld
+    this.prevHeld = held
+    if (this.tapBuf > 0) this.tapBuf = Math.max(0, this.tapBuf - (realDt ?? dt))
+    if (pressed && cur.mode !== 'auto' && cur.mode !== 'suck' && towerOn) this.tapBuf = TAP_BUFFER_SEC
 
     if (this.state === 'switch') {
       this.switchT += dt
-      const f = Math.min(this.switchT / 0.18, 1)
+      const f = Math.min(this.switchT / (isTowerWep ? 0.25 : 0.18), 1)
       this.applyPose(poses.idle, poses.idle, 0, swayX, swayY - (1 - easeOut(f)) * 0.3, 0, 0)
       if (f >= 1) this.state = 'idle'
       return
@@ -165,8 +299,8 @@ export class Tools {
         this.spin += dt * (cur.tier === 3 ? 2800 : cur.tier === 2 ? 2200 : 1600)
         const amp = cur.tier === 3 ? 0.010 : cur.tier === 2 ? 0.007 : 0.005
         this.applyPose(poses.idle, poses.strike, 0.8, swayX + (this.rand() - 0.5) * amp, swayY + (this.rand() - 0.5) * amp, 0, 0)
-        if (this.cooldown <= 0) {
-          this.cooldown = cur.cooldown
+        if (this.getCd(cur.id) <= 0) {
+          this.setCd(cur.id, cur.cooldown)
           this.onImpact(cur, 0)
         }
       } else {
@@ -185,8 +319,8 @@ export class Tools {
         this.firing = true
         this.spin += dt * 2400
         this.applyPose(poses.idle, poses.strike, 0.7, swayX + (this.rand() - 0.5) * 0.014, swayY + (this.rand() - 0.5) * 0.014, 0, 0)
-        if (this.cooldown <= 0) {
-          this.cooldown = cur.cooldown
+        if (this.getCd(cur.id) <= 0) {
+          this.setCd(cur.id, cur.cooldown)
           this.onImpact(cur, 0)
         }
         this.pose.jaw = 14 - (Math.sin(this.idleT * 34) * 0.5 + 0.5) * 18
@@ -202,38 +336,44 @@ export class Tools {
     }
     this.firing = false
 
+    // 原版第 1776–1778 行：冷却倍率 < 1 的武器动作一起加快
+    const cdMul = this.tower.cdMul(cur.id)
+    const animScale = (cdMul > 0 && cdMul < 1.0) ? cdMul : 1.0
+    const stepDt = dt / animScale
+
     if (this.state === 'idle') {
       const ballIdle = cur.id === 'ball' ? Math.sin(this.idleT * 2.2) * 3.5 : undefined
       this.applyPose(poses.idle, poses.idle, 0, swayX, swayY, 0, 0, ballIdle)
-      if (held && this.cooldown <= 0) {
+      if ((held || this.tapBuf > 0) && this.getCd(cur.id) <= 0) {
+        this.tapBuf = 0
         this.t = 0
         if (cur.charge) { this.state = 'charging'; this.charge = 0 } else this.state = 'windup'
-        this.cooldown = cur.cooldown
+        this.setCd(cur.id, cur.cooldown)
       }
     } else if (this.state === 'windup') {
-      this.t += dt
+      this.t += stepDt
       const f = Math.min(this.t / cur.windup, 1)
       this.applyPose(poses.idle, poses.windup, easeOut(f), swayX, swayY, 0, 0)
       if (f >= 1) {
         this.state = 'strike'; this.t = 0
-        this.onSwing(cur)
+        this.onSwing(cur, 1.0)
       }
     } else if (this.state === 'charging') {
-      this.t += dt
+      this.t += stepDt
       this.charge = Math.min(this.t / cur.charge, 1)
       const f = Math.min(this.t / cur.windup, 1)
-      // 原版 2bf27d7（31116c6）：蓄力没满时抖动 = 满蓄力抖动 × 0.4 × 蓄力（原来 0.002 × 蓄力）
-      const baseShake = 0.006
+      // 原版 2bf27d7（31116c6）：蓄力没满时抖动 = 满蓄力抖动 × 0.4 × 蓄力；爬塔武器满蓄力抖 0.009
+      const baseShake = isTowerWep ? 0.009 : 0.006
       const shake = this.charge >= 1 ? baseShake : baseShake * 0.4 * this.charge
       const b = poses.windup
       const hi = [b[0], b[1] + 0.06 * this.charge, b[2] - 0.04 * this.charge, b[3] - 18 * this.charge, b[4], b[5]]
       this.applyPose(poses.idle, hi, easeOut(f), swayX + (this.rand() - 0.5) * shake, swayY + (this.rand() - 0.5) * shake, 0, 0)
       if (!held) {
         this.state = 'strike'; this.t = 0
-        this.onSwing(cur)
+        this.onSwing(cur, this.charge)
       }
     } else if (this.state === 'strike') {
-      this.t += dt
+      this.t += stepDt
       const f = Math.min(this.t / cur.strike, 1)
       let from: number[] = poses.windup
       if (cur.charge) from = [from[0], from[1] + 0.06 * this.charge, from[2] - 0.04 * this.charge, from[3] - 18 * this.charge, from[4], from[5]]
@@ -245,7 +385,7 @@ export class Tools {
         this.onImpact(cur, c)
       }
     } else if (this.state === 'recover') {
-      this.t += dt
+      this.t += stepDt
       const f = Math.min(this.t / cur.recover, 1)
       if (cur.id === 'ball') {
         const damp = (1 - f) * (1 - f)

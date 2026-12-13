@@ -1,7 +1,9 @@
 // 爬塔界面的视图构建器（原版 2bf27d7 TowerPanel.lua Refresh / refreshWeaponRow、Home.lua 第 336–344 行、Hud.lua UpdateContract
 // 爬塔分支、Hud.ToolbarIds 爬塔分支里「拼数据」的那一半），返回 ui/view.ts 的类型。不 import 'cc'、不碰 DOM、不改游戏状态。
 // 233 版：不支持激励视频时（AdService.adsSupported() 为假）所有看视频按钮不出（用户 2026-12-13 定：同原版规则、不给替代）。
-import type { TowerCardsView, TowerHudView, TowerPrepView, TowerSkillRowView, TowerWeaponRowView, ToolSlotView } from '../ui/view'
+import type {
+  TowerCardsView, TowerHammerView, TowerHudView, TowerPrepView, TowerSkillRowView, TowerSuperView, TowerWeaponRowView, ToolSlotView,
+} from '../ui/view'
 import { AdService } from '../game/ads'
 import { Contract } from '../game/contract'
 import { formatNum } from '../game/hooks'
@@ -63,14 +65,17 @@ export function towerToolbarView(curTool: string, allowBlast: boolean): ToolSlot
 }
 
 // ============================================================================ 局内顶栏
-/** ≈ main.lua 第 6033–6047 行 cinfo + Hud.lua 第 2992–3045 行（拼法在 tower-hud.ts） */
+/**
+ * ≈ main.lua 第 6033–6047 行 cinfo + Hud.lua 第 2992–3045 行（拼法在 tower-hud.ts）；
+ * 右上「超武」方块 ≈ Hud.lua 第 1979 行：爬塔时一直显示（和「整备」一样，不看顶栏有没有）
+ */
 export function towerHudView(): TowerHudView {
   const info = towerHudInfo(Contract)
-  if (!info) return { bar: null, superTile: false }
+  if (!info) return { bar: null, superTile: true }
   const l = towerHudLine(info)
   return {
     bar: { line: l.line, value: l.bar, ok: l.barOk, marker: l.marker, urgent: l.urgent, pulse: l.pulse, special: info.special, specialOk: info.specialOk },
-    superTile: false,
+    superTile: true,
   }
 }
 
@@ -202,7 +207,7 @@ function towerSkillRow(sk: { id: string; name: string; maxLv: number; desc: stri
 }
 
 /**
- * 整备面板 ≈ TowerPanel.lua 第 663–720 行 TowerPanel.Refresh（整备那块：武器页只放金币工具线，破城巨锤和超级武器在超武面板——M2）。
+ * 整备面板 ≈ TowerPanel.lua 第 663–720 行 TowerPanel.Refresh（整备那块：武器页只放金币工具线，破城巨锤和超级武器在超武面板 towerSuperView）。
  * 注意：Refresh 里原版调了 TowerBuffs.EnsureSegment(f)（会改存档里的区段）；这里在打开面板时由主循环调一次，视图不改状态
  */
 export function towerPrepView(openSeq: number, rev: number, tab: 'weapons' | 'skills'): TowerPrepView {
@@ -232,7 +237,68 @@ export function towerPrepView(openSeq: number, rev: number, tab: 'weapons' | 'sk
     buffLine: affPart + TowerBuffs.summaryText(),
     pinSummary: `携带 ${TowerSave.pinCount()}/${TowerTune.MAX_TOOLBAR_SLOTS} 把 · ${meta.name}`,
     startText: `开始第 ${f} 层`,
-    overdrive, weapons, skills, superBtn: false,
+    overdrive, weapons, skills, superBtn: true,
+  }
+}
+
+// ============================================================================ 超武面板
+/** 巨锤三段说明：原版写死在 TowerPanel.lua 第 261–263 行 buildHammerTab（导出数据里没有），照抄 */
+const HAMMER_STAGE_TEXT = [
+  '1 段：近战 2 米大坑，每 3 锤一圈 4 米冲击波',
+  '2 段：破壁威力跃升，直接敲穿坚固承重结构',
+  '3 段：蓄满一锤震塌半面墙，毁天灭地',
+]
+
+/** 已移植、能真用的超级武器（破城巨锤 + M2 三把）；M4 九把的武器本身还没移植（M4 做） */
+export function towerSuperPorted(id: string): boolean {
+  return id === 'tower_hammer' || TowerTune.M2_SUPER_IDS.indexOf(id) >= 0
+}
+
+/**
+ * 超武面板 ≈ TowerPanel.lua 第 361–380 行（超级武器页：说明条 + 破城巨锤 + TowerWeapons.SuperWeaponMetas 各行）、
+ * 第 421–450 行（面板 / 底栏）、Refresh 第 688–720 行（武器行）和第 746–771 行（巨锤页）。
+ * 原版写死的字照抄：说明条第 368 行、底栏第 436 行、两个小标题第 305 / 307 行、满阶标签第 252 行。
+ * 233 版不支持激励视频（AdService.adsSupported() 为假，用户 2026-12-13 定：同原版规则隐藏、不给替代）：
+ *   说明条（「打通首领层看视频解锁…」）整条不出；底栏说明（「超级武器看视频永久拥有…」）不写；
+ *   巨锤页看视频按钮不出，状态说明去掉「看视频…」那半句，两个小标题去掉括号里的看视频 / 保留提示；武器行同 towerWeaponRow 的 noAds。
+ */
+export function towerSuperView(openSeq: number, rev: number, tab: 'supers' | 'hammer'): TowerSuperView {
+  const d = TowerSave.data
+  const [, , , freeUps] = Tower.dailyFreeUpInfo()
+  const eq = TowerSave.equipped()
+  const noAds = !AdService.adsSupported()
+  // 超级武器页：破城巨锤（TowerTune.SUPER_WEAPONS 第一项）+ 已实装超级武器（按解锁层升序）
+  const rows: TowerWeaponRowView[] = []
+  const hammerMeta = TowerTune.SUPER_WEAPONS[0]
+  if (hammerMeta && hammerMeta.id === 'tower_hammer') rows.push(towerWeaponRow(hammerMeta, eq, freeUps))
+  for (const m of TowerWeapons.superWeaponMetas()) {
+    if (m.id !== 'tower_hammer') rows.push(towerWeaponRow(m, eq, freeUps))
+  }
+  // 巨锤进阶页
+  const st = d.starter ?? 0
+  const hLv = TowerSave.weaponLevel('tower_hammer')
+  const hOwned = TowerSave.hasWeapon('tower_hammer')
+  let desc: string
+  if (st >= 3) desc = `已解锁全部三段！当前 Lv.${hLv}/${TowerTune.WEAPON_LV_MAX}，可在超级武器页继续升级`
+  else if (st === 0) desc = noAds ? '第 1 层开局免费试用' : '第 1 层开局免费试用 · 看 1 次视频即可永久保留（1/3）'
+  else desc = noAds ? `已永久拥有（${st}/3）` : `已永久拥有（${st}/3）· 看视频强化到第 ${st + 1} 段`
+  const evoList = TowerWeapons.evoDescs('tower_hammer') || []
+  const hammer: TowerHammerView = {
+    title: `破城巨锤（${st}/3）`,
+    desc,
+    progress: Math.max(0, Math.min(1, st / 3)),
+    watch: { text: `看视频${st === 0 ? '保留' : '强化'}(${st + 1}/3)`, visible: st < 3 && !noAds },
+    maxTag: st >= 3,
+    stageTitle: noAds ? '阶段进阶' : '阶段进阶（看视频依次激活）',
+    stages: HAMMER_STAGE_TEXT.map((text, i) => ({ text, on: st >= i + 1 })),
+    evoTitle: noAds ? '武器升级强化' : '武器升级强化（保留后在超级武器页升级）',
+    evos: evoList.map((text, i) => ({ text, on: hOwned && hLv >= (i + 1) * 10 })),
+  }
+  return {
+    openSeq, rev, tab, coins: d.coins ?? 0,
+    intro: noAds ? null : '打通首领层看视频解锁，或在第 1 层保留破城巨锤',
+    note: noAds ? '' : '超级武器看视频永久拥有，金币升级',
+    rows, hammer, noAds,
   }
 }
 

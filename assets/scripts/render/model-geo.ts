@@ -9,6 +9,7 @@ import type { MatSpec } from '../game/art/mat-spec'
 import type { FxInst } from '../game/art/fx-common'
 import { adRingGeometry } from '../game/art/ad-weapon-fx'
 import { vacChunkGeometry, vacRingGeometry } from '../game/art/vacuum-fx'
+import { towerRingGeometry } from '../game/art/tower-fx'
 import { blendOf, BlendMode, fromArtMat, ShadeMat } from './light'
 import { GeoBuilder, MergedGeo, quatMul, eulerQuat, SrcGeo, Xform } from './merge'
 import { primGeo } from './prims'
@@ -24,12 +25,13 @@ export function shadeOfArt(m: MatSpec): ShadeMat {
 /** 一种混合方式一份 */
 export interface BlendGeo { blend: BlendMode; geo: MergedGeo }
 
-/** 特效 / 零件用的网格：内置模型或 Ring / Chunk（layer = 'vacuum' 时用吸渣器的圆环 / 碎石，其余用激励武器的圆环） */
+/** 特效 / 零件用的网格：内置模型或 Ring / Chunk（layer = 'vacuum' 时用吸渣器的圆环 / 碎石，'towerfx' 用爬塔特效的躺平圆环，其余用激励武器的圆环） */
 const ringAd = (() => { let g: Geometry | null = null; return () => (g ||= adRingGeometry()) })()
 const ringVac = (() => { let g: Geometry | null = null; return () => (g ||= vacRingGeometry()) })()
+const ringTower = (() => { let g: Geometry | null = null; return () => (g ||= towerRingGeometry()) })()
 const chunkVac = (() => { let g: Geometry | null = null; return () => (g ||= vacChunkGeometry()) })()
 export function modelGeo(model: string, layer?: string): SrcGeo {
-  if (model === 'Ring') return layer === 'vacuum' ? ringVac() : ringAd()
+  if (model === 'Ring') return layer === 'vacuum' ? ringVac() : layer === 'towerfx' ? ringTower() : ringAd()
   if (model === 'Chunk') return chunkVac()
   return primGeo(model)
 }

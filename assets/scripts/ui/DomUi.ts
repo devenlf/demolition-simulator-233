@@ -82,6 +82,9 @@ export class DomUi {
   private readonly noticeText: HTMLDivElement
   private readonly titleToasts: HTMLDivElement
   private readonly fadeEl: HTMLDivElement
+  /** 全屏闪光（≈ Hud.ScreenFlash：在提示 / 加载层之上、黑场之下，不吃点击） */
+  private readonly flashEl: HTMLDivElement
+  private flashKey = ''
   private readonly loadingEl: HTMLDivElement
   private readonly loadingBar: HTMLDivElement
   private readonly loadingText: HTMLDivElement
@@ -166,6 +169,9 @@ export class DomUi {
     this.noticeText.id = 'hud_notice_text'
     show(this.noticeBox, false)
     this.titleToasts = div('layer', topSafe)
+    this.flashEl = div('screen-flash', this.stage)
+    this.flashEl.id = 'hud_screen_flash'
+    show(this.flashEl, false)
     this.fadeEl = div('fade', this.stage)
     show(this.fadeEl, false)
 
@@ -362,6 +368,15 @@ export class DomUi {
       const first = this.titleSeq === undefined && tt.seq === 0
       this.titleSeq = tt.seq
       if (!first) this.pushTitleToast(tt.name, tt.icon)
+    }
+
+    // 全屏闪光（爬塔巨锤蓄满一锤等）
+    const sf = view.hud ? view.hud.screenFlash : null
+    show(this.flashEl, !!sf && sf.opacity > 0.001)
+    if (sf && sf.opacity > 0.001) {
+      const key = `${sf.r},${sf.g},${sf.b}`
+      if (key !== this.flashKey) { this.flashKey = key; css(this.flashEl, 'background', `rgb(${key})`) }
+      css(this.flashEl, 'opacity', sf.opacity.toFixed(3))
     }
 
     // 黑场

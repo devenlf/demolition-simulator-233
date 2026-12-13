@@ -688,6 +688,24 @@ export class TouchPad {
     this.disc(kx, ky, r, top, bot, rim, 4.5 * S, a)
     this.icon('tool_' + this.status.tool, kx, ky - r * 0.16, r * 1.02, a)
     this.label(VERB[this.status.tool] || '砸', kx, ky + r * 0.56, r * 0.3, a)
+    // 冷却倒计时（原版 2bf27d7 TouchPad.lua 第 585–601 行）：按钮上盖一层随剩余时间收缩的暗扇形，外圈蓝色进度，中间大号剩余秒数
+    const cdLeft = this.status.cdLeft || 0, cdFrac = this.status.cdFrac || 0
+    if (cdLeft > 0.05 && cdFrac > 0) {
+      const a0 = -Math.PI * 0.5, a1 = a0 + Math.min(1, cdFrac) * Math.PI * 2
+      ctx.beginPath()
+      ctx.moveTo(kx, ky)
+      ctx.arc(kx, ky, r, a0, a1)
+      ctx.closePath()
+      ctx.fillStyle = `rgba(12,8,6,${(0.66 * a).toFixed(3)})`
+      ctx.fill()
+      ctx.beginPath()
+      ctx.arc(fx, fy, R + 7 * S, a0, a1)
+      ctx.strokeStyle = `rgba(120,200,255,${(0.95 * a).toFixed(3)})`
+      ctx.lineWidth = 7 * S
+      ctx.stroke()
+      const txt = cdLeft >= 1.0 ? String(Math.ceil(cdLeft)) : cdLeft.toFixed(1)
+      this.label(txt, kx, ky - r * 0.08, r * 0.62, a, [190, 230, 255])
+    }
     if (this.loop) {
       const a1 = this.time * 2.2
       ctx.strokeStyle = `rgba(255,214,120,${(0.92 * a).toFixed(3)})`

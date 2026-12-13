@@ -4,6 +4,8 @@
 > 对拍 / 导出基线单独记在 `tools/parity/tower-pin.json`（合同模式的 `maker-pin.json` 由合同补齐那条线改）。
 > 本轮（port/tower，2026-12-13）只做**纯逻辑 + 数据 + 本方案**；主循环、界面、渲染等合同补齐（port/sync127）和画面升级（port/render2）合并后再接。
 > **M1 骨架已完成（port/tower-m1，2026-12-13）**：接入点对照见 §2.1，验收见 PLAN 第 7 节末「爬塔 M1」。
+> **M2 武器与升级已完成（port/tower-m2，2026-12-13）**：破城巨锤（.glb 模型 / 三段 / 无冷却 / 点按缓冲 / 冲击波 / 震裂区 / 打击特效）、TowerFx、武器 Lv1–30 与 9 技能接进手感、
+> 三把档位、技能键 / 攻击键倒计时、超武入口和面板、爬塔称号 13 个；接入点见 §2.2，验收见 PLAN 第 7 节末「爬塔 M2」。
 > 原版爬塔数值还在调（M5tune 第四轮、T6 用实测拆速给 9 把新武器定 `WEAPON_TUNE`）：**出包前 `npm run export-tower <新提交>` 重导一次、跑 `npm test`**。
 
 ## 1. 现状：这一轮做完的
@@ -25,7 +27,10 @@
 | `Wall.lua` 2bf27d7 爬塔字段 | `game/wall.ts`（集中一段 + 5 处挂钩） | 完成，默认中性 | `tower-wall.test`：3 栋楼 × 75 步对拍 2bf27d7；`wall.test` 照旧对拍 4b7df89 |
 | `assets_src/weapons/*.blend`（10） | `tools/weapons/`（导出 / 校验脚本） | 试导通过（见 §6） | 10 把逐三角形和原版 `Data/WeaponMeshes` 一致 |
 | `TowerPanel.lua`（844）整备那块 / `TowerCards.lua` 界面 / main.lua 接入（M1 部分） | `main/tower-glue.ts`、`main/tower-views.ts`、`ui/tower.ts`、`main/game.ts` 爬塔段 | **M1 完成**（port/tower-m1，§2.1） | 整局测试 `game-tower` + 浏览器 `tower-shots` / masks / ads |
-| `TowerPanel.lua` 超武那块 / `TowerFx.lua`（643）/ `Arsenal/*.lua`（5.4k）/ main.lua 其余接入 | — | M2–M4 | — |
+| `TowerFx.lua`（643） | `game/art/tower-fx.ts` | **M2 完成** | `tower-fx.test`：本机 lua 跑原版逐帧对拍 300 帧 3490 个实例 + 碎屑 / 闪屏 / 震裂区回调 |
+| `Tools.lua` 爬塔部分（冷却按武器、ToolCdMul、点按缓冲、巨锤姿态 / glow）/ `buildTowerHammer` | `game/tools.ts`、`game/art/tower-weapon-model.ts`、`render/weapon-mesh.ts` | **M2 完成** | `tools.test` 爬塔模式 1100 帧对拍原版 Tools.lua；整局 `game-tower-m2` |
+| `TowerPanel.lua` 超武那块、Hud 超武方块 / main.lua 武器档位 | `ui/tower.ts`、`main/tower-views.ts`、`main/tower-glue.ts`、`main/game.ts` | **M2 完成**（port/tower-m2，§2.2） | `game-tower-m2`、ui-preview、浏览器 tower-shots / tower-m2-shots / masks |
+| `Arsenal/*.lua`（5.4k）/ main.lua 其余接入（大地块 / 整图、超武分帧框架） | — | M3–M4 | — |
 
 数据一条命令重导：`npm run export-tower [提交号]`（`tools/export-tower.mjs` → `tools/export-tower.lua`；不碰 `export-lua.lua`）。
 新 `.ts` 的 Cocos `.meta` 是手工生成的（uuid4，格式同现有），没走构建；合并后统一构建一次确认导入无误。
@@ -74,6 +79,21 @@ arsenal-frame.ts（预算 / 配额 / 冷却；监听注册表的「模块停用�
 | I 广告 | Tower.lua 内 7 个点位 | `game/ads.ts` 点位表 + `Tower.setEnv({ ads })` | 完成 |
 | J 存档 / Tick / 退出 | 3786 爬塔不存合同中途存档、5425 Stop → OnStop | `saveResume` 跳过爬塔、`onHide` 折现 + 落盘 / 关页面 onStop | 完成 |
 
+### 2.2 M2 接入点对照（port/tower-m2）
+
+| 原版（2bf27d7） | 233 | 状态 |
+|---|---|---|
+| Tools.lua 第 1324–1378 行冷却（合同一份 / 爬塔每把一份、ToolCdMul、暂停冻结）、1685–1691 / 1783 点按缓冲、1653–1671 爬塔武器呼吸 / glow、1776 animScale | `game/tools.ts`（`tools.tower` 钩子接 Tower / State） | 完成，对拍 |
+| Tools.lua 1065–1092 buildTowerHammer（MeshData + 调色板 + 双手手套）、1668 glow pulse | `tower-weapon-model.ts` + `render/weapon-mesh.ts` + world-api `loadWeaponMesh` | 完成（glow 量化见 PLAN §6） |
+| main.lua 2961–3000 巨锤命中 / 冲击波 / 震裂区、3102 拖尾 | `game.ts towerHammerImpact / onSwing` | 完成 |
+| main.lua 2736–2762 火箭档位、2904–2960 脉冲档位、2648–2705 大招、5728–5740 蓝焰光束 | `game.ts onImpact / towerPulseEvo / fireUltimate / 每帧` | 完成 |
+| main.lua 998–1060 applyRadialDemolish（防爆 / 承重 / tool） | `game.ts applyRadialDemolish(…, tool)` | 完成（分帧结算队列 ars_ 是 M4，先走 pendingSettle） |
+| main.lua 127 / 1387–1392 / 5663–5669 skillCds（按武器分开、爬塔冻结）、1430–1480 ars_.clear(true) | `game.ts skillCds / clearTowerSkillCds` | 完成 |
+| main.lua 5584 ClearTapBuffer、5624–5655 攻击键倒计时 → TouchPad 585–601 | `game.ts atkCd` → `ui/touchpad.ts` | 完成 |
+| main.lua 323–330 / 4477 / 5742 TowerFx Init / 闪屏 / Update、Clear 各处 | `game.ts` 构造 / 每帧、`tower-glue closeAll`、`loadTowerFloorNow`、`restoreFromTower` | 完成 |
+| TowerPanel super 视图、Hud 1156 / 1348 / 1979 towerSuperTile、Theme 515 SuperButton | `ui/tower.ts`、`ui/hud.ts`、`tower-views.ts towerSuperView`、`tower-glue openSuper / backFromSuper / superAction` | 完成 |
+| tower_free_up / tower_overdrive（通关卡 / 整备战前助推） | M1 已接按钮；M2 补整局三分支测试 | 完成 |
+
 ## 3. world-api 要新增的接口（渲染能力）
 
 原版爬塔特效**没有贴图、粒子系统、点光源，也没有泛光**（只有太阳和头灯两盏灯）：全是 Sphere / Cylinder / Box / Cone + 程序圆环（24 段 × 6 边），材质以**叠加 NoTextureAdd**为主，所有特效不投影。
@@ -84,7 +104,7 @@ arsenal-frame.ts（预算 / 配额 / 冷却；监听注册表的「模块停用�
 | TowerFx burst / ring / beam / arc / swingTrail / hammerImpact / quakeZone / subExplosion | 爆点、冲击波双圈、光柱 / 激光 / 链、折线电弧、挥锤拖尾、震裂区 | 移植成 `game/art/tower-fx.ts`，每帧出 `FxInst` 列表走 `drawFx('towerfx', …)`（上限同原版：爆点 24、冲击环 20、光柱 24、电弧 32 段、震裂区 4，峰值约 150 个） | **真叠加**（ONE, ONE；测深度不写深度，不排序）——画面升级线在做；震裂区圆盘是唯一的半透明 + 自发光，要排序 |
 | 核爆蘑菇云（5 节点：茎 2→13.5 米、帽压扁 0.58、帽沿圈、两道冲击环到 R 12 / 16 米，2.1 秒后 45% 淡出）+ 闪白 0.34 秒 + 慢动作 0.2 秒 | nuke | 同上走 FxInst；闪白是 DOM 全屏层（不吃点击、按真实时间） | 叠加 + **HDR 自发光 / 泛光**才「炸」得起来（原版 LDR、无泛光，233 做了泛光会比原版亮，**对色时要以原版截图为准**） |
 | 黑洞（20 节点：暗核 + 能量球 + 2 个 980°/s 吸积环 + 14 个绕行块 + 收缩环）、龙卷风（27 节点：14 条螺旋风带 + 4 旋涡环 + 8 石块，只转父节点 420°/s）、空袭（信标、8 / 12 枚航弹 + 预警环，约 70 节点）、集束炸弹（≤20 颗 × 3） | M4 持续体 | FxInst（父子变换在逻辑层算好） | 同屏动态网格峰值约 300–400：要**对象池 + 按「网格 × 混合方式」实例化**（目标 ~10 次绘制） |
-| 武器第一人称模型（不透明主体 + glow 子网格 + 握把手套 + muzzle） | 10 把 | `loadWeaponModel(id) → Handle`、`setWeaponGlow(handle, mul)`（每帧，0–4.4）、`getMuzzle(handle)`；资源见 §6 | PBR 金属度 / 粗糙度（或沿用烘焙顶点色）、glow 槽不透明自发光、相机层、不投影 |
+| 武器第一人称模型（不透明主体 + glow 子网格 + 握把手套 + muzzle） | 10 把 | **M2 做法**：world-api 可选 `loadWeaponMesh(id)` 只给几何（按槽，原版坐标），逻辑层套调色板建 ModelNode 照常 `addModel(…, 'camera')`；glow 亮度每帧按 a_mat.z 量化换网格（`setWeaponGlow`，0–8 倍，8/255 一级）；muzzle 是模型里的空节点 | 现有 PBR 顶点格式 + 种类 3「底色 × 倍数」HDR 自发光；不投影 |
 | 震屏 / 顿帧（时间 ×0.05）/ 慢动作（×0.35） | 全部武器 | 已有（Player trauma、主循环时间缩放） | — |
 | 碎块 / 火星 / 粉尘 | 全部武器 | 复用 233 碎渣系统（碎块 160、粉尘 110 上限） | — |
 
@@ -154,7 +174,11 @@ arsenal-frame.ts（预算 / 配额 / 冷却；监听注册表的「模块停用�
 
 - 每个 .glb：`Body`（不透明，一槽一个 primitive）+ `Body_Glow`（glow_* 槽，单独节点，可单独调亮）+ `muzzle` 空节点；无贴图 / UV / 顶点色，关 Draco（H5 上解码器不划算）；10 把合计约 0.74 MB。
 - **颜色不用 .blend 里的**：原版运行时按槽名覆盖（通用槽 `P.darkSteel / steel / gunmetal / iron_black`，每把 `mainSlot / mainRgb / mainRough / mainMetal` + `glowSlot / glowRgb × glowMult`，导出在 `data/tower-arsenal.ts` 的 `viewSpec`；巨锤在 Tools.lua `buildTowerHammer` 单独一套），所以 233 只把 glb 当几何：运行时读位置 / 法线 / 索引，按槽名套调色板（线性值 → sRGB），不透明槽走现有烘焙顶点色材质（或画面升级后的 PBR），glow 槽走不透明自发光，强度按 §3 每帧调。
-- Cocos 注意：导入时线性颜色会被转 sRGB 8 位；`KHR_materials_emissive_strength` 不支持（发光强度 ≤1，反正颜色由代码设）；法线选「可选」不要「重新计算」；切线「排除」；不投影；握把手套位置在代码里（`viewSpec.grips`，要 `urhoPos / urhoQuat` 换算）。**还没在 Cocos 编辑器里实际导入过**，M2 / M4 第一步先导一把看材质槽和法线。
+- Cocos 注意：导入时线性颜色会被转 sRGB 8 位；`KHR_materials_emissive_strength` 不支持（发光强度 ≤1，反正颜色由代码设）；法线选「可选」不要「重新计算」；切线「排除」；不投影；握把手套位置在代码里（`viewSpec.grips`，要 `urhoPos / urhoQuat` 换算）。
+- **M2 实际导入（titan_hammer）**：放在 `assets/resources/weapons/titan_hammer.glb`，Cocos 3.8.8 命令行构建时 glTF 导入器（`gltf` 2.3.14，默认设置）生成 `.meta`：
+  子资源 `Body.mesh` / `Body_Glow.mesh`、4 个 `*.material`（dark_steel / gold / steel / glow_gold）、`titan_hammer.prefab`；没有 `importer: "*"`。
+  运行时 `render/weapon-mesh.ts` 读 `weapons/titan_hammer/titan_hammer`（预制体，不进场景、不用它的材质），从 MeshRenderer 取各 primitive 的位置 / 法线 / 索引（Mesh.readAttribute / readIndices），
+  槽名取子材质名（读不到按导出顺序兜底），z 取反、绕序翻转换回原版坐标，逻辑层再按原版调色板建模型。M4 的 9 把照同样放、`WEAPON_GLB` 加一行。
 - 核爆 / 黑洞 / 龙卷风 / 空袭四把原版不走 `BuildMeshView`（自建调色板 + `Shared.BuildWeaponView`），`viewSpec` 导出为空，调色板要从各自模块抄（在 M4 移植模块时一起搬）。
 
 ## 7. TapTap 专属的替换
@@ -174,7 +198,7 @@ arsenal-frame.ts（预算 / 配额 / 冷却；监听注册表的「模块停用�
 |---|---|---|
 | **M0（本轮，已完成）** | 数据导出、纯逻辑全部、Wall 爬塔字段、超武框架预算 / 配额 / 冷却、方案 | 对拍全过（§1） |
 | **M1 骨架（完成，port/tower-m1）** | 主循环接 Tower（§2 A / B 的街边单 / D / E / H / J）、首页入口、整备面板（武器 / 技能）、通关 / 失败 / 引导 / 三选一卡、局内顶栏 + 右上方块、搬运中遮罩、7 个广告位接 233、塔存档本机、塔钱包；1–20 层（街边单）；NullWorld 整局测试 | ① 首页一路打通 1–20 层（node 整局测试 + 浏览器场景）；② 失败不清档、金币保留、切后台 / 杀进程后余额不丢；③ 零合同直接进塔能看爬塔视频；④ 合同模式统计 / 成就 / 成绩 / 地块进度零污染，合同整局测试全过；⑤ `towerHpMul` 生效（同一把武器第 1 层和第 20 层打穿同一面墙的次数比 ≈ H(20)/H(1)）；⑥ 不出金色箱，换层 / 退塔无标签 / 光照 / 碰撞残留；⑦ 卡片 / 面板和原版截图对照；⑧ 局内提示全部 ≤10 字 |
-| **M2 武器与升级** | 破城巨锤（模型 glb、F1 试用、三段、冲击波 / 震裂区、蓄力发光）、现成三把（脉冲 / 火箭 / 蓝焰）爬塔档位、金币工具线、Lv1–30、9 技能、超武面板、通用技能键、`tower_free_up` / `tower_overdrive` | ① 巨锤 1 段 power 5、2/3 段 6，无冷却手感录屏；② 升级价 / 效果对拍 TowerTune；③ 广告成功 / 关闭 / 无填充三分支（场景测试 `--ad complete/cancel/fail`）；④ 技能键驱动蓝焰炮大招、冷却显示 |
+| **M2 武器与升级（完成，port/tower-m2）** | 破城巨锤（模型 glb、F1 试用、三段、冲击波 / 震裂区、蓄力发光）、现成三把（脉冲 / 火箭 / 蓝焰）爬塔档位、金币工具线、Lv1–30、9 技能、超武面板、通用技能键、`tower_free_up` / `tower_overdrive`；另加爬塔称号 13 个（§9.1） | ① 巨锤 1 段 power 5、2/3 段 6，无冷却手感录屏；② 升级价 / 效果对拍 TowerTune；③ 广告成功 / 关闭 / 无填充三分支（场景测试 `--ad complete/cancel/fail`）；④ 技能键驱动蓝焰炮大招、冷却显示 |
 | **M3 区段与规则** | 21–80 层：大地块（lot）+ 整图（park / town）`LoadTowerWorld` 无缝换层、过图行走 + 直达下一栋、Boss 规则、词缀生效（危楼支撑、防爆、重压、限时、金币楼、宝箱楼、开局加速）、黄金屋 / 极脆层（`setTowerFragile`、每帧 `Wall.beginFrame()`）、三选一 + 换一批、结构疲软、夜间层 | ① 每区段抽 3 层实打；② 41–80 同区段不重载；③ 手机预览帧率 ≥30、可拆格 ≤10 万；④ 词缀互斥 / 奖惩 / 保留楼不折现测试锁定；⑤ 合同地块进度零污染 |
 | **M4 新武器** | 9 把超级武器（模型 glb、TowerFx / 持续体特效、双模普攻 / 大招）、分帧塌落队列（依赖 2bf27d7 Wall 分析器）、Boss 60% 配额接 ctx | ① 每把和原版截图 / 录屏对照（§3.3 美术标准）；② 每把一个对拍或单测锁伤害与范围（原版 `Dev/tower_arsenal_test.lua` / `tower_m4*_test.lua` 有现成用例可对照）；③ 核爆 0.4 秒 5 圈、单帧 ≤3000 格、Boss ≤60%；④ 满屏特效帧率 ≥30（低端机实测） |
 | **M5 收尾** | 81–120 + 无限、`npm run export-tower <最新>` 同步原版调参、成绩 / 称号墙加爬塔、百度埋点、全流程打磨、低端机性能 | ① 1–120 抽测 + 无限 3 圈（node 全流程测试，对照原版 `tower_fullrun_test`）；② 埋点在百度后台可见；③ 合同 + 爬塔全部回归；④ 提交预览给用户 |
@@ -192,6 +216,7 @@ arsenal-frame.ts（预算 / 配额 / 冷却；监听注册表的「模块停用�
 ## 9.1 爬塔称号（用户 2026-12-13 定，13 个）
 
 接成绩 / 称号墙时加进 `game/records.ts` 的 `TITLE_DEFS`（分类「爬塔」，编号 T01–T13），同步 `docs/records-titles.md` 第 4 节的表（records.test 会逐条核对）。
+**M2 已接**（数据走 `Tower.setEnv({ onTitleEvent })` → `Records.onTowerEvent`，记在成绩存档里；口径见 records-titles.md 第 5 节）。
 和现有称号同一规矩：不和付费、看视频挂钩（巨锤进阶、超级武器要看视频，所以不设「集齐超武」类）；F05「称号收藏家」、F06「拆楼模拟器本楼」把爬塔称号一起算。
 
 | 编号 | 图标 | 称号 | 解锁条件 | 稀有度 |
@@ -223,4 +248,4 @@ arsenal-frame.ts（预算 / 配额 / 冷却；监听注册表的「模块停用�
 - **超武分帧塌落**依赖 2bf27d7 的 Wall 分析器（`BeginAnalyzeSupport / StepAnalyzeSupport / DetachCells`）——233 现在没有，M4 前必须有人搬（合同线同步 Wall.lua 时一起最好）。
 - 原版碎块格子表用 `pairs` 建：`maxCells` 截断在碎块中途时先掉哪几格不定（原版自己也不定），233 按下标从小到大。
 - 低端机：整图几十万三角形 + 300–400 个动态特效网格 + 泛光，没实测过。
-- 武器 glb 还没在 Cocos 里导入过（只在 Blender 里重新导入校验过）。
+- ~~武器 glb 还没在 Cocos 里导入过~~ → M2 已导入 titan_hammer 并在运行时读到（§6）；其余 9 把 M4 照办。

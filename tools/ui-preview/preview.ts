@@ -11,6 +11,11 @@ import { RUN_TUNE } from '../../assets/scripts/game/data/runtune'
 import { RARITY_NAMES, TITLE_CATEGORIES, TITLE_DEFS } from '../../assets/scripts/game/records'
 // 免广告卡商品（名字、价格、说明）用 Iap.ts 的，和真数据一致（Iap.ts 不 import 'cc'）
 import { AD_FREE_PRODUCT } from '../../assets/scripts/Iap'
+// 爬塔超武面板：武器名 / 解锁层 / 描述 / Lv10·20·30 强化从原版导出数据取（数值照原版截图 super_list / super_hammer）
+import type { TowerPrepView, TowerSuperView, TowerWeaponRowView } from '../../assets/scripts/ui/view'
+import { TOWER_TUNE } from '../../assets/scripts/game/data/tower-tune'
+import { TOWER_WEAPONS } from '../../assets/scripts/game/data/tower-weapons'
+import { TOWER_ARSENAL } from '../../assets/scripts/game/data/tower-arsenal'
 
 const W = window as any
 
@@ -236,6 +241,103 @@ function recordsView(tab: 'records' | 'titles', select: string | null = null): R
     titleCats: TITLE_CATEGORIES.map(c => ({ id: c.id, name: c.name })),
     equipped: 'S06',
   }
+}
+
+// ---------------------------------------------------------------------------- 爬塔：局内 HUD（右上超武）/ 整备底栏超武 / 超武面板
+// 假数据照 资料/超武与首页入口-截图（第 13 层、最高 12、8,800 金币、巨锤 2 段 Lv12、脉冲钻 Lv1）
+function towerHud(v: UiView) {
+  const h = v.hud
+  h.coins = 8800
+  h.hideUpgrade = true
+  h.freeHome = true
+  h.tools = [{ ...slot('sledge', 'active'), name: '大锤' }, { ...slot('tower_hammer', 'usable'), name: '破城巨锤' },
+    { ...slot('drill', 'usable'), name: '电锤' }, { ...slot('ad_pulse', 'usable'), name: '脉冲钻' }]
+  h.buffs = [{ id: 'speed', name: '加速卡', icon: 'ui_upgrade', remain: 17, total: 30 }]
+  h.tower = { bar: { line: '第13层 · 02:51 · 0%/80%', value: 0, ok: false, marker: 0.8, urgent: false, pulse: 0, special: '开局加速', specialOk: true }, superTile: true }
+}
+
+/** 呼吸光停在某一刻（截图稳定）：sec = 1.8 秒周期里的第几秒（0 最暗、0.9 最亮） */
+function breathAt(sec: number) {
+  const st = document.createElement('style')
+  st.textContent = `.super-btn::before,.super-btn::after{animation-delay:-${sec}s !important;animation-play-state:paused !important;}`
+  document.head.appendChild(st)
+}
+
+const TW_META: Record<string, any> = {}
+for (const m of TOWER_TUNE.SUPER_WEAPONS as any[]) TW_META[m.id] = m
+for (const m of TOWER_TUNE.COIN_TOOLS as any[]) TW_META[m.id] = m
+const twDesc = (id: string): string => TOOL[id]?.desc ?? (TOWER_WEAPONS.LIST as any[]).find(w => w.id === id)?.desc
+  ?? (TOWER_ARSENAL.weapons as any[]).find(w => w.id === id)?.tool?.desc ?? ''
+const twEvo = (id: string, i: number): string => (TOWER_WEAPONS.EVO_DESCS[id] || [])[i] || twDesc(id)
+const hidden = { text: '', visible: false }
+
+function twRow(id: string, o: Partial<TowerWeaponRowView>): TowerWeaponRowView {
+  return {
+    id, name: TW_META[id]?.name ?? TOOL[id]?.name ?? id, lv: '', lvColor: 'yellow', desc: twDesc(id), stat: '',
+    pin: hidden, free: hidden, up: hidden, act: { text: '装备', kind: 'primary' }, watch: hidden, equipped: false, ...o,
+  }
+}
+/** 没拥有的超级武器（第 N 层首领解锁 / 已击破可看视频）；noAds 时同 tower-views.ts towerWeaponRow 的规则 */
+function twLocked(id: string, best: number, noAds: boolean): TowerWeaponRowView {
+  const req = TW_META[id].unlockFloor
+  if (best >= req) {
+    return twRow(id, { lv: `第${req}层首领已击破`, lvColor: 'yellow', stat: noAds ? '' : '可看视频免费永久解锁', act: hidden,
+      watch: { text: '视频解锁', visible: !noAds } })
+  }
+  return twRow(id, { lv: `第${req}层首领解锁`, lvColor: 'orange', stat: noAds ? '通关对应首领层' : '通关对应首领层即可看视频拥有',
+    act: { text: '未解锁', disabled: true, kind: 'secondary' } })
+}
+
+function towerSuper(tab: 'supers' | 'hammer', noAds = false): TowerSuperView {
+  const best = 12
+  const supers = (TOWER_TUNE.SUPER_WEAPONS as any[]).filter(m => m.id !== 'tower_hammer' && m.id !== 'ad_pulse')
+  const rows: TowerWeaponRowView[] = [
+    twRow('tower_hammer', { lv: '2段 · Lv.12/30 · 1.66×', lvColor: 'good', desc: twEvo('tower_hammer', 1), stat: '下级 1.86× · 范围0.87×',
+      pin: { text: '✓携带', kind: 'accent' }, up: { text: '升 20,084', disabled: true, kind: 'secondary' }, act: { text: '装备', kind: 'primary' } }),
+    twRow('ad_pulse', { lv: 'Lv.1/30 · 伤害0.54×', lvColor: 'good', desc: twEvo('ad_pulse', 0), stat: '下级 0.60× · 范围0.76×',
+      pin: { text: '✓携带', kind: 'accent' }, up: { text: '升 11,236', disabled: true, kind: 'secondary' }, act: { text: '装备', kind: 'primary' } }),
+    ...supers.map(m => twLocked(m.id, best, noAds)),
+  ]
+  const st = 2
+  return {
+    openSeq: 1, rev: 1, tab, coins: 8800, noAds,
+    intro: noAds ? null : '打通首领层看视频解锁，或在第 1 层保留破城巨锤',
+    note: noAds ? '' : '超级武器看视频永久拥有，金币升级',
+    rows,
+    hammer: {
+      title: `破城巨锤（${st}/3）`, desc: noAds ? `已永久拥有（${st}/3）` : `已永久拥有（${st}/3）· 看视频强化到第 ${st + 1} 段`, progress: st / 3,
+      watch: { text: `看视频强化(${st + 1}/3)`, visible: !noAds }, maxTag: false,
+      stageTitle: noAds ? '阶段进阶' : '阶段进阶（看视频依次激活）',
+      stages: ['1 段：近战 2 米大坑，每 3 锤一圈 4 米冲击波', '2 段：破壁威力跃升，直接敲穿坚固承重结构', '3 段：蓄满一锤震塌半面墙，毁天灭地']
+        .map((text, i) => ({ text, on: st >= i + 1 })),
+      evoTitle: noAds ? '武器升级强化' : '武器升级强化（保留后在超级武器页升级）',
+      evos: (TOWER_WEAPONS.EVO_DESCS.tower_hammer as string[]).map((text, i) => ({ text, on: 12 >= (i + 1) * 10 })),
+    },
+  }
+}
+
+function towerPrep(): TowerPrepView {
+  return {
+    openSeq: 1, rev: 1, tab: 'weapons', coins: 8800,
+    summary: '第13层 · 最高12 · 免费升×0（今日剩6/6）',
+    buffLine: '本层词缀：开局加速(开局送加速卡 30 秒) | 本段增益：暂无（精英/Boss 后三选一）',
+    pinSummary: '携带 4/9 把 · 城中村', startText: '开始第 13 层', overdrive: null, superBtn: true,
+    weapons: [
+      twRow('sledge', { lv: 'Lv.1/30 · 伤害1.50×', lvColor: 'good', stat: '下级 1.68× · 范围1.18×', equipped: true,
+        pin: { text: '✓携带', kind: 'accent' }, up: { text: '升 803', kind: 'primary' }, act: { text: '使用中', disabled: true, kind: 'secondary' } }),
+      twRow('drill', { lv: 'Lv.1/30 · 伤害16.10×', lvColor: 'good', stat: '下级 18.03× · 范围1.18×',
+        pin: { text: '✓携带', kind: 'accent' }, up: { text: '升 1,755', kind: 'primary' }, act: { text: '装备', kind: 'primary' } }),
+      twRow('jackhammer', { lv: '第8层已解锁', stat: '售价 6,570 金币', act: { text: '买 6,570', kind: 'primary' } }),
+      twRow('cutter', { lv: '第15层解锁', lvColor: 'orange', stat: '继续攀登塔层解锁', act: { text: '未解锁', disabled: true, kind: 'secondary' } }),
+    ],
+    skills: [],
+  }
+}
+
+function towerSuperScene(tab: 'supers' | 'hammer', noAds = false): UiView {
+  const v = base(); towerHud(v)
+  v.towerPrep = { ...towerPrep(), panel: 'super', super: towerSuper(tab, noAds) }
+  return v
 }
 
 // ============================================================================ 场景
@@ -546,6 +648,17 @@ const SCENES: Record<string, Scene> = {
         owned: false, busy: false, message: '' },
     }),
   },
+  // 爬塔 M2：右上「超武」方块（呼吸光暗 / 亮两帧）、整备底栏「超武」、超武面板两页（支持 / 不支持激励视频）
+  tower_hud_super_a: { ref: '超武与首页入口-截图/hud_breath_a.png', view: () => { const v = base(); towerHud(v); return v }, after: () => breathAt(0) },
+  tower_hud_super_b: { ref: '超武与首页入口-截图/hud_breath_b.png', view: () => { const v = base(); towerHud(v); return v }, after: () => breathAt(0.9) },
+  tower_prep_super: {
+    ref: '超武与首页入口-截图/prep_weapons.png',
+    view: () => { const v = base(); towerHud(v); v.towerPrep = towerPrep(); return v }, after: () => breathAt(0.45),
+  },
+  tower_super_list: { ref: '超武与首页入口-截图/super_list.png', view: () => towerSuperScene('supers'), after: () => breathAt(0.9) },
+  tower_super_hammer: { ref: '超武与首页入口-截图/super_hammer.png', view: () => towerSuperScene('hammer'), after: () => breathAt(0.9) },
+  tower_super_list_noads: { view: () => towerSuperScene('supers', true), after: () => breathAt(0.9) },
+  tower_super_hammer_noads: { view: () => towerSuperScene('hammer', true), after: () => breathAt(0.9) },
 }
 
 function settingsScene(page: 'sound' | 'graphics' | 'controls' | 'other' | 'dev'): UiView {

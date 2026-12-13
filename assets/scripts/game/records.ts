@@ -4,11 +4,14 @@
 //   称号墙：按拆楼的成绩设计的称号（docs/records-titles.md），每个有名字、说明、解锁条件（纯函数）、图标 emoji；同时只能佩戴一个。
 // 新手训练场不进成绩（flow.ts 收工时就不调 onSettle）；测试存档（全部解锁）照记，界面自己决定要不要标。
 // 称号都不和付费、看广告挂钩。全部是预设文本，没有玩家输入。
+// 爬塔称号 T01–T13（用户 2026-12-13 定，TOWER-PLAN §9.1）：数据记在本存档的 tower / towerProg（不依赖塔存档，清塔存档后照旧），
+// 由 tower.ts 的 env.onTitleEvent → main/tower-glue.ts → Records.onTowerEvent 喂进来；爬塔里只判爬塔称号和「收藏家」两条（checkTowerTitles）。
 import { CFG, CONTRACT_ORDER, CONTRACTS } from './config-fn'
 import type { ContractRecord, Stats } from './state'
+import type { TowerTitleEvent } from './tower/tower'
 
 export type TitleRarity = 'common' | 'rare' | 'epic' | 'legend'
-export type TitleCategory = 'contract' | 'star' | 'speed' | 'money' | 'demolish' | 'special' | 'crate' | 'gear' | 'fun'
+export type TitleCategory = 'contract' | 'star' | 'speed' | 'money' | 'demolish' | 'special' | 'crate' | 'gear' | 'tower' | 'fun'
 
 export const TITLE_CATEGORIES: { id: TitleCategory; name: string }[] = [
   { id: 'contract', name: '合同' },
@@ -19,6 +22,7 @@ export const TITLE_CATEGORIES: { id: TitleCategory; name: string }[] = [
   { id: 'special', name: '特殊验收' },
   { id: 'crate', name: '开箱' },
   { id: 'gear', name: '装备' },
+  { id: 'tower', name: '爬塔' },
   { id: 'fun', name: '趣味' },
 ]
 export const RARITY_NAMES: Record<TitleRarity, string> = { common: '普通', rare: '稀有', epic: '史诗', legend: '传说' }
@@ -105,9 +109,41 @@ export interface RecordsData {
   days: string[]
   /**
    * 爬塔最高层（233 版：原版 cl_tower 云排行榜 Ranking.OnTowerFloor 换成本机成绩，用户 2026-12-13 定）；没打过不写。
-   * best = 通关过的最高层，at = 刷新时间（毫秒）。爬塔称号名单还在等用户过目，这一版只记成绩
+   * best = 通关过的最高层（含无限层），at = 刷新时间（毫秒）。称号 T01–T09 看它
    */
   tower?: { best: number; at: number }
+  /** 爬塔称号 T10–T13 要的数据（第一次收到爬塔事件才建） */
+  towerProg?: TowerProgress
+}
+
+/**
+ * 爬塔称号的判定数据（Records.onTowerEvent 写；只升不降的几项清塔存档后照旧）。
+ * Boss 连斩口径（T10，docs/records-titles.md 第 5 节）：Boss 层「一次打过」= 这一层只开打过一次、没超时失败、没续时，就通关；
+ * 任何一层超时失败、开打后没结算就又开打（中途退出 / 整备里重开 / 关页面）都断连；Boss 层号不比连斩里上一个高（清塔存档重打）重新从 1 算。
+ */
+export interface TowerProgress {
+  /** 当前连斩：连续一次打过的 Boss 层数 */
+  streak: number
+  /** 连斩里最近一个 Boss 层号（0 = 没有） */
+  streakFloor: number
+  /** 历史最长连斩（T10 看它） */
+  streakMax: number
+  /** 剩一半以上限时通关过（T11；续过时的那层不算） */
+  fast: boolean
+  /** 黄金屋层 / 极脆层通关次数（T13） */
+  gold: number
+  fragile: number
+  /** 同时升满的技能项数，最多到过几项（T12） */
+  skillsMaxed: number
+  /** 正在打的那一层：层号、这一层开打了几次、超时失败过没有、开打了还没结算 */
+  floor: number
+  tries: number
+  failed: boolean
+  open: boolean
+}
+
+export function emptyTowerProgress(): TowerProgress {
+  return { streak: 0, streakFloor: 0, streakMax: 0, fast: false, gold: 0, fragile: 0, skillsMaxed: 0, floor: 0, tries: 0, failed: false, open: false }
 }
 
 /** 判定称号用的上下文：records 自己的数据 + State 的跨合同数据 */
@@ -179,7 +215,27 @@ for (const r of CFG.Ranks as { stars: number; name: string }[]) RANK_STARS[r.nam
 /** 速度类门槛：剩余工期占比（初定，等真机数据再调） */
 export const SPEED_TARGETS = { fast: 0.5, lightning: 0.7, clutchSec: 10 }
 
-// ============================================================================ 称号表（59 个：传说 6、史诗 15、稀有 24、普通 14；隐藏 3）
+/**
+ * 爬塔：主线 120 层；121 层起无限模式按 81–120 循环，每圈 40 层（game/tower/tower-tune.ts 的 loopFloor / hardness 圈数，
+ * tower-titles.test 核对），第 k 圈跑完 = 通关第 120 + 40k 层（第 1 圈 160、第 3 圈 240）
+ */
+export const TOWER_MAIN_FLOORS = 120
+export const TOWER_LOOP_FLOORS = 40
+export const towerLoopEnd = (k: number) => TOWER_MAIN_FLOORS + TOWER_LOOP_FLOORS * k
+/** 爬塔技能项数（TowerTune.SKILLS，T12「9 项技能全部升满」） */
+export const TOWER_SKILL_COUNT = 9
+/** T11「塔中快手」：通关时剩余限时占比要「超过」这个数（正好一半不算） */
+export const TOWER_FAST_RATIO = 0.5
+/** T10「Boss 连斩」要连几个 */
+export const TOWER_BOSS_STREAK = 5
+
+const towerBestOf = (c: TitleCtx) => (c.rec.tower ? c.rec.tower.best : 0)
+const towerProgOf = (c: TitleCtx): TowerProgress => c.rec.towerProg || emptyTowerProgress()
+const towerFloor = (n: number) => (c: TitleCtx): [number, number] => [Math.min(n, towerBestOf(c)), n]
+/** 爬塔里只判这些：爬塔称号 + 「收藏家」两条（数的是别的称号）；合同称号不在爬塔里解锁 */
+const inTowerCheck = (d: TitleDef) => d.cat === 'tower' || d.id === 'F05' || d.id === 'F06'
+
+// ============================================================================ 称号表（72 个：传说 8、史诗 19、稀有 29、普通 16；隐藏 4）
 export const TITLE_DEFS: TitleDef[] = [
   // 合同进度（第几单 = 合同板顺序）
   { id: 'C01', cat: 'contract', icon: '🔨', name: '开工大吉', desc: '完成第 1 单（达标）', rarity: 'common', progress: top(1) },
@@ -251,6 +307,26 @@ export const TITLE_DEFS: TitleDef[] = [
   { id: 'G03', cat: 'gear', icon: '🦾', name: '重型机械师', desc: '挖掘机、长臂拆楼机、铁球吊车都买下（或试用）过', rarity: 'rare', progress: toolsUsed(HEAVY_TOOLS) },
   { id: 'G04', cat: 'gear', icon: '⬆️', name: '满级大师', desc: '一件工具升到满级', rarity: 'rare', progress: flag('maxLevel'), unit: 'none' },
   { id: 'G05', cat: 'gear', icon: '🛡️', name: '全副武装', desc: '一单里把本段的工具全部买下', rarity: 'epic', progress: flag('fullKit'), unit: 'none' },
+  // 爬塔（用户 2026-12-13 定，TOWER-PLAN §9.1；图标照名单，有 5 个和别的分类同图标）。看视频拿的东西（巨锤进阶、超级武器）不设称号
+  { id: 'T01', cat: 'tower', icon: '🧗', name: '初登塔楼', desc: '通关爬塔第 1 层', rarity: 'common', progress: towerFloor(1), unit: 'none' },
+  { id: 'T02', cat: 'tower', icon: '👊', name: '首战告捷', desc: '通关第 10 层（第一个 Boss）', rarity: 'common', progress: towerFloor(10) },
+  { id: 'T03', cat: 'tower', icon: '🏘️', name: '街区清场', desc: '通关第 20 层', rarity: 'rare', progress: towerFloor(20) },
+  { id: 'T04', cat: 'tower', icon: '🏗️', name: '地块征服者', desc: '通关第 40 层', rarity: 'rare', progress: towerFloor(40) },
+  { id: 'T05', cat: 'tower', icon: '🌆', name: '拆遍全城', desc: '通关第 80 层', rarity: 'epic', progress: towerFloor(80) },
+  { id: 'T06', cat: 'tower', icon: '🛡️', name: '加固克星', desc: '通关第 100 层', rarity: 'epic', progress: towerFloor(100) },
+  { id: 'T07', cat: 'tower', icon: '👑', name: '塔顶之王', desc: '通关第 120 层', rarity: 'legend', progress: towerFloor(TOWER_MAIN_FLOORS) },
+  { id: 'T08', cat: 'tower', icon: '♾️', name: '无尽拆迁', desc: '无限模式跑完第 1 圈（第 160 层）', rarity: 'epic', progress: towerFloor(towerLoopEnd(1)) },
+  { id: 'T09', cat: 'tower', icon: '🌀', name: '永不停工', desc: '无限模式跑完第 3 圈（第 240 层）', rarity: 'legend', progress: towerFloor(towerLoopEnd(3)) },
+  {
+    id: 'T10', cat: 'tower', icon: '🏅', name: 'Boss 连斩', desc: '连续 5 个 Boss 层都一次打过（中间没失败）', rarity: 'rare',
+    progress: c => [Math.min(TOWER_BOSS_STREAK, towerProgOf(c).streakMax), TOWER_BOSS_STREAK],
+  },
+  { id: 'T11', cat: 'tower', icon: '⏱️', name: '塔中快手', desc: '任意一层剩一半以上限时就通关', rarity: 'rare', progress: c => [towerProgOf(c).fast ? 1 : 0, 1], unit: 'none' },
+  { id: 'T12', cat: 'tower', icon: '💪', name: '技能全满', desc: '9 项技能全部升满', rarity: 'epic', progress: c => [Math.min(TOWER_SKILL_COUNT, towerProgOf(c).skillsMaxed), TOWER_SKILL_COUNT] },
+  {
+    id: 'T13', cat: 'tower', icon: '🪙', name: '黄金屋常客', desc: '黄金屋层、极脆层各通关一次', rarity: 'rare', hidden: true, hint: '塔里有几层不太一样',
+    progress: c => { const p = towerProgOf(c); return [(p.gold > 0 ? 1 : 0) + (p.fragile > 0 ? 1 : 0), 2] },
+  },
   // 趣味
   { id: 'F01', cat: 'fun', icon: '🎓', name: '新兵结业', desc: '完成新手训练场', rarity: 'common', progress: c => [c.tutorialDone ? 1 : 0, 1], unit: 'none' },
   { id: 'F02', cat: 'fun', icon: '🌙', name: '夜猫子', desc: '凌晨 0–5 点达标收工', rarity: 'rare', hidden: true, hint: '月亮还没下班，工地还亮着灯', progress: flag('night'), unit: 'none' },
@@ -328,6 +404,15 @@ export function normalizeRecords(raw: any): RecordsData {
   if (Array.isArray(raw.days)) p.days = raw.days.filter((d: any) => typeof d === 'string').slice(-MAX_DAYS)
   if (raw.tower && typeof raw.tower === 'object' && num(raw.tower.best) >= 1) {
     p.tower = { best: Math.floor(num(raw.tower.best)), at: num(raw.tower.at) }
+  }
+  if (raw.towerProg && typeof raw.towerProg === 'object') {
+    const t = raw.towerProg
+    const int = (v: unknown) => Math.max(0, Math.floor(num(v)))
+    p.towerProg = {
+      streak: int(t.streak), streakFloor: int(t.streakFloor), streakMax: int(t.streakMax), fast: t.fast === true,
+      gold: int(t.gold), fragile: int(t.fragile), skillsMaxed: int(t.skillsMaxed),
+      floor: int(t.floor), tries: int(t.tries), failed: t.failed === true, open: t.open === true,
+    }
   }
   return p
 }
@@ -488,7 +573,6 @@ export const Records = {
     return { pbTime, pbNet, prevBestTime, prevBestNet, titles: Records.checkTitles(s.at, view) }
   },
 
-  /** 砸开一个箱子（crates.ts 调） */
   /**
    * 爬塔刷新最高层（≈ 原版 Ranking.OnTowerFloor：Tower.onReached 里 best 变大时调；233 记本机成绩）。
    * 只升不降；返回是不是新纪录
@@ -508,6 +592,84 @@ export const Records = {
     return Records.data.tower ? Records.data.tower.best : 0
   },
 
+  /** 爬塔称号数据（没有就建一份空的） */
+  towerProg(): TowerProgress {
+    if (!Records.data.towerProg) Records.data.towerProg = emptyTowerProgress()
+    return Records.data.towerProg
+  },
+
+  /**
+   * 爬塔称号事件（tower.ts env.onTitleEvent → main/tower-glue.ts 转过来）：按 type 分给下面四个。
+   * 只记数据不判称号；调用方接着 checkTowerTitles() 拿新解锁的、Records.save()
+   */
+  onTowerEvent(e: TowerTitleEvent) {
+    if (!e) return
+    if (e.type === 'start') Records.onTowerStart(e.floor)
+    else if (e.type === 'clear') Records.onTowerClear(e)
+    else if (e.type === 'fail') Records.onTowerFail(e.floor)
+    else if (e.type === 'skill') Records.onTowerSkills(e.maxed)
+  },
+
+  /** 开打第 floor 层：上一次开打还没结算（中途退出 / 整备里重开 / 关页面）= 放弃过，Boss 连斩断；同一层再开打记一次重来 */
+  onTowerStart(floor: number) {
+    const p = Records.towerProg()
+    const f = Math.floor(Number(floor) || 0)
+    if (p.open) { p.streak = 0; p.streakFloor = 0 }
+    if (p.floor === f) p.tries += 1
+    else { p.floor = f; p.tries = 1; p.failed = false }
+    p.open = true
+    Records.touch()
+  },
+
+  /**
+   * 通关一层（黄金屋超时不败也走这里）：
+   *   最高层（T01–T09，同 onTowerFloor 只升不降）；Boss 层一次打过连斩 +1、不是一次打过就断（T10）；
+   *   没续时、剩余限时超过一半（T11）；黄金屋 / 极脆层计数（T13）
+   */
+  onTowerClear(e: { floor: number; kind: string; boss: boolean; firstTry: boolean; revived: boolean; timeLeft: number; timeLimit: number }) {
+    const p = Records.towerProg()
+    const f = Math.floor(Number(e.floor) || 0)
+    const first = e.firstTry === true && e.revived !== true && p.floor === f && p.tries === 1 && !p.failed
+    p.open = false
+    Records.onTowerFloor(f)
+    if (e.boss) {
+      if (first) {
+        p.streak = f > p.streakFloor ? p.streak + 1 : 1
+        p.streakFloor = f
+      } else {
+        p.streak = 0
+        p.streakFloor = 0
+      }
+      p.streakMax = Math.max(p.streakMax, p.streak)
+    }
+    if (e.revived !== true && e.timeLimit > 0 && e.timeLeft > e.timeLimit * TOWER_FAST_RATIO) p.fast = true
+    if (e.kind === 'gold_rush') p.gold += 1
+    if (e.kind === 'fragile') p.fragile += 1
+    Records.touch()
+  },
+
+  /** 某层超时失败：Boss 连斩断，本层记失败过（续时后再通关也不算一次打过） */
+  onTowerFail(floor: number) {
+    const p = Records.towerProg()
+    const f = Math.floor(Number(floor) || 0)
+    p.streak = 0
+    p.streakFloor = 0
+    if (p.floor !== f) { p.floor = f; p.tries = 1 }
+    p.failed = true
+    p.open = false
+    Records.touch()
+  },
+
+  /** 技能升级后：maxed = 现在升满的项数（只升不降：清塔存档后照旧） */
+  onTowerSkills(maxed: number) {
+    const p = Records.towerProg()
+    const n = Math.max(0, Math.floor(Number(maxed) || 0))
+    if (n <= p.skillsMaxed) return
+    p.skillsMaxed = n
+    Records.touch()
+  },
+
+  /** 砸开一个箱子（crates.ts 调） */
   noteCrate(type: string) {
     const m = Records.data.counters.crates
     m[type] = (m[type] || 0) + 1
@@ -565,13 +727,16 @@ export const Records = {
     return Boolean(Records.data.titles[id])
   },
 
-  /** 把满足条件的称号都解锁；返回新解锁的（「收藏家」这类看别的称号的，多走几遍） */
-  checkTitles(now: number = Records.now(), view?: StateView): string[] {
+  /**
+   * 把满足条件的称号都解锁；返回新解锁的（「收藏家」这类看别的称号的，多走几遍）。
+   * only：只判这几条（爬塔里用，见 checkTowerTitles）；只判一部分时不记 checkedVersion（别的称号留给下次全判）
+   */
+  checkTitles(now: number = Records.now(), view?: StateView, only?: (d: TitleDef) => boolean): string[] {
     const out: string[] = []
     for (let pass = 0; pass < 3; pass++) {
       let changed = false
       for (const d of TITLE_DEFS) {
-        if (Records.data.titles[d.id]) continue
+        if (Records.data.titles[d.id] || (only && !only(d))) continue
         const [c, m] = Records.titleProgress(d, view)
         if (c >= m) {
           Records.data.titles[d.id] = { at: now, seen: false }
@@ -582,8 +747,16 @@ export const Records = {
       if (!changed) break
     }
     if (out.length) Records.touch()
-    Records.checkedVersion = Records.version
+    if (!only) Records.checkedVersion = Records.version
     return out
+  },
+
+  /**
+   * 爬塔里判称号：只判爬塔称号 T01–T13 和「称号收藏家 / 拆楼模拟器本楼」（数的是已解锁的称号，爬塔称号算在里面）；
+   * 合同称号不在爬塔里解锁（原版爬塔不触发合同成就）。返回新解锁的
+   */
+  checkTowerTitles(now: number = Records.now(), view?: StateView): string[] {
+    return Records.checkTitles(now, view, inTowerCheck)
   },
 
   /** 每帧用的便宜版：有改动才重新判（State 的统计变了，调用方先 touch 一下） */

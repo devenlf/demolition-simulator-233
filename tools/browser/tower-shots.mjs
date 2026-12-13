@@ -1,7 +1,8 @@
-// 爬塔 M1 验收截图（run.mjs 外壳：构建产物 + 本地 Mock 激励视频，看得到看视频的按钮），对照原版
-// 资料/超武与首页入口-截图（home_new / home_returning / prep_weapons / hud_super_closed）和 资料/爬塔验收/M1截图（m1_01–m1_11）：
-//   首页「无限爬塔」（新玩家 / 打过）、第 1 层开局（破城巨锤、顶栏）、碎渣折现飘字、通关卡、失败卡、巨锤引导卡、工地三选一、
-//   整备（武器 / 技能 / 战前助推）、第 9 / 20 层、搬运中遮罩、成绩页「爬塔最高层」。
+// 爬塔 M1 / M2 验收截图（run.mjs 外壳：构建产物 + 本地 Mock 激励视频，看得到看视频的按钮），对照原版
+// 资料/超武与首页入口-截图（home_new / home_returning / prep_weapons / hud_super_closed / hud_breath_a·b / super_list / super_hammer /
+// hud_super_open）和 资料/爬塔验收/M1截图（m1_01–m1_11）：
+//   首页「无限爬塔」（新玩家 / 打过）、第 1 层开局（破城巨锤、顶栏、右上「超武」呼吸两帧）、碎渣折现飘字、通关卡、失败卡、巨锤引导卡、工地三选一、
+//   整备（武器 / 技能 / 战前助推，底栏「超武」）、超武（超级武器 / 巨锤进阶，从整备进；局内右上直接打开）、第 9 / 20 层、搬运中遮罩、成绩页「爬塔最高层」。
 //   node tools/browser/run.mjs tools/browser/tower-shots.mjs --gpu --size 844x390@2 --port 18551 --out .cache/tower-shots/mobile
 //   node tools/browser/run.mjs tools/browser/tower-shots.mjs --gpu --pc --size 1280x590@1 --port 18552 --out .cache/tower-shots/pc
 // 截图在 --out 目录（NN_名字.png），每张打印当时的爬塔阶段 / 层 / 弹层。
@@ -19,7 +20,8 @@ export default async function (t) {
       const c = globalThis.__chailou, g = c.game, tw = c.tower
       const cv = c.towerCards.view()
       const cards = ['win', 'fail', 'starter', 'buff'].filter(k => cv[k + 'Open']).join(',')
-      return `爬塔 ${tw.active() ? tw.phase() + ' 第' + tw.displayFloor() + '层' : '没进'} · 整备 ${g.tower.prepOpen ? '开' : '关'} · 卡 [${cards}] · 弹窗 [${g.popups.list().join(',')}]`
+      const panel = g.tower.prepOpen ? (g.tower.panel === 'super' ? `超武·${g.tower.superTab}${g.tower.superFromPrep ? '（从整备进）' : ''}` : '整备') : '关'
+      return `爬塔 ${tw.active() ? tw.phase() + ' 第' + tw.displayFloor() + '层' : '没进'} · 面板 ${panel} · 卡 [${cards}] · 弹窗 [${g.popups.list().join(',')}]`
     })
     console.log('截图', name, '|', st, note)
   }
@@ -44,7 +46,15 @@ export default async function (t) {
   await waitFloor(1)
   await face()
   await t.wait(2600)
-  await shot('02_f1_start', '（对照 m1_05_f1_start / 手机 08_tower_1：顶栏「第1层 · mm:ss · 0%/100%」、右上整备 / 脱困 / 首页 / 暂停、手持破城巨锤（M1 先用大锤模型））')
+  await shot('02_f1_start', '（对照 m1_05_f1_start / 手机 08_tower_1：顶栏「第1层 · mm:ss · 0%/100%」、右上整备 / 超武 / 脱困 / 首页 / 暂停、手持破城巨锤）')
+  // 右上「超武」呼吸光（Theme.SuperButton 1.8 秒一个来回）：隔半个周期再截一帧，一暗一亮
+  const breath = () => t.ev(() => {
+    const el = document.getElementById('hud_tower_super')
+    return el ? getComputedStyle(el, '::before').backgroundColor : '没有超武方块'
+  })
+  await shot('02a_hud_super_breath_a', `（对照 hud_breath_a.png：整备和脱困之间紫色「超武」方块；底色 ${await breath()}）`)
+  await t.wait(900)
+  await shot('02b_hud_super_breath_b', `（对照 hud_breath_b.png：隔 0.9 秒另一帧；底色 ${await breath()}）`)
   // 砸几下：碎渣直接折现飘字
   await t.ev(() => { globalThis.__chailou.hold(true) })
   await t.wait(2200)
@@ -66,11 +76,40 @@ export default async function (t) {
   await t.ev(() => globalThis.__chailou.towerSetCoins(8800))
   await t.cb('onTowerCard', 'winPrep')
   await t.wait(900)
-  await shot('05_prep_weapons', '（对照 prep_weapons.png / m1_02：第N层 · 最高 · 免费升、词缀行、武器行（携带 / 升 / 装备 / 买）、底栏携带 N/9 · 楼名 + 回首页 + 开始第 N 层）')
+  await shot('05_prep_weapons', '（对照 prep_weapons.png / m1_02：第N层 · 最高 · 免费升、词缀行、武器行（携带 / 升 / 装备 / 买）、底栏携带 N/9 · 楼名 + 紫色「超武」+ 回首页 + 开始第 N 层）')
   await t.cb('onTowerPrepTab', 'skills')
   await t.wait(600)
   await shot('06_prep_skills', '（对照 m1_03_prep_skills：通用技能 9 项）')
   await t.cb('onTowerPrepTab', 'weapons')
+
+  // ---------------------------------------------------------------- 超武面板（M2）：从整备底栏「超武」进（返回回整备）
+  // 照 super_list / super_hammer 的状态：巨锤 2 段 Lv12、脉冲钻 Lv1（都携带）、最高 12 层；截完把塔存档这几项还原，后面的截图照旧
+  const keep = await t.ev(() => {
+    const S = globalThis.__chailou.towerSave, d = S.data
+    const k = JSON.stringify({ starter: d.starter, weapons: d.weapons, toolbarPins: d.toolbarPins, best: d.best, equipped: d.equipped })
+    S.setStarter(2); S.setWeaponLevel('tower_hammer', 12)
+    S.ownWeapon('ad_pulse'); S.setWeaponLevel('ad_pulse', 1)
+    S.setPin('tower_hammer', true); S.setPin('ad_pulse', true)
+    d.best = Math.max(d.best || 0, 12)
+    S.save()
+    return k
+  })
+  await t.cb('onTowerPrepAction', 'super')
+  await t.wait(900)
+  await shot('06a_super_list', '（对照 super_list.png：说明条 + 破城巨锤「2段 · Lv.12/30」+ 脉冲钻 Lv.1 + 火箭筒「第20层首领解锁」…；底栏「超级武器看视频永久拥有，金币升级」+ 返回）')
+  await t.cb('onTowerSuperTab', 'hammer')
+  await t.wait(700)
+  await shot('06b_super_hammer', '（对照 super_hammer.png：破城巨锤（2/3）、进度条、看视频强化(3/3)；1、2 段绿、Lv10 绿）')
+  await t.cb('onTowerSuperAction', 'back')
+  await t.wait(500)
+  await shot('06c_super_back_to_prep', '（从整备进的「返回」回整备）')
+  await t.cb('onTowerSuperTab', 'supers')
+  await t.cb('onTowerSuperAction', 'back')
+  await t.ev(k => {
+    const S = globalThis.__chailou.towerSave
+    Object.assign(S.data, JSON.parse(k))
+    S.save()
+  }, keep)
 
   // ---------------------------------------------------------------- 失败卡（第 2 层时间到）
   await t.cb('onTowerPrepAction', 'start')
@@ -116,6 +155,13 @@ export default async function (t) {
   await face()
   await t.wait(2200)
   await shot('13_f9', '（对照 m1_10_f9：老水塔、词缀小字）')
+  // 局内右上「超武」直接打开（≈ onTowerSuper：同整备一样暂停本层），「返回」关掉回本层
+  await t.cb('onTowerSuper')
+  await t.wait(900)
+  await shot('13a_super_hud_open', '（对照 hud_super_open.png：局内直接打开超武，后面 HUD 压暗、倒计时停）')
+  await t.cb('onTowerSuperAction', 'back')
+  await t.wait(600)
+  await shot('13b_super_hud_back', '（局内打开的「返回」：关掉回本层，爬塔 play）')
   await t.ev(() => globalThis.__chailou.towerStart(20))
   await waitFloor(20)
   await face()

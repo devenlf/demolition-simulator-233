@@ -1,6 +1,6 @@
 // 界面逐屏截图：打包预览 → 起静态服务 → 用 puppeteer-core 驱动本机 Chrome，按 844×390@2 和 1280×590@1 两种尺寸
 // 把每个场景截到 .cache/ui-shots/<尺寸>/<场景>.png，和原版截图（../资料/…，场景里 ref 字段）逐屏对比。
-//   node tools/ui-preview/shoot.mjs [--only 场景1,场景2] [--sizes 844x390@2,1280x590@1,568x320@2] [--headful]
+//   node tools/ui-preview/shoot.mjs [--only 场景1,场景2] [--sizes 844x390@2,1280x590@1,568x320@2] [--port 18610] [--out .cache/ui-shots] [--headful]
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -13,7 +13,7 @@ const opt = (n, d) => { const i = args.indexOf('--' + n); return i >= 0 ? args[i
 const port = Number(opt('port', '18610'))
 const sizes = opt('sizes', '844x390@2,1280x590@1').split(',')
 const only = opt('only', '')
-const out = resolve(root, '.cache/ui-shots')
+const out = resolve(root, opt('out', '.cache/ui-shots'))
 
 await buildPreview()
 const server = serve(port)

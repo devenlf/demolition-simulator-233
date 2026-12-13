@@ -1,10 +1,12 @@
 // 界面交互自检：在预览场景里真点按钮 / 真拖触控面板，核对回调和界面状态。
-//   node tools/ui-preview/check.mjs [--nobuild]
+//   node tools/ui-preview/check.mjs [--nobuild] [--port 18630]
 import puppeteer from 'puppeteer-core'
 import { buildPreview, serve } from './build.mjs'
 
 if (!process.argv.includes('--nobuild')) await buildPreview()
-const server = serve(18630)
+const pi = process.argv.indexOf('--port')
+const port = pi >= 0 ? Number(process.argv[pi + 1]) : 18630
+const server = serve(port)
 const browser = await puppeteer.launch({ executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: 'new' })
 const page = await browser.newPage()
 let logs = []
@@ -20,7 +22,7 @@ function ok(cond, msg) {
 }
 async function open(scene) {
   logs = []
-  await page.goto(`http://localhost:18630/index.html?s=${scene}`)
+  await page.goto(`http://localhost:${port}/index.html?s=${scene}`)
   await page.waitForFunction(() => globalThis.__ready === true)
 }
 async function center(sel) {
@@ -190,6 +192,36 @@ await tap('#iap_buy')
 ok(!has('onIapBuy') && await page.evaluate(() => getComputedStyle(document.querySelector('#iap_msg')).display !== 'none'), '处理中：按钮不响应、显示提示')
 await tap('[data-popup="iap"] .pclose')
 ok(has('[cb] onPopupClose iap'), '✕ → onPopupClose(iap)')
+
+// ---- 爬塔 M2：右上「超武」、整备底栏「超武」、超武面板（原版 2bf27d7 TowerPanel super）
+await open('tower_hud_super_a')
+const order = await page.evaluate(() => [...document.querySelector('#hud_tower_super').parentElement.children]
+  .filter(e => getComputedStyle(e).display !== 'none').map(e => e.textContent.trim()))
+ok(order.join(',') === '整备,超武,脱困,首页,暂停', `右上方块顺序 整备 → 超武 → 脱困 → 首页 → 暂停（${order.join(',')}）`)
+await tap('#hud_tower_super')
+ok(has('[cb] onTowerSuper'), '右上「超武」→ onTowerSuper')
+await open('tower_prep_super')
+await tap('#tower_prep_super')
+ok(has('[cb] onTowerPrepAction super'), '整备底栏「超武」→ onTowerPrepAction(super)')
+await open('tower_super_list')
+ok(await page.evaluate(() => getComputedStyle(document.querySelector('#tower_prep')).display === 'none'
+  && getComputedStyle(document.querySelector('#tower_super')).display !== 'none'), '超武开着时整备那块藏起来（applyView）')
+await tap('#tower_act_ad_pulse')
+ok(has('[cb] onTowerSuperAction act ad_pulse'), '超级武器行「装备」→ onTowerSuperAction(act, ad_pulse)')
+await tap('#tower_pin_tower_hammer')
+ok(has('[cb] onTowerSuperAction pin tower_hammer'), '巨锤行「✓携带」→ onTowerSuperAction(pin, tower_hammer)')
+await clickText('巨锤进阶', '#tower_super')
+ok(has('[cb] onTowerSuperTab hammer'), '页签「巨锤进阶」→ onTowerSuperTab(hammer)')
+await tap('#tower_super_back')
+ok(has('[cb] onTowerSuperAction back'), '「返回」→ onTowerSuperAction(back)')
+await tap('[data-popup="towerSuper"] .pclose')
+ok(logs.filter(l => l.includes('onTowerSuperAction back')).length === 2, '✕ → onTowerSuperAction(back)')
+await open('tower_super_hammer')
+await tap('#tower_hammer_watch')
+ok(has('[cb] onTowerSuperAction hammerWatch'), '巨锤进阶「看视频强化」→ onTowerSuperAction(hammerWatch)')
+await open('tower_super_hammer_noads')
+ok(await page.evaluate(() => getComputedStyle(document.querySelector('#tower_hammer_watch')).display === 'none'
+  && !document.querySelector('#tower_super').innerText.includes('看视频')), '不支持激励视频：巨锤看视频按钮和「看视频…」字样都不出')
 
 console.log(errors.length ? '页面报错：\n' + errors.join('\n') : '页面无报错')
 console.log(fails ? `${fails} 项没过` : '全部通过')

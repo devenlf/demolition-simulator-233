@@ -64,6 +64,8 @@ export class HudLayer {
   private readonly upgradeDot: HTMLSpanElement
   /** 爬塔右上「整备」（原版 2bf27d7 hud_tower_prep：和脱困一样的深色方块，ui_upgrade 图标） */
   readonly towerPrepTile: HTMLDivElement
+  /** 爬塔右上「超武」（原版 2bf27d7 Hud.lua 第 1156 行 hud_tower_super：竖版 Theme.SuperButton，紫色呼吸光，紧挨「整备」） */
+  readonly towerSuperTile: HTMLDivElement
   private readonly trRow: HTMLDivElement
   private readonly bagBox: HTMLDivElement
   // 爬塔顶栏
@@ -203,6 +205,14 @@ export class HudLayer {
     span('tile-t', this.towerPrepTile, '整备')
     onTap(this.towerPrepTile, () => { if (this.cb.onTowerPrep) this.cb.onTowerPrep() })
     show(this.towerPrepTile, false)
+
+    // 「超武」（Theme.SuperButton vertical：50×54、图标 24 在上、11 号粗体「超武」在下，切角 BEVEL_SM、2 px 描边；呼吸光是 CSS 动画 .super-btn）
+    this.towerSuperTile = div('tile super-btn tile-super bv bvs', trRow)
+    this.towerSuperTile.id = 'hud_tower_super'
+    img(iconUrl('ui_super_weapons'), 24, this.towerSuperTile)
+    span('tile-t', this.towerSuperTile, '超武')
+    onTap(this.towerSuperTile, () => { if (this.cb.onTowerSuper) this.cb.onTowerSuper() })
+    show(this.towerSuperTile, false)
 
     this.unstuckTile = div('tile bv bvs', trRow)
     tintIcon('ui_unstuck', 24, C.text, this.unstuckTile)
@@ -435,7 +445,7 @@ export class HudLayer {
       css(this.costText, 'color', COST_COLORS[ck] || COST_COLORS.none)
     }
 
-    // 爬塔（原版 2bf27d7）：渣土袋藏起来；右上「升级」换「整备」、多「首页」，方块收窄到 50
+    // 爬塔（原版 2bf27d7）：渣土袋藏起来；右上「升级」换「整备」+「超武」、多「首页」，方块收窄到 50
     const tw = !!v.tower
     if (tw !== this.towerMode) {
       this.towerMode = tw
@@ -443,6 +453,7 @@ export class HudLayer {
     }
     show(this.bagBox, !tw)
     show(this.towerPrepTile, tw)
+    show(this.towerSuperTile, tw && !!v.tower!.superTile)
     const full = v.bag >= v.bagCap
     setText(this.bagText, full ? `渣土袋 ${v.bag}/${v.bagCap} · 满了！` : `渣土袋 ${v.bag}/${v.bagCap}`)
     css(this.bagText, 'color', full ? C.warn : '#fff')
@@ -591,10 +602,33 @@ export class HudLayer {
     }
 
     this.updateContract(v)
+    this.avoidTopRight(scale)
     this.updateWorld(v, scale)
   }
 
   private lastUltKey = ''
+  /** 爬塔顶栏让开右上方块的那次布局（窗口尺寸 / 缩放 / 方块个数变了才重量） */
+  private twAvoidKey = ''
+
+  /**
+   * 【233 版改动】爬塔顶栏整屏居中，右上多了「超武」方块以后，16:9 这类窄屏上顶栏右端会压住「整备」方块（原版也按 993 宽的安全区设计，见 PLAN §6）。
+   * 压住时把顶栏往左挪到方块左边 6 像素（不越过左上金币）；不压就不动。只在尺寸 / 缩放 / 方块变化时量一次。
+   */
+  private avoidTopRight(scale: number) {
+    const key = `${window.innerWidth}x${window.innerHeight}|${scale}|${this.towerMode ? 1 : 0}|${this.towerSuperTile.style.display}|${this.twLine.textContent ? this.twLine.textContent.length : 0}`
+    if (key === this.twAvoidKey) return
+    this.twAvoidKey = key
+    css(this.ctWrap, 'transform', '')
+    if (!this.towerMode) return
+    const ct = this.ct.getBoundingClientRect(), tr = this.trRow.getBoundingClientRect()
+    const coins = (this.coinText.parentElement || this.coinText).getBoundingClientRect()
+    if (ct.width <= 0 || tr.width <= 0) return
+    const over = ct.right - (tr.left - 6 * scale)
+    if (over <= 0) return
+    const room = Math.max(0, ct.left - (coins.right + 6 * scale))
+    const shift = Math.min(over, room)
+    if (shift > 0) css(this.ctWrap, 'transform', `translateX(${(-shift / scale).toFixed(1)}px)`)
+  }
 
   private updateContract(v: HudView) {
     const tb = v.tower ? v.tower.bar : null

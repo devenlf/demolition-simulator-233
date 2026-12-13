@@ -173,6 +173,15 @@ ${gaps()}
 .tile-up>*+*{margin-left:3px;margin-top:0;}
 /* 原版 2bf27d7：爬塔右上整备 / 脱困 / 首页 / 暂停收窄到 50（TOWER_TILE_W） */
 .hud-tr.tw .tile{width:50px;}
+/* 「超武」入口（原版 2bf27d7 Theme.lua 第 457 行 Theme.SUPER、第 515 行 Theme.SuperButton）：紫色切角，呼吸光 1.8 秒（0.5 − 0.5·cos 一个来回），
+   底色 (52,20,96,238)↔(168,84,255,252)、描边 (118,76,196)↔(246,218,255)、字 (250,242,255)。--bg / --bd 是不动时的底色；
+   动画直接改 ::before / ::after 的 background-color（自定义属性在 Chrome 80 / Safari 15 的 @keyframes 里不能插值） */
+.super-btn{--bg:rgba(52,20,96,0.933);--bd:rgb(118,76,196);--bw:2px;color:rgb(250,242,255);}
+.super-btn::before{animation:superBg 1.8s ease-in-out infinite;}
+.super-btn::after{animation:superBd 1.8s ease-in-out infinite;}
+@keyframes superBg{0%,100%{background-color:rgba(52,20,96,0.933);}50%{background-color:rgba(168,84,255,0.988);}}
+@keyframes superBd{0%,100%{background-color:rgb(118,76,196);}50%{background-color:rgb(246,218,255);}}
+.tile-super .tile-t{color:rgb(250,242,255);font-weight:700;}
 .offer-row{width:204px;justify-content:flex-start;}
 .offer-btn{height:50px;max-width:204px;padding:0 12px 0 6px;--bg:${C.yellow};--bd:${C.orange};--bw:2px;color:${C.ink};}
 .offer-btn>*+*{margin-left:6px;}
@@ -219,6 +228,7 @@ ${gaps()}
 .float{position:absolute;left:0;top:0;width:260px;text-align:center;font-weight:700;text-shadow:${TS};white-space:nowrap;will-change:transform,opacity;}
 .wlabel{position:absolute;left:0;top:0;width:220px;text-align:center;font-size:${pt(13)};text-shadow:${TS};white-space:nowrap;}
 .fade{position:absolute;left:0;top:0;right:0;bottom:0;background:#000;pointer-events:none;}
+.screen-flash{position:absolute;left:0;top:0;right:0;bottom:0;background:#fff;pointer-events:none;}
 .perf{position:absolute;top:132px;left:12px;right:12px;font-size:${pt(13)};color:rgba(255,255,255,0.92);text-shadow:${TS};white-space:pre-line;}
 
 /* 合同条 */
@@ -261,6 +271,17 @@ ${gaps()}
 .tw-btnrow>*+*{margin-left:8px;}
 .tw-buffcard{min-height:112px;padding:8px;align-items:center;background:${C.panelDark};border:1.5px solid ${C.yellowDk};border-radius:4px;}
 .tw-buffcard>*+*{margin-top:4px;}
+/* 整备底栏「超武」（TowerPanel.lua 第 399 行：SuperButton 横版，高 48、最小宽 92、左右 14、图标 22 + 15 号字、间距 6） */
+.tw-superbtn{min-width:92px;padding:0 14px;}
+.tw-superbtn>*+*{margin-left:6px;}
+/* 超武面板（TowerPanel.lua 第 361–450 行）：说明条和底栏上边线是 Theme.SUPER.edge 紫；巨锤进阶页卡片 / 小标题 / 列表（第 245–312 行） */
+.tw-supintro{flex-shrink:0;padding:5px 10px;background:${C.panelDark};border:1px solid rgb(118,76,196);border-radius:3px;}
+.tw-supintro>*+*{margin-left:8px;}
+.tw-supfoot{border-top-color:rgb(118,76,196);}
+.tw-hcard{flex-shrink:0;padding:10px;background:${C.panelDark};border:1.5px solid ${C.yellowDk};border-radius:4px;}
+.tw-hcard>*+*{margin-left:10px;}
+.tw-hsec{flex-shrink:0;font-size:${pt(12)};color:${C.yellow};font-weight:700;}
+.tw-hrow{flex-shrink:0;padding:6px 10px;background:${C.panelDark};border:1px solid ${C.edge};border-radius:3px;font-size:${pt(12)};}
 
 /* 开箱加倍卡片 */
 .boost{position:absolute;top:128px;right:10px;width:264px;padding-bottom:10px;background:rgba(36,40,46,0.94);border:1.5px solid ${C.orange};border-radius:3px;overflow:hidden;pointer-events:auto;}

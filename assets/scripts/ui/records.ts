@@ -22,6 +22,14 @@ function starsText(n: number): string {
 /** 稀有度的奖章描边（records.ts TitleRarity；docs/records-titles.md「界面按稀有度画边框」） */
 const RARITY_COLOR: Record<string, string> = { common: C.textDim, rare: '#5aaeff', epic: '#c08cff', legend: C.orange }
 
+/**
+ * 爬塔无限模式第几圈（0 = 还在主线 1–120 层）：121 层起按 81–120 循环、每圈 40 层（game/tower/tower-tune.ts loopFloor，
+ * game/records.ts TOWER_MAIN_FLOORS / TOWER_LOOP_FLOORS；界面层不 import game，这里照抄）
+ */
+function towerLoopOf(floor: number): number {
+  return floor > 120 ? Math.floor((floor - 121) / 40) + 1 : 0
+}
+
 /** 最近战绩一条的纪录角标：两样都破了写「新纪录」，否则写破了哪样 */
 function pbText(x: RecordRecentView): string | null {
   if (x.pbTime && x.pbNet) return '新纪录'
@@ -161,7 +169,10 @@ export class RecordsPanel {
       }
       board('_top', '高', '最高合同', v.top ? `第 ${v.top.index} 单 · ${v.top.name} · ${v.totalStars}★` : '还没验收合格过任何一单')
       board('_sum', '计', '累计战绩', `通关 ${fmt(v.totals.clears)} 次 · 净赚 ${signed(v.totals.net)}`)
-      if (v.tower) board('_tower', '塔', '爬塔最高层', v.tower.best > 0 ? `无限爬塔 · 第 ${v.tower.best} 层` : '还没打通过一层')
+      if (v.tower) {
+        const b = v.tower.best, k = towerLoopOf(b)
+        board('_tower', '塔', '爬塔最高层', b <= 0 ? '还没打通过一层' : k > 0 ? `无限第 ${k} 圈 · 第 ${b} 层` : `无限爬塔 · 第 ${b} 层`)
+      }
       for (const ch of v.chapters) {
         const h = div('rec-ch row', this.listCol)
         const bar = div('nosh', h)
@@ -224,6 +235,7 @@ export class RecordsPanel {
       setText(sub, '本机')
       setText(desc, '无限爬塔「拆遍全城」通关过的最高一层。爬塔金币、武器另算，不进合同成绩。')
       stat('最高层', v.tower.best > 0 ? `第 ${v.tower.best} 层` : '—')
+      if (towerLoopOf(v.tower.best) > 0) stat('无限模式', `第 ${towerLoopOf(v.tower.best)} 圈`)
       stat('刷新时间', v.tower.at ? stampText(v.tower.at) : '—', C.text)
     } else if (this.sel === '_top' || this.sel === '_sum') {
       if (this.sel === '_top') {

@@ -138,6 +138,8 @@ export interface HudView {
   freeHome?: boolean
   /** 右上「脱困」闪烁（Hud.FlashUnstuck 的剩余秒数 > 0 时为 true；界面自己 4Hz 闪） */
   unstuckFlash: boolean
+  /** 全屏闪光层（≈ Hud.ScreenFlash：颜色 0–255 + 这一帧不透明度；不吃点击）；null 不显示 */
+  screenFlash?: { r: number; g: number; b: number; opacity: number } | null
   /** 右上「编组」（拿炸药时出现）：文字如「编组 1」；null 收起（Hud.SetGroupTile） */
   group?: string | null
   /** 右上「待领」按钮（原版 0d4b045 Hud.SetPending：金色箱武器 + 没看的开箱加倍，「升级」正下方）；null 收起 */
@@ -188,7 +190,10 @@ export interface TowerHudView {
     special?: string | null
     specialOk?: boolean
   } | null
-  /** 右上「超武」方块（M2 才有超武面板；这一版不出） */
+  /**
+   * 右上「超武」方块（原版 2bf27d7 Hud.lua 第 1156 行 hud_tower_super：竖版 Theme.SuperButton 50×54，紫色呼吸光，
+   * 在「整备」和「脱困」之间，第 1979 行爬塔时才显示）；点了回调 onTowerSuper
+   */
   superTile?: boolean
 }
 
@@ -258,8 +263,55 @@ export interface TowerPrepView {
   overdrive: { label: string; frenzy: boolean; trial: string | null } | null
   weapons: TowerWeaponRowView[]
   skills: TowerSkillRowView[]
-  /** 底栏「超武」（M2 才有超武面板；这一版不出） */
+  /** 底栏「超武」紫色按钮（原版 TowerPanel.lua 第 399 行 tower_prep_super，在「回首页」左边）；点了 onTowerPrepAction('super') */
   superBtn?: boolean
+  /**
+   * 当前显示哪块面板（≈ TowerPanel view_ + applyView）：prep 整备 / super 超武。两块共用「开着」（TowerPanel.IsOpen），
+   * 超武开着时整备那块藏起来；不给 = prep
+   */
+  panel?: 'prep' | 'super'
+  /** 超武面板（panel = 'super' 时给） */
+  super?: TowerSuperView | null
+}
+
+/** 超武面板（原版 2bf27d7 TowerPanel super 视图：页签 超级武器 / 巨锤进阶，右上金币、✕，底栏说明 + 「返回」） */
+export interface TowerSuperView {
+  /** 打开超武时 +1（界面复位滚动） */
+  openSeq: number
+  /** 数据变了 +1 */
+  rev: number
+  tab: 'supers' | 'hammer'
+  coins: number
+  /** 超级武器页顶部说明条的字（标签「超级武器」+ 这句）；null 整条不出（不支持激励视频） */
+  intro: string | null
+  /** 底栏左边的说明；空串不写字（不支持激励视频） */
+  note: string
+  /** 超级武器页：破城巨锤一行 + 超级武器各行（行的内容同整备武器行，原版 refreshWeaponRow） */
+  rows: TowerWeaponRowView[]
+  hammer: TowerHammerView
+  /** 不支持激励视频（233 版：看视频按钮和「看视频…」的字一律不出，同原版规则不给替代） */
+  noAds: boolean
+}
+
+/** 巨锤进阶页（原版 TowerPanel.lua 第 245–312 行 buildHammerTab + Refresh 巨锤页） */
+export interface TowerHammerView {
+  /** 「破城巨锤（2/3）」 */
+  title: string
+  desc: string
+  /** 进度条 0..1（段数 / 3） */
+  progress: number
+  /** 「看视频保留(1/3)」/「看视频强化(n/3)」（满 3 段或不支持激励视频时不出） */
+  watch: TowerBtnView
+  /** 满 3 段：「已满阶永久解锁」绿标签 */
+  maxTag: boolean
+  /** 「阶段进阶（看视频依次激活）」 */
+  stageTitle: string
+  /** 三段说明，已激活的 on（绿字） */
+  stages: { text: string; on: boolean }[]
+  /** 「武器升级强化（保留后在超级武器页升级）」 */
+  evoTitle: string
+  /** Lv10 / 20 / 30 强化，已达到的 on（绿字） */
+  evos: { text: string; on: boolean }[]
 }
 
 /** TowerCards 的一个控件（game/tower/tower-cards.ts Widget；隐藏的控件文字不清，同原版） */
@@ -988,6 +1040,9 @@ export interface PadView {
   canJump?: boolean
   /** 手上武器的主动技能（原版 2bf27d7 TouchPad「技能」键：有才出；cd 剩余秒、cdMax 冷却总长、icon 图标名） */
   skill?: { name: string; icon: string; cd: number; cdMax: number } | null
+  /** 攻击键冷却倒计时（原版 2bf27d7 TouchPad cdLeft / cdFrac：爬塔里挥完还要等冷却时 > 0；真实秒、剩余比例 0..1） */
+  cdLeft?: number
+  cdFrac?: number
   /** 存档里的布局（缺的补默认）、摇杆浮动 */
   layout?: Partial<PadLayout> | null
   floating: boolean
@@ -1064,15 +1119,25 @@ export interface UiCallbacks {
   onUltimate(): void
   /** 爬塔右上「整备」（≈ Hud cb.onTowerPrep → Tower.OpenPrep） */
   onTowerPrep?(): void
+  /** 爬塔右上「超武」（≈ main.lua 第 4468 行 onTowerSuper：同整备一样暂停本层，直接打开超武面板，关掉回到本层） */
+  onTowerSuper?(): void
 
   // ---- 爬塔整备面板（≈ TowerPanel 各按钮）
   /** 页签 weapons / skills */
   onTowerPrepTab?(tab: 'weapons' | 'skills'): void
   /**
    * 武器行 / 技能行 / 底栏的按钮：pin 携带、free 免费升、up 升级、act 装备 / 买、watch 看视频解锁（武器行）；
-   * skillFree / skillUp（技能行）；frenzy / trial 战前助推；start 开始第 N 层；home 回首页；close ✕
+   * skillFree / skillUp（技能行）；frenzy / trial 战前助推；start 开始第 N 层；home 回首页；super 底栏「超武」（关掉回整备）；close ✕
    */
   onTowerPrepAction?(action: string, id?: string): void
+  // ---- 爬塔超武面板（≈ TowerPanel super 视图）
+  /** 页签 supers 超级武器 / hammer 巨锤进阶 */
+  onTowerSuperTab?(tab: 'supers' | 'hammer'): void
+  /**
+   * 超级武器行的按钮（pin / free / up / act / watch，同整备武器行）；hammerWatch 巨锤进阶页「看视频保留 / 强化」；
+   * back「返回」/ ✕（从整备进的回整备，局内直接打开的关掉回本层）
+   */
+  onTowerSuperAction?(action: string, id?: string): void
   /** 通关 / 失败 / 引导 / 三选一卡上的按钮（action = TowerCards.act 的名字：winNext、failRetry、buffCard …；arg = 卡 / 槽位下标） */
   onTowerCard?(action: string, arg?: number): void
   /** 合同条「收工结算」 */

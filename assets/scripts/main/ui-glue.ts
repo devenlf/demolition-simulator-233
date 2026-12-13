@@ -19,7 +19,8 @@ import { Prefs, applySetting } from './prefs'
 import * as V from './views'
 import { Tower } from '../game/tower/tower'
 import { TowerSave, TOWER_SAVE_KEY } from '../game/tower/tower-save'
-import { towerCardsView, towerHudView, towerPrepSig, towerPrepView } from './tower-views'
+import { towerCardsView, towerHudView, towerPrepSig, towerPrepView, towerSuperView } from './tower-views'
+import type { TowerSuperView } from '../ui/view'
 
 export { newGameInput } from './game'
 
@@ -79,6 +80,8 @@ export class UiGlue {
   /** 爬塔整备面板：存档签名变了就 +1 重排 */
   private towerPrepSig = ''
   private towerPrepRev = 0
+  /** 超武面板：同一版本（rev / 打开次数 / 页签）不重拼 */
+  private towerSuperCache: TowerSuperView | null = null
 
   constructor(private g: MainGame, private opts: UiGlueOpts = {}) {
     this.view = {
@@ -133,6 +136,9 @@ export class UiGlue {
     h.freeHome = Contract.state === 'free' || towerOn   // 原版 bbb1d77：自由拆右上「首页」；2bf27d7 爬塔也有
     h.hideUpgrade = towerOn                            // 爬塔：「升级」换成「整备」
     h.unstuckFlash = g.hud.isUnstuckFlashing()
+    // 全屏闪光（≈ Hud.ScreenFlash：爬塔巨锤蓄满一锤 0.16 秒暖金）
+    const fo = g.hud.flashOpacity()
+    h.screenFlash = fo > 0 ? { r: g.hud.flash.r, g: g.hud.flash.g, b: g.hud.flash.b, opacity: fo } : null
     h.group = g.ui.group
     // 右上「待领」（≈ Hud.SetPending(list)）：第一条最快过期
     const pd = g.ui.pending
@@ -234,9 +240,20 @@ export class UiGlue {
     // ---------------------------------------------------------------- 爬塔整备 / 卡片 / 搬运中（原版 2bf27d7 TowerPanel / TowerCards / Hud.SetLoading）
     const tg = g.tower
     if (tg.prepOpen && Tower.active()) {
-      const sig = towerPrepSig() + '|' + tg.prepRev + '|' + tg.prepTab
+      const sig = towerPrepSig() + '|' + tg.prepRev + '|' + tg.prepTab + '|' + tg.panel + '|' + tg.superTab
       if (sig !== this.towerPrepSig) { this.towerPrepSig = sig; this.towerPrepRev++ }
       v.towerPrep = towerPrepView(tg.prepSeq, this.towerPrepRev, tg.prepTab)
+      // 超武面板（≈ TowerPanel view_ = super）：和整备共用「开着」，界面按 panel 切两块的显隐
+      v.towerPrep.panel = tg.panel
+      if (tg.panel === 'super') {
+        const c = this.towerSuperCache
+        if (!c || c.rev !== this.towerPrepRev || c.openSeq !== tg.superSeq || c.tab !== tg.superTab) {
+          this.towerSuperCache = towerSuperView(tg.superSeq, this.towerPrepRev, tg.superTab)
+        }
+        v.towerPrep.super = this.towerSuperCache
+      } else {
+        v.towerPrep.super = null
+      }
     } else {
       v.towerPrep = null
     }
@@ -258,6 +275,9 @@ export class UiGlue {
     p.firing = g.tools.isFiring()
     p.canJump = g.player.canJump()
     p.skill = skill
+    // 原版 2bf27d7 TouchPad.SetStatus cdLeft / cdFrac：爬塔里攻击键冷却倒计时
+    p.cdLeft = g.atkCd.left
+    p.cdFrac = g.atkCd.frac
     p.layout = V.padLayoutFromState()
     p.floating = State.pad.floating !== false
     p.editing = g.ui.padEditing
@@ -297,8 +317,12 @@ export class UiGlue {
       // ---- 爬塔（原版 2bf27d7：首页第二按钮、右上整备、整备面板、四张卡）
       onHomeTower: () => { click('tower'); g.onHomeTower() },
       onTowerPrep: () => { if (Tower.active()) Tower.openPrep() },
+      // 右上「超武」≈ main.lua 第 4468–4471 行：RequestView("super") + Tower.OpenPrep（同整备一样暂停本层，关掉回本层）
+      onTowerSuper: () => { if (Tower.active()) g.tower.openSuper(false) },
       onTowerPrepTab: tab => { g.tower.prepTab = tab === 'skills' ? 'skills' : 'weapons'; g.tower.prepRev++ },
       onTowerPrepAction: (action, id) => g.tower.prepAction(action, id),
+      onTowerSuperTab: tab => g.tower.setSuperTab(tab),
+      onTowerSuperAction: (action, id) => g.tower.superAction(action, id),
       onTowerCard: (action, arg) => g.tower.cardAction(action, arg),
       // ---- 局内 HUD（≈ Hud.Init 的 cb）
       onToolClick: id => g.equip(id),
