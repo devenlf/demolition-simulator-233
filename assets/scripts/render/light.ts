@@ -126,7 +126,8 @@ export function lowLinear(m: ShadeMat, nx: number, ny: number, nz: number, out: 
   // 环境反射：按法线取 SH（越光滑一阶 / 二阶越放大，和高画质一样的放大，只是方向用法线不用反射向量），地平线以下混成地面色（同 chailou.effect groundMix）
   const g1 = lerp(1, look.envL1Gain, gl), g2 = lerp(1, look.envL2Gain, gl)
   const c = [sh[3], sh[15], sh[27]]
-  const t = Math.min(1, Math.max(0, (0.4 * rough - ny) / Math.max(1e-3, look.envGround.width))), ws = t * t * (3 - 2 * t)
+  const t = Math.min(1, Math.max(0, (0.4 * rough - ny) / Math.max(1e-3, look.envGround.width)))
+  const ws = t * t * (3 - 2 * t) * Math.min(1, Math.max(0, (0.75 - rough) * 3.3333))
   const env = [0, 1, 2].map(ch => {
     const o = ch * 12
     const l1 = sh[o] * nx + sh[o + 1] * ny + sh[o + 2] * nz

@@ -94,7 +94,7 @@ function env233(R, rough, g) {
   const gr = 'envGround' in g ? g.envGround : (LOOK.envGround ? [...LOOK.envGround.color, LOOK.envGround.width] : null)
   // 地面项（look.ts envGround，同 chailou.effect groundMix：rgb = 地面色、w = 从 R.y = 0.4 × 粗糙度往下多宽混过去；第 5 / 6 个数 = 起点的常数 / 粗糙度系数）：原版环境图地平线以下是暗的暖褐色，SH 外推成了偏蓝的亮灰
   const w = gr ? Math.min(1, Math.max(0, ((gr[4] ?? 0) + (gr[5] ?? 0.4) * rough - R[1]) / Math.max(1e-3, gr[3]))) : 0
-  const ws = w * w * (3 - 2 * w)
+  const ws = w * w * (3 - 2 * w) * Math.min(1, Math.max(0, (0.75 - rough) * 3.3333))
   for (let ch = 0; ch < 3; ch++) {
     const sky = out[ch] + LOOK.envLobe.color[ch] * k
     out[ch] = LOOK.envSpecScale * (gr ? sky + (gr[ch] - sky) * ws : sky)

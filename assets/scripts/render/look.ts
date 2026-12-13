@@ -70,7 +70,8 @@ export interface Look {
   envLobe: { yaw: number; elev: number; sharpness: number; color: RGB }
   /**
    * 环境高光的地面项（chailou.effect groundMix）：反射方向从 y = 0.4 × 粗糙度（越粗糙取的 mip 越糊，暗的地面越往上渗）往下 width 那么宽，
-   * 按 smoothstep 混成 color（乘环境强度 × envSpecScale 前）。
+   * 按 smoothstep 混成 color（乘环境强度 × envSpecScale 前）；粗糙 0.45 以上逐渐减弱、0.75 以上不加（原版环境图很糊的那几级地平线以下是中灰，
+   * 墙面 / 路面这类粗糙非金属照旧用 SH）。
    * 原版环境图地平线以下是暗的暖褐色，SH 外推（放大过二阶）在那里是偏蓝的亮灰：中等粗糙的暗色金属（破城巨锤暗钢、羊角锤黑钢）朝下 / 平视的面
    * 偏亮偏蓝。port/fxcolor 用浏览器解出的原版环境图（只拿来拟合）对仰角 -90°–40° 拟合 + 对手机巨锤 / 羊角锤取色定的。
    */

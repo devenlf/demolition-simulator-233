@@ -132,10 +132,12 @@ CCProgram shared-ubo %{
 
   // 环境高光的地面项：原版环境图（DaySpecularHDR）地平线以下是暗的暖褐色（≈ 0.25, 0.19, 0.085），Daytime SH 外推（尤其放大过二阶）
   // 在那里是偏蓝的亮灰 → 中等粗糙的暗色金属（巨锤暗钢、羊角锤黑钢）朝下 / 平视的面偏亮偏蓝。从 y = 0.4 × 粗糙度往下按 smoothstep 混成地面色
-  // （越粗糙取的 mip 越糊，暗的地面越往地平线上面渗：镀铬 0.16 从仰角 ≈ 4° 起、暗钢 0.36 从 ≈ 8° 起）。
+  // （越粗糙取的 mip 越糊，暗的地面越往地平线上面渗：镀铬 0.16 从仰角 ≈ 4° 起、暗钢 0.36 从 ≈ 8° 起）；粗糙 0.45 以上逐渐减弱、0.75 以上不加
+  // （很糊的 mip 里地面和天已经混在一起，原版环境图那几级地平线以下是中灰，SH 就够：墙面、路面这些粗糙的非金属不受影响）。
   vec3 groundMix (vec3 env, float y, float rough) {
     float t = clamp((0.4 * rough - y) / max(envGround.w, 1e-3), 0.0, 1.0);
-    return mix(env, envGround.rgb, t * t * (3.0 - 2.0 * t));
+    float k = clamp((0.75 - rough) * 3.3333, 0.0, 1.0);
+    return mix(env, envGround.rgb, t * t * (3.0 - 2.0 * t) * k);
   }
 }%
 
