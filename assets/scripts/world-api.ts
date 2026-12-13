@@ -13,6 +13,7 @@ import type { ModelNode, BuiltMesh } from './game/art/meshkit'
 import type { FxInst } from './game/art/fx-common'
 import type { MeshData } from './game/geom'
 import type { LightWallGeom } from './game/light-wall'
+import type { WeaponMeshData } from './game/art/tower-weapon-model'
 
 /** 渲染层对象的句柄（主循环只拿着、传回来，不看里面） */
 export type Handle = { readonly __handle: true } | any
@@ -129,4 +130,11 @@ export interface GameWorld {
    * 返回一个句柄管整圈（setVisible / remove）。没实现时主循环退回 addBuiltMesh(w.mesh)（只有墙、没有字）。
    */
   addLightWall?(w: LightWallGeom, group?: string): Handle
+  /**
+   * （爬塔 M2 加，原版 Tools.lua buildTowerHammer 读 Data/WeaponMeshes/<id>.lua）爬塔武器第一人称模型的几何：
+   * 渲染层读 tools/weapons 导出的 .glb（Cocos 导入的网格），按槽（dark_steel / gold / steel / glow_gold …）给位置 / 法线 / 索引 + muzzle，
+   * 已换回原版左手系坐标；颜色由逻辑层照原版调色板套（game/art/tower-weapon-model.ts）。读不到 / 没有模型的武器给 null。
+   * 没实现时主循环先借大锤的模型（M1 的做法）。NullWorld 记一笔，默认给 null（测试可以塞解析好的 glb）。
+   */
+  loadWeaponMesh?(id: string): Promise<WeaponMeshData | null>
 }

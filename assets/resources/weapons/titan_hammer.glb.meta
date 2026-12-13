@@ -1,0 +1,163 @@
+{
+  "ver": "2.3.14",
+  "importer": "gltf",
+  "imported": true,
+  "uuid": "166e5c19-a9f5-4230-b595-f7303e0bd7ec",
+  "files": [],
+  "subMetas": {
+    "cbcd6": {
+      "importer": "gltf-mesh",
+      "uuid": "166e5c19-a9f5-4230-b595-f7303e0bd7ec@cbcd6",
+      "displayName": "",
+      "id": "cbcd6",
+      "name": "Body.mesh",
+      "userData": {
+        "gltfIndex": 0,
+        "triangleCount": 2412
+      },
+      "ver": "1.1.1",
+      "imported": true,
+      "files": [
+        ".bin",
+        ".json"
+      ],
+      "subMetas": {}
+    },
+    "91ccd": {
+      "importer": "gltf-mesh",
+      "uuid": "166e5c19-a9f5-4230-b595-f7303e0bd7ec@91ccd",
+      "displayName": "",
+      "id": "91ccd",
+      "name": "Body_Glow.mesh",
+      "userData": {
+        "gltfIndex": 1,
+        "triangleCount": 132
+      },
+      "ver": "1.1.1",
+      "imported": true,
+      "files": [
+        ".bin",
+        ".json"
+      ],
+      "subMetas": {}
+    },
+    "26c56": {
+      "importer": "gltf-material",
+      "uuid": "166e5c19-a9f5-4230-b595-f7303e0bd7ec@26c56",
+      "displayName": "",
+      "id": "26c56",
+      "name": "dark_steel.material",
+      "userData": {
+        "gltfIndex": 0
+      },
+      "ver": "1.0.14",
+      "imported": true,
+      "files": [
+        ".json"
+      ],
+      "subMetas": {}
+    },
+    "9dbcb": {
+      "importer": "gltf-material",
+      "uuid": "166e5c19-a9f5-4230-b595-f7303e0bd7ec@9dbcb",
+      "displayName": "",
+      "id": "9dbcb",
+      "name": "gold.material",
+      "userData": {
+        "gltfIndex": 1
+      },
+      "ver": "1.0.14",
+      "imported": true,
+      "files": [
+        ".json"
+      ],
+      "subMetas": {}
+    },
+    "4f2da": {
+      "importer": "gltf-material",
+      "uuid": "166e5c19-a9f5-4230-b595-f7303e0bd7ec@4f2da",
+      "displayName": "",
+      "id": "4f2da",
+      "name": "steel.material",
+      "userData": {
+        "gltfIndex": 2
+      },
+      "ver": "1.0.14",
+      "imported": true,
+      "files": [
+        ".json"
+      ],
+      "subMetas": {}
+    },
+    "49cd0": {
+      "importer": "gltf-material",
+      "uuid": "166e5c19-a9f5-4230-b595-f7303e0bd7ec@49cd0",
+      "displayName": "",
+      "id": "49cd0",
+      "name": "glow_gold.material",
+      "userData": {
+        "gltfIndex": 3
+      },
+      "ver": "1.0.14",
+      "imported": true,
+      "files": [
+        ".json"
+      ],
+      "subMetas": {}
+    },
+    "0ee90": {
+      "importer": "gltf-scene",
+      "uuid": "166e5c19-a9f5-4230-b595-f7303e0bd7ec@0ee90",
+      "displayName": "",
+      "id": "0ee90",
+      "name": "titan_hammer.prefab",
+      "userData": {
+        "gltfIndex": 0
+      },
+      "ver": "1.0.14",
+      "imported": true,
+      "files": [
+        ".json"
+      ],
+      "subMetas": {}
+    }
+  },
+  "userData": {
+    "imageMetas": [],
+    "lods": {
+      "enable": false,
+      "hasBuiltinLOD": false,
+      "options": [
+        {
+          "screenRatio": 0.25,
+          "faceCount": 1
+        },
+        {
+          "screenRatio": 0.125,
+          "faceCount": 0.25
+        },
+        {
+          "screenRatio": 0.01,
+          "faceCount": 0.1
+        }
+      ]
+    },
+    "assetFinder": {
+      "meshes": [
+        "166e5c19-a9f5-4230-b595-f7303e0bd7ec@cbcd6",
+        "166e5c19-a9f5-4230-b595-f7303e0bd7ec@91ccd"
+      ],
+      "skeletons": [],
+      "textures": [],
+      "materials": [
+        "166e5c19-a9f5-4230-b595-f7303e0bd7ec@26c56",
+        "166e5c19-a9f5-4230-b595-f7303e0bd7ec@9dbcb",
+        "166e5c19-a9f5-4230-b595-f7303e0bd7ec@4f2da",
+        "166e5c19-a9f5-4230-b595-f7303e0bd7ec@49cd0"
+      ],
+      "scenes": [
+        "166e5c19-a9f5-4230-b595-f7303e0bd7ec@0ee90"
+      ]
+    }
+  }
+}

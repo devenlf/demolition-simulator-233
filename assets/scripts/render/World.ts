@@ -27,6 +27,7 @@ import type { ModelNode, BuiltMesh } from '../game/art/meshkit'
 import type { FxInst } from '../game/art/fx-common'
 import type { MeshData } from '../game/geom'
 import type { LightWallGeom } from '../game/light-wall'
+import type { WeaponMeshData } from '../game/art/tower-weapon-model'
 import * as Synty from '../game/synty'
 import type { GameWorld, Handle, SyntyPlace } from '../world-api'
 import { urhoQuat } from './coords'
@@ -46,6 +47,7 @@ import { primGeo } from './prims'
 import { projectToScreen } from './proj'
 import { flattenModel } from './model-geo'
 import { SceneBuildStats } from './scene-build'
+import { loadWeaponMesh } from './weapon-mesh'
 
 /** 城市包二进制（synty/{bld,decor,proxy}/<名>.bin），Synty.load / loadDecor 同步查这张表 */
 const bins = new Map<string, Uint8Array>()
@@ -441,6 +443,11 @@ export class World implements GameWorld {
     const h: NodeHandle = { kind: 'builtmesh', node: n, group, owned }
     this.scene.adopt(h)
     return h
+  }
+
+  /** （爬塔 M2 加）爬塔武器模型的几何：读 Cocos 导入的 .glb（assets/resources/weapons），按槽给、已换回原版坐标（weapon-mesh.ts） */
+  loadWeaponMesh(id: string): Promise<WeaponMeshData | null> {
+    return loadWeaponMesh(id)
   }
 
   // ---------------------------------------------------------------- 特效

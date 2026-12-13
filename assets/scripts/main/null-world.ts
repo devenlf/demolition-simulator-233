@@ -9,6 +9,7 @@ import type { ModelNode, BuiltMesh } from '../game/art/meshkit'
 import type { FxInst } from '../game/art/fx-common'
 import type { MeshData } from '../game/geom'
 import type { LightWallGeom } from '../game/light-wall'
+import type { WeaponMeshData } from '../game/art/tower-weapon-model'
 
 export interface NullHandle {
   readonly __handle: true
@@ -38,7 +39,19 @@ export class NullWorld implements GameWorld {
   meshMs = 0
   private seq = 0
 
-  constructor(private opts: { buildMeshes?: boolean } = {}) {}
+  /** 每层 drawFx 最近一次的实例峰值（测试看特效上限） */
+  readonly fxPeak = new Map<string, number>()
+
+  /**
+   * opts.weaponMesh：爬塔武器模型几何（测试里用 tools/tests 解析好的 .glb 塞进来；不给 = 读不到，主循环借大锤的模型）
+   */
+  constructor(private opts: { buildMeshes?: boolean; weaponMesh?: (id: string) => WeaponMeshData | null } = {}) {}
+
+  /** （爬塔 M2）武器模型：记一笔，按 opts.weaponMesh 给 */
+  async loadWeaponMesh(id: string): Promise<WeaponMeshData | null> {
+    this.note('loadWeaponMesh')
+    return this.opts.weaponMesh ? this.opts.weaponMesh(id) : null
+  }
 
   private note(name: string) { this.calls[name] = (this.calls[name] || 0) + 1 }
   private handle(kind: string, info?: unknown): NullHandle {
@@ -156,6 +169,7 @@ export class NullWorld implements GameWorld {
     let n = 0
     for (const i of list) if (i.visible) n++
     this.fx.set(layer, n)
+    if (n > (this.fxPeak.get(layer) ?? 0)) this.fxPeak.set(layer, n)
   }
 
   sync(_dt: number): void {

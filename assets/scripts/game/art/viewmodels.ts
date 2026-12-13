@@ -55,8 +55,8 @@ export function palette() {
 }
 export type Palette = ReturnType<typeof palette>
 
-/** 在 mb 上雕刻一只紧握的劳保手套（pos 手心中心，rot 朝向，s 等比缩放） */
-function addGripHand(mb: Builder, P: Palette, pos: Vec3, rot: Quat | null, s?: number) {
+/** 在 mb 上雕刻一只紧握的劳保手套（pos 手心中心，rot 朝向，s 等比缩放；爬塔武器模型 tower-weapon-model.ts 也用） */
+export function addGripHand(mb: Builder, P: Palette, pos: Vec3, rot: Quat | null, s?: number) {
   s = s ?? 1.0
   const p = (x: number, y: number, z: number) => {
     const v = v3(x * s, y * s, z * s)
