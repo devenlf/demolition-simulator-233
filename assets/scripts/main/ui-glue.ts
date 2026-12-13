@@ -58,6 +58,8 @@ export class UiGlue {
   private shopRev = 0
   private boardSig = ''
   private homeCache: { sig: string; v: any } | null = null
+  /** 这次运行记过「要不要开始新手教程」弹出没有（原版 2bf27d7 Home askShownLogged_：每次启动只记一次） */
+  private askShownLogged = false
   private resultCache: { seq: number; v: any } | null = null
   private briefCache: { sig: string; v: any } | null = null
   private iapState = { busy: false, message: '', seq: 0 }
@@ -137,6 +139,10 @@ export class UiGlue {
       const sig = [Contract_sig(), State.totalStars(), State.tutorialDone, State.tutorialAsked, State.unlockAll, Records.version, JSON.stringify(g.ui.daily)].join('|')
       if (!this.homeCache || this.homeCache.sig !== sig) this.homeCache = { sig, v: V.homeView(g.ui.daily) }
       v.home = this.homeCache.v
+      if (homeOpen && v.home.askTutorial && !this.askShownLogged) {
+        this.askShownLogged = true
+        AdService.logEvent('tutorial_ask', { answer: 'shown' })
+      }
       const iap = this.opts.iap ? this.opts.iap() : null
       ;(v.home as any).iap = iap ? { priceText: iap.priceText, owned: iap.owned } : null
       if (iap && this.opts.logEvent) this.opts.logEvent('iap_entry_view', { source: 'home' }) // 每次运行只报一次（平台层去重）
@@ -234,7 +240,7 @@ export class UiGlue {
         if (mode === 'start') { go(g.requestStart(CONTRACT_ORDER[0])); return }
         if (id) go(g.requestStart(id))
       },
-      onHomeTraining: () => { click('training'); go(g.onHomeTraining()) },
+      onHomeTraining: () => { click('training'); go(g.onHomeTraining('home')) },
       onHomeBoard: () => { click('board'); g.openBoard() },
       onHomeCatalog: () => { click('shop'); g.openCatalog() },
       onHomeAchieve: () => { click('achieve'); g.openAchieve() },

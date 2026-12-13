@@ -107,6 +107,34 @@ import { load } from './_bundle.mjs'
   ])
   assert.ok(!JSON.stringify(q).includes('user-123'), '不上传账号')
 
+  // 原版 2bf27d7 新埋点（GameGrowth / TapDB 的 training_* / tutorial_ask / milestone）：run_id、中文进度 / 节点名不上报；
+  // 里程碑每台设备每节点一次（本机存储记着，换一次会话也不重报）
+  q.length = 0
+  A.logGameEvent('tutorial_ask', { answer: 'shown' })
+  A.logGameEvent('training_start', { run_id: 'att_12ab34cd56ef_1', entry: 'ask', run_no: 1, first_run: true, completed: 0 })
+  A.logGameEvent('milestone', { type: 'training', point: '第1站·走动和跳跃', key: 's1_move' })
+  A.logGameEvent('milestone', { type: 'training', point: '第1站·走动和跳跃', key: 's1_move' })
+  A.logGameEvent('training_target_restore', { run_id: 'att_x', step: 7, step_key: 'collapse', target: 'train_pavilion', remain_pct: 12, phase: 'enter', first_run: true })
+  A.logGameEvent('training_step_end', { run_id: 'att_x', step: 7, step_key: 'collapse', result: 'exit', dur_s: 33.4, run_s: 300, restores: 1, first_run: true, progress: '砸断一根柱子' })
+  A.logGameEvent('training_end', { run_id: 'att_x', result: 'exit', last_step: 7, last_key: 'collapse', run_s: 300.2, steps_done: 1, entry: 'ask' })
+  A.logGameEvent('training_end', { result: 'weird', last_step: 2, run_s: 5 })
+  A.logGameEvent('training_start', { entry: '<x>', run_no: 3, first_run: false })
+  A.logGameEvent('milestone', { type: 'new_user', point: '完成第1单', key: 'done_1' })
+  assert.deepEqual(ev(), [
+    'ui|tutorial_ask|shown', 'training|start|ask:first|1', 'funnel|training|s1_move', 'training|target_restore|7:train_pavilion:enter|12',
+    'training|step_end|7:collapse:exit|33', 'training|end|exit:7|300', 'training|end|other:2|5', 'training|start|other:again|3',
+    'funnel|new_user|done_1',
+  ])
+  const sent = JSON.stringify(q)
+  assert.ok(!sent.includes('att_') && !sent.includes('砸断') && !sent.includes('走动'), '不报 run_id / 中文进度 / 中文节点名')
+  assert.deepEqual(JSON.parse(store.get('chailou233.v1.analytics.milestones')), ['training:s1_move', 'new_user:done_1'], '报过的里程碑记在本机')
+  A.resetAnalyticsForTest()
+  A.startSession({ getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) })
+  q.length = 0
+  A.logGameEvent('milestone', { type: 'training', point: '第1站·走动和跳跃', key: 's1_move' })
+  A.logGameEvent('milestone', { type: 'training', point: '第2站·砸墙', key: 's2_smash' })
+  assert.deepEqual(ev(), ['funnel|training|s2_smash'], '下次启动：报过的里程碑不再报')
+
   assert.equal(A.timeBucket(30), '0-1m')
   assert.equal(A.timeBucket(60), '1-2m')
   assert.equal(A.timeBucket(3600 * 2), '60m+')

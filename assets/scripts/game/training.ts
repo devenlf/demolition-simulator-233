@@ -4,9 +4,20 @@
 // 这里管：15 站的步骤数据、完成判定、跳过补给、补贴、事件计数（note*）、任务卡上的字和「目标在哪、指哪个界面按钮」。
 // 界面（任务卡、黄框箭头、头顶标签）和场景（场地、黄圈）在集成层：每帧读 Training.card()。
 // 场地坐标照 Game/TrainYard.lua 第 19–31 行（世界米：x 沿街西负东正，z 朝北；玩家从 (0, -7.2) 出发）。
+// 靶子复原（原版 822cd97）：第 7 站门架、第 11/12 站岗亭、第 13 站水泥墩开局就摆在场上，前面几站的工具（尤其第 11 站领的火箭筒）
+//   可能提前把它拆掉。进站时靶子剩不到 95% 就用「工人砌墙」动画（Wall.startRebuild）从底往上重砌；站内还没做完
+//   靶子就快没了再砌一次（每站最多 3 次）。还在往下掉的碎块先等落完（最多 2.5 秒）。
+// 埋点（原版 2bf27d7：GameGrowth + TapDB 同名；233 版只报一次，走 AdService.logEvent → 百度统计，翻译见 Analytics.ts）：
+//   milestone training     逐站漏斗：进第 i 站记「第i站·标题」，收工记「训练完成」（上报端每台设备每节点只记一次）
+//   training_start         开始一轮：入口（ask 首页询问 / home 首页按钮 / restart 再练一遍）、第几轮、是不是第一次
+//   training_step_end      每站结束一次：done 完成 / skip 跳过 / exit 任务卡退出 / home 回首页 / switch 换单 /
+//                          restart 重练 / quit_app 杀进程（下次启动补报）；带这一站用时、重砌次数、没做完时的进度
+//   training_end           一轮结束：结果同上（done = 收工验收）、停在第几站、完成 / 跳过几站
+//   training_target_restore 靶子重砌：哪一站、哪个靶子、重砌前还剩多少
 import { AdService } from './ads'
 import { Contract } from './contract'
 import { Crates, CrateInst } from './crates'
+import { Growth } from './growth'
 import { formatNum, hooks, Vec3 } from './hooks'
 import { Run } from './run'
 import { State } from './state'
@@ -53,7 +64,16 @@ export interface TrainingCtx {
   walls(): { protected?: boolean; total: number; solid: number; vol?: number }[]
   /** 玩家现在的状态 */
   player(): { x: number; y: number; z: number; grounded: boolean; vehicle: boolean }
+  /** 靶子复原：按名字找场地上的墙（原版 822cd97） */
+  wall(name: string): TrainWall | null
+  /** 重砌这面墙（推开压在里面的碎渣和人，从底往上逐行砌）；正在砌返回 false */
+  restoreWall(name: string): boolean
+  /** 还在往下掉的塌落碎块数 */
+  collapsing(): number
 }
+
+/** 靶子复原要看的墙字段 */
+export interface TrainWall { name: string; total: number; solid: number; rebuildRow: number }
 
 /** 一站 */
 export interface TrainStep {
@@ -74,6 +94,12 @@ export interface TrainStep {
   ui?: () => string | null
   /** 跳过这一步时补上后面要用的东西 */
   skip?: () => void
+  /** 漏斗节点名（milestone training；和原版 docs/gamegrowth/report-pack.json 逐字一致，改标题别改它） */
+  point?: string
+  /** 这一站的靶子（墙名）：进站时剩不到 95% 就重砌 */
+  restore?: string
+  /** 站内兜底：还没做完、靶子快没了 → 再砌一次 */
+  refill?: (w: TrainWall) => boolean
 }
 
 interface TrainState {
@@ -94,10 +120,53 @@ interface TrainState {
   /** 一共补了多少钱 */
   subsidy: number
   skipped: number
+  // 埋点 / 靶子复原（原版 2bf27d7）
+  /** 这一轮的 ID（原版 = GameGrowth 的 level_attempt_id；233 版自己生成，只在本地关联，不上报） */
+  runId: string
+  /** 这一轮从哪进来的 */
+  entry: string
+  /** 下一轮的入口（集成层在开训练场前设） */
+  nextEntry: string | null
+  /** 这一轮开始时还没做完过训练 */
+  firstRun: boolean
+  /** 第几次进训练场（存档累计） */
+  runNo: number
+  /** 这一轮做了多久 */
+  runT: number
+  /** 做完几站 */
+  doneN: number
+  /** 这一轮重砌了几次靶子 */
+  restores: number
+  /** 这一站重砌了几次 */
+  stepRestores: number
+  /** 这一站已经报过 step_end */
+  stepEnded: boolean
+  /** 进站时要重砌的靶子（等塌落停下） */
+  pend: { name: string; wait: number } | null
+  /** 这一轮怎么结束的（exit / finish 先记上，stop 时报） */
+  endReason: string | null
+  /** 存档里「正在练」记录多久刷新一次 */
+  liveT: number
+  /** 每帧缓存的任务卡进度那行字（回首页时场地和本单资金会先被重置） */
+  lastProgress: string | null
 }
 
-const T: TrainState = { active: false, done: false, i: 0, t: 0, okT: -1, blast: false, c: {}, crates: {}, subsidy: 0, skipped: 0 }
+const T: TrainState = {
+  active: false, done: false, i: 0, t: 0, okT: -1, blast: false, c: {}, crates: {}, subsidy: 0, skipped: 0,
+  runId: '', entry: 'other', nextEntry: null, firstRun: true, runNo: 0, runT: 0, doneN: 0, restores: 0, stepRestores: 0,
+  stepEnded: false, pend: null, endReason: null, liveT: 0, lastProgress: null,
+}
 let ctx_: Partial<TrainingCtx> = {}
+
+export const MILESTONE_TYPE = 'training'
+export const MILESTONE_DONE = '训练完成'
+/** 靶子（墙名 → 提示里的叫法） */
+const TARGET_NAME: Record<string, string> = { train_pavilion: '门架', train_booth: '岗亭', train_pier: '水泥墩' }
+
+/** 埋点：原版 TapDB（AdService.LogEvent）+ GameGrowth 同名同字段；233 版只报一次（百度统计） */
+function track(name: string, p: Record<string, unknown>) {
+  AdService.logEvent(name, p)
+}
 
 const tick = (b: boolean) => (b ? '✓' : '○')
 const mobile = () => (ctx_.isMobile ? ctx_.isMobile() : false)
@@ -211,6 +280,8 @@ export const TRAIN_STEPS: TrainStep[] = [
       if (State.hasTool('sledge') && State.tool !== 'sledge' && ctx_.equip) ctx_.equip('sledge')
     },
     check: () => (T.c.fall || 0) >= 6,
+    restore: 'train_pavilion', // 第 2 站羊角锤就砸得动砖柱：门架可能早没了
+    refill: w => (T.c.fall || 0) < 6 && w.solid < w.total * 0.5,
     progress: () => ((T.c.fall || 0) > 0 ? '塌下来了！' : '砸断一根柱子'),
     target: () => ({ pos: v3(TRAIN_YARD.PAVILION.x - 1.25, 2.8, TRAIN_YARD.PAVILION.z), text: '砸断这根柱子' }),
   },
@@ -270,6 +341,8 @@ export const TRAIN_STEPS: TrainStep[] = [
       if (c && !opened(c)) c.tool = 'ad_rocket'
     },
     check: () => (T.c.trial || 0) >= 1,
+    restore: 'train_booth', // 第 9 站的电锤打得穿混凝土
+    refill: w => (T.c.trial || 0) < 1 && w.solid < w.total * 0.3,
     progress: () => {
       if (!opened(T.crates.gold)) return '砸开金色箱'
       if (!State.trialTool) return '在弹窗里领武器'
@@ -292,6 +365,8 @@ export const TRAIN_STEPS: TrainStep[] = [
       topUp(300) // 挖掘机每铲扣油费
     },
     check: () => (T.c.vcells || 0) >= 30,
+    restore: 'train_booth', // 第 11 站的火箭筒整单都能用，几发就把岗亭轰平
+    refill: w => (T.c.vcells || 0) < 30 && w.solid < w.total * 0.3,
     progress: () => {
       const p = ctx_.player ? ctx_.player() : null
       if (!p || !p.vehicle) return '先开上挖掘机'
@@ -313,6 +388,11 @@ export const TRAIN_STEPS: TrainStep[] = [
       topUp(60)
     },
     check: () => (T.c.blasts || 0) >= 1,
+    restore: 'train_pier', // 火箭筒打岗亭会溅到（墩子只隔 2 米），挖掘机也能开过去挖
+    refill: w => { // 已经贴了包就不动（不然炸药悬空）
+      const packs = ctx_.blastCount ? ctx_.blastCount() : 0
+      return (T.c.blasts || 0) < 1 && packs === 0 && w.solid < w.total * 0.5
+    },
     progress: () => {
       const n = ctx_.blastCount ? ctx_.blastCount() : 0
       if (n > 0) return `已贴 ${n} 包 · ${mobile() ? '点「引爆」' : '按 F 引爆'}`
@@ -336,6 +416,18 @@ export const TRAIN_STEPS: TrainStep[] = [
   },
 ]
 
+// 漏斗节点名（milestone training）：原版 docs/gamegrowth/report-pack.json 的 points 逐字一样；上报用英文标签 s<i>_<key>
+const POINTS: Record<string, string> = {
+  move: '第1站·走动和跳跃', smash: '第2站·砸墙', collect: '第3站·收碎渣', sell: '第4站·卖钱',
+  buy: '第5站·买工具', upgrade: '第6站·升级', collapse: '第7站·楼塌了', unstuck: '第8站·脱困',
+  upkeep: '第9站·耗材', crates: '第10站·开箱', gold: '第11站·金色军火箱', vehicle: '第12站·重型机械',
+  blast: '第13站·炸药', special: '第14站·特殊验收', settle: '第15站·收工验收',
+}
+for (const s of TRAIN_STEPS) {
+  if (!POINTS[s.key]) throw new Error('漏斗节点名缺了：' + s.key)
+  s.point = POINTS[s.key]
+}
+
 /** 任务卡上要画的东西（集成层每帧读） */
 export interface TrainCard {
   /** 「新手训练 i/15」 */
@@ -357,30 +449,135 @@ export interface TrainCard {
   ui: string | null
 }
 
+const round = (n: number) => Math.floor(n + 0.5)
+
+/** 存档里的「正在练」记录：训练场不存中途存档，杀进程后下次启动靠它补报 quit_app（Training.reportStale）。force = 马上写存档（进站时），否则只标脏 */
+function saveLive(force: boolean) {
+  const s = TRAIN_STEPS[T.i - 1]
+  State.trainingLive = {
+    run: T.runId, step: T.i, key: s ? s.key : '', stepT: round(T.t), runT: round(T.runT),
+    entry: T.entry, first: T.firstRun, runNo: T.runNo, doneN: T.doneN, skipped: T.skipped,
+    restores: T.restores, stepRestores: T.stepRestores, subsidy: T.subsidy,
+  }
+  State.dirty = true
+  if (force) State.save()
+}
+
+/** 这一站结束（每轮每站只报一次）：done 完成 / skip 跳过 / exit / home / switch / restart */
+function stepEnd(result: string) {
+  const s = TRAIN_STEPS[T.i - 1]
+  if (!s || T.stepEnded) return
+  T.stepEnded = true
+  const p: Record<string, unknown> = {
+    run_id: T.runId, step: T.i, step_key: s.key, result,
+    dur_s: round(T.t), run_s: round(T.runT), restores: T.stepRestores, first_run: T.firstRun,
+  }
+  // 没做完就走了：带上任务卡上那行进度（卡在哪一小步）。用每帧缓存的那行字——回首页时场地和本单资金会先被重置
+  if (result !== 'done') {
+    let txt = T.lastProgress
+    if (txt === null && s.progress) {
+      try { txt = s.progress() } catch { txt = null }
+    }
+    if (typeof txt === 'string' && txt !== '') p.progress = txt
+  }
+  track('training_step_end', p)
+}
+
+/** 这一轮结束：先报当前这一站，再报整轮，清掉存档里的「正在练」 */
+function runEnd(result: string) {
+  stepEnd(result)
+  const s = TRAIN_STEPS[T.i - 1]
+  track('training_end', {
+    run_id: T.runId, result, last_step: T.i, last_key: s ? s.key : '',
+    run_s: round(T.runT), steps_done: T.doneN, steps_skipped: T.skipped, restores: T.restores,
+    subsidy: T.subsidy, entry: T.entry, first_run: T.firstRun, run_no: T.runNo,
+  })
+  State.trainingLive = null
+  State.dirty = true
+  State.save()
+}
+
 function enter(i: number) {
   T.i = i
   T.t = 0.0
   T.okT = -1.0
   T.c = {}
+  T.stepRestores = 0
+  T.stepEnded = false
+  T.pend = null
+  T.lastProgress = null
   const s = TRAIN_STEPS[i - 1]
   if (s && s.setup) s.setup()
-  AdService.logEvent('training_step', { step: i, key: s ? s.key : '' })
+  AdService.logEvent('training_step', { step: i, key: s ? s.key : '' }) // 旧事件，保留
+  if (s) {
+    Growth.milestoneOf(MILESTONE_TYPE, s.point!, `s${i}_${s.key}`)
+    if (s.restore) T.pend = { name: s.restore, wait: 0.0 }
+  }
+  saveLive(true)
 }
 
 /** 进下一步（做完 / 跳过） */
-function advance() {
+function advance(result: 'done' | 'skip') {
   if (T.i >= TRAIN_STEPS.length) return
+  if (result === 'done') T.doneN += 1
+  stepEnd(result)
   hooks.sfx('coin_ding', { gain: 0.6 })
   enter(T.i + 1)
+}
+
+// ---------------------------------------------------------------------------- 靶子复原（原版 822cd97）
+/** 重砌一次（集成层的 restoreWall：推开压在里面的碎渣和人，Wall.startRebuild 从底往上逐行砌）；phase：enter 进站 / refill 站内兜底 */
+function restoreTarget(s: TrainStep, w: TrainWall, phase: 'enter' | 'refill'): boolean {
+  if (T.stepRestores >= 3) return false
+  const remain = w.total > 0 ? Math.floor((w.solid * 100) / w.total + 0.5) : 0
+  if (!(ctx_.restoreWall && ctx_.restoreWall(w.name))) return false
+  T.stepRestores += 1
+  T.restores += 1
+  hooks.toast((TARGET_NAME[w.name] || '靶子') + '补好了', 'gold', 1.8)
+  track('training_target_restore', {
+    run_id: T.runId, step: T.i, step_key: s.key, target: w.name, remain_pct: remain, phase, first_run: T.firstRun,
+  })
+  return true
+}
+
+/** 每帧：进站时靶子剩不到 95% → 等塌落停下（最多 2.5 秒）再砌；站内还没做完、靶子快没了 → 再砌 */
+function updateRestore(s: TrainStep, dt: number) {
+  if (!s.restore) return
+  const w = ctx_.wall ? ctx_.wall(s.restore) : null
+  if (!w || w.total <= 0 || w.rebuildRow >= 0) return // 正在砌：等它砌完
+  const falling = ctx_.collapsing ? ctx_.collapsing() : 0
+  if (T.pend) {
+    T.pend.wait += dt
+    if (w.solid >= w.total * 0.95) {
+      T.pend = null
+    } else if (falling === 0 || T.pend.wait >= 2.5) {
+      T.pend = null
+      restoreTarget(s, w, 'enter')
+    }
+    return
+  }
+  if (T.okT < 0 && falling === 0 && s.refill && s.refill(w)) restoreTarget(s, w, 'refill')
 }
 
 export const Training = {
   STEPS: TRAIN_STEPS,
   state: T,
+  MILESTONE_TYPE,
+  MILESTONE_DONE,
+
+  /** 看板漏斗的全部节点（按顺序；测试拿来和原版对） */
+  funnelPoints(): string[] {
+    return [...TRAIN_STEPS.map(s => s.point!), MILESTONE_DONE]
+  },
 
   /** 接上集成层的动作 */
   init(ctx: Partial<TrainingCtx>) {
     ctx_ = ctx || {}
+  },
+
+  /** 集成层在开训练场前设：这一轮从哪进来的（ask 首页询问「开始新手教程」/ home 首页按钮 / restart 验收单「再练一遍」） */
+  setEntry(entry: string | null) {
+    T.nextEntry = entry
   },
 
   /** 开始训练（场地已经装好、合同已经开工） */
@@ -391,17 +588,56 @@ export const Training = {
     T.crates = {}
     T.subsidy = 0
     T.skipped = 0
+    T.doneN = 0
+    T.restores = 0
+    T.runT = 0.0
+    T.liveT = 0.0
+    T.endReason = null
+    T.entry = T.nextEntry || 'other'
+    T.nextEntry = null
+    T.firstRun = !State.tutorialDone
+    State.trainingRuns = (Number(State.trainingRuns) || 0) + 1
+    T.runNo = State.trainingRuns
+    T.runId = Growth.newAttemptId()
     AdService.freeMode = true
+    track('training_start', { run_id: T.runId, entry: T.entry, run_no: T.runNo, first_run: T.firstRun, completed: State.completedCount() })
     enter(1)
-    AdService.logEvent('training_start', {})
   },
 
-  /** 收起训练（离开训练场：换单、回首页背景、退出） */
-  stop() {
+  /** 收起训练（离开训练场：换单、回首页背景、退出、收工）。reason：home 回首页 / switch 换去别的单 / restart 重练（exit、finish 先记了就按它们的） */
+  stop(reason?: string) {
     if (!T.active) return
+    runEnd(T.endReason || reason || 'home')
     T.active = false
     T.blast = false
+    T.pend = null
     AdService.freeMode = false
+  },
+
+  /**
+   * 启动时（读完存档之后）：上次练到一半就杀进程 / 被系统回收了 → 补报那一站和那一轮 quit_app ≈ Training.ReportStale。
+   * （原版另给 GameGrowth 补那次训练的 level_end quit；233 版没有 level_end，不补）
+   */
+  reportStale(): boolean {
+    const L = State.trainingLive as Record<string, any> | null
+    if (!L || typeof L !== 'object') return false
+    State.trainingLive = null
+    State.dirty = true
+    const num = (v: unknown) => Math.floor(Number(v) || 0)
+    const runId = String(L.run ?? '')
+    const step = num(L.step)
+    const key = String(L.key ?? '')
+    const first = L.first === true
+    const runS = num(L.runT)
+    track('training_step_end', {
+      run_id: runId, step, step_key: key, result: 'quit_app', dur_s: num(L.stepT), run_s: runS, restores: num(L.stepRestores), first_run: first,
+    })
+    track('training_end', {
+      run_id: runId, result: 'quit_app', last_step: step, last_key: key, run_s: runS, steps_done: num(L.doneN), steps_skipped: num(L.skipped),
+      restores: num(L.restores), subsidy: num(L.subsidy), entry: String(L.entry ?? 'other'), first_run: first, run_no: num(L.runNo),
+    })
+    State.save()
+    return true
   },
 
   isActive(): boolean {
@@ -435,8 +671,8 @@ export const Training = {
     const s = TRAIN_STEPS[T.i - 1]
     if (s && s.skip) s.skip()
     T.skipped += 1
-    AdService.logEvent('training_skip', { step: T.i, key: s ? s.key : '' })
-    advance()
+    AdService.logEvent('training_skip', { step: T.i, key: s ? s.key : '' }) // 旧事件，保留
+    advance('skip')
   },
 
   /** 讲解步的「明白了」 */
@@ -448,7 +684,8 @@ export const Training = {
   /** 退出训练（回首页，不算完成） */
   exit() {
     if (!T.active) return
-    AdService.logEvent('training_exit', { step: T.i })
+    AdService.logEvent('training_exit', { step: T.i }) // 旧事件，保留
+    T.endReason = 'exit'
     if (ctx_.exit) ctx_.exit()
     else Training.stop()
   },
@@ -458,7 +695,10 @@ export const Training = {
     T.done = true
     State.tutorialDone = true
     State.dirty = true
-    AdService.logEvent('training_done', { skipped: T.skipped, subsidy: T.subsidy })
+    T.doneN += 1 // 第 15 站收工算做完
+    AdService.logEvent('training_done', { skipped: T.skipped, subsidy: T.subsidy }) // 旧事件，保留
+    Growth.milestoneOf(MILESTONE_TYPE, MILESTONE_DONE, 'done')
+    T.endReason = 'done'
     Training.stop()
   },
 
@@ -519,8 +759,16 @@ export const Training = {
   update(dt: number) {
     if (!T.active) return
     T.t += dt
+    T.runT += dt
     const s = TRAIN_STEPS[T.i - 1]
     if (!s) return
+    // 存档里的「正在练」每 5 秒刷新一次用时（杀进程补报用；只标脏，State.tick 去写）
+    T.liveT += dt
+    if (T.liveT >= 5.0) {
+      T.liveT = 0.0
+      saveLive(false)
+    }
+    updateRestore(s, dt)
     // 第 1 站：走到黄圈、跳一下
     if (s.key === 'move' && ctx_.player) {
       const p = ctx_.player()
@@ -541,11 +789,13 @@ export const Training = {
     // 完成判定（停 0.8 秒显示「完成」）
     if (T.okT >= 0) {
       T.okT += dt
-      if (T.okT >= 0.8) advance()
+      if (T.okT >= 0.8) advance('done')
     } else if (s.check() && T.i < TRAIN_STEPS.length) {
       T.okT = 0.0
       hooks.sfx('pickup_pop', { gain: 0.8 })
     }
+    // 任务卡那行进度（原版在这里每帧刷新、顺手缓存给 step_end；刚进下一站的这一帧缓存的还是上一站的字，同原版）
+    T.lastProgress = s.progress ? s.progress() : ''
   },
 
   /** 任务卡现在该画什么（没在训练返回 null） */
@@ -570,6 +820,8 @@ export const Training = {
   /** 测试用：回到初始状态 */
   _resetForTest() {
     T.active = false; T.done = false; T.i = 0; T.t = 0; T.okT = -1; T.blast = false; T.c = {}; T.crates = {}; T.subsidy = 0; T.skipped = 0
+    T.runId = ''; T.entry = 'other'; T.nextEntry = null; T.firstRun = true; T.runNo = 0; T.runT = 0; T.doneN = 0; T.restores = 0
+    T.stepRestores = 0; T.stepEnded = false; T.pend = null; T.endReason = null; T.liveT = 0; T.lastProgress = null
     ctx_ = {}
   },
 }

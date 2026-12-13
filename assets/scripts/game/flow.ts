@@ -9,6 +9,7 @@ import { AdOffers, AdService } from './ads'
 import { Buffs } from './buffs'
 import { Contract, ContractMeasure, ContractResult, ContractWall } from './contract'
 import { Crates } from './crates'
+import { Growth } from './growth'
 import { formatNum, formatTime, hooks, Vec3 } from './hooks'
 import { Records, setStateView } from './records'
 import { Resume } from './resume'
@@ -56,7 +57,7 @@ export const Flow = {
   prepareContract(id: string, resuming = false): { training: boolean; propCash: boolean; incomeMul: number } {
     const def = CONTRACTS[id]
     const training = def.special === 'training'
-    Training.stop()
+    Training.stop(training ? 'restart' : 'switch') // 换单 / 重练：先收起训练场的任务卡（重练时后面再开）；埋点 step_end / training_end 的结果
     if (!resuming) Resume.clear()
     AdOffers.resetContract()
     if (Contract.working()) Contract.abandon()
@@ -83,6 +84,7 @@ export const Flow = {
   /** 盖章开工 ≈ main.beginContract：开工备用金（+ 开工补给）、金色箱保底落账、今日首单补给；返回提示用的数 */
   beginContract(): { budget: number; daily: number; supplyAd: boolean; text: string } {
     Contract.begin()
+    if (Contract.def && Contract.def.special !== 'training') Growth.milestone('开工第1单') // 新手漏斗（原版 2bf27d7；上报端去重）
     Run.begin()
     Crates.onBegin()
     const daily = AdOffers.onContractBegin()
@@ -151,6 +153,7 @@ export const Flow = {
       if (def.special === 'precision' && r.protectedDamage === 0) State.stats.cleanPrecision = (State.stats.cleanPrecision || 0) + 1
     }
     AdService.logEvent('settle', { contract: def.id, stars: r.stars, timeUsed: Math.floor(r.timeUsed + 0.5), replay: r.replay === true })
+    if (r.met) Growth.onCompleted(State.completedCount()) // 新手漏斗「完成第 N 单」（原版 2bf27d7）
     Flow.reclaimTrial()
     Crates.endContract() // 没开的箱子、地上的气泡、待领武器作废
     Buffs.clear() // 限时道具结算清空
@@ -206,7 +209,7 @@ export const Flow = {
     Flow.reclaimTrial()
     Buffs.clear()
     Run.reset(CONTRACTS[bg])
-    Training.stop()
+    Training.stop('home')
     Contract.abandon()
     return bg
   },

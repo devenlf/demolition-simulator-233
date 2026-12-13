@@ -30,6 +30,7 @@ import { Achieve } from '../game/achieve'
 import { AdOffers, AdService } from '../game/ads'
 import { Crates, CrateInst, CrateBubble, CrateWall, SpotGrid, OfferInfo, BoostInfo, PendingEntry } from '../game/crates'
 import { Training } from '../game/training'
+import { Growth } from '../game/growth'
 import { Records, TITLE_BY_ID } from '../game/records'
 import { Resume, applyWall, encodeIndices, decodeIndices, restoreRules } from '../game/resume'
 import { Flow } from '../game/flow' // 必须 import：加载时接上成绩读 State 和加时沙漏
@@ -545,6 +546,18 @@ export class MainGame {
       exit: () => this.exitTraining(),
       walls: () => this.walls,
       player: () => ({ x: this.player.x, y: this.player.y, z: this.player.z, grounded: this.player.grounded, vehicle: this.player.vehicle }),
+      // 靶子复原（原版 822cd97）：按名字找场地上的墙；重砌（推开压在里面的碎渣和人，从底往上逐行砌，每帧驱动在主循环的砌墙循环里）
+      wall: name => this.walls.find(w => w.name === name) || null,
+      restoreWall: name => {
+        const w = this.walls.find(x => x.name === name)
+        if (!w || w.rebuildRow >= 0) return false
+        this.pendingSettle.delete(w)
+        Debris.clearInside(w)
+        if (this.player.insideWall(w)) this.player.pushOutOf(w)
+        w.startRebuild()
+        return true
+      },
+      collapsing: () => Collapse.count(),
     })
     // 弹窗：关掉时要做的事、✕ 返回来处
     this.popups.onClosed = {
@@ -564,6 +577,8 @@ export class MainGame {
 
   /** 开局：有中途存档就把那一单装好（首页上「继续施工」）；否则背景放进度所在的场地 ≈ Start() 末尾 */
   async boot(): Promise<void> {
+    // 上次新手训练练到一半就杀进程了：补报那一站 / 那一轮 quit_app（训练场不存中途存档；原版 2bf27d7 Training.ReportStale）
+    try { Training.reportStale() } catch (e) { console.warn('[Training] 补报出错：', e) }
     const [data] = Resume.read()
     if (data && CONTRACTS[data.contract]) {
       await this.ensureContractAssets(data.contract)
@@ -573,6 +588,7 @@ export class MainGame {
       this.loadHomeBackdrop()
     }
     this.openHome()
+    Growth.milestone('进入首页') // 新手漏斗第一个节点（原版 2bf27d7 Start 末尾；上报端每台设备只记一次）
   }
 
   // ------------------------------------------------------------------ 按栋激活的引擎操作
@@ -1852,6 +1868,7 @@ export class MainGame {
   /** 「再承包一次」≈ restartContract */
   async restartContract() {
     const id = Contract.def ? Contract.def.id : 'shack'
+    if (id === 'training') Training.setEntry('restart') // 验收单「再练一遍」（埋点入口）
     await this.requestStart(id)
   }
 
@@ -1945,7 +1962,8 @@ export class MainGame {
   }
 
   /** 首页「新手教程」：进训练场。正在练 → 接着练；正在干别的单 → 再点一次才放弃它 ≈ Home onTraining */
-  async onHomeTraining() {
+  /** entry：home 首页小按钮 / ask 第一次进首页的询问弹窗（埋点 training_start.entry） */
+  async onHomeTraining(entry = 'home') {
     if (Contract.working() && Contract.def) {
       if (Contract.def.special === 'training') {
         this.popups.close('home')
@@ -1959,6 +1977,7 @@ export class MainGame {
       }
     }
     this.trainPendingT = 0
+    Training.setEntry(entry || 'home')
     await this.requestStart('training')
   }
 
@@ -1971,7 +1990,8 @@ export class MainGame {
     State.dirty = true
     State.save()
     this.event('home_click', { button: yes ? 'tutorial_ask_yes' : 'tutorial_ask_no' })
-    if (yes) await this.onHomeTraining()
+    this.event('tutorial_ask', { answer: yes ? 'yes' : 'no' }) // 原版 2bf27d7 Home.trackAsk
+    if (yes) await this.onHomeTraining('ask')
   }
 
   // ================================================================== 弹窗（≈ Hud.ShowBrief / ShowResult / ShowOvertime、Board / Home / Pause / Shop / Settings …）

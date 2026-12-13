@@ -1,6 +1,8 @@
 // 新手训练场：
-//   对拍原版 Training.lua 的 15 站数据（键、标题、电脑 / 手机说明、讲解步按钮）、场地坐标（TrainYard.lua），
+//   对拍原版 Training.lua 的 15 站数据（键、标题、电脑 / 手机说明、讲解步按钮、靶子、漏斗节点名）、场地坐标（TrainYard.lua），
 //   以及同一组计数下每站的完成判定、进度文字、场景目标；
+//   靶子复原 + 逐站埋点（原版 822cd97 / 2bf27d7）：同一串操作（拆靶子、塌落、跳站、站内打烂、贴炸药、退出）下
+//   重砌了哪面墙、提示、事件（training_start / step_end / end / target_restore、旧事件）、里程碑、「正在练」存档和原版逐条一致；
 //   流程（TS）：开始 → 免费广告 → 逐站完成（停 0.8 秒进下一站）→ 跳过补工具 → 训练场补贴 → 炸药第 13 站起 → 最后一站才能收工 → 收工记已完成。
 import assert from 'node:assert/strict'
 import { load } from './_bundle.mjs'
@@ -10,7 +12,7 @@ import { toLua, close } from './_lua.mjs'
 const M = await load(['assets/scripts/game/training', 'assets/scripts/game/flow', 'assets/scripts/game/state', 'assets/scripts/game/run',
   'assets/scripts/game/contract', 'assets/scripts/game/ads', 'assets/scripts/game/crates', 'assets/scripts/game/hooks', 'assets/scripts/game/upkeep',
   'assets/scripts/game/config-fn'])
-const { Training, TRAIN_STEPS, TRAIN_YARD, Flow, State, Run, Contract, AdService, Crates, Upkeep, CONTRACTS } = M
+const { Training, TRAIN_STEPS, TRAIN_YARD, Flow, State, Run, Contract, AdService, Crates, Upkeep, CONTRACTS, setHooks } = M
 
 // ---------------------------------------------------------------- 原版的数据和判定
 const scenarios = [
@@ -45,7 +47,8 @@ local S = require('Game.State'); local K = require('Game.Contract'); local U = r
 R.Reset(C.Contracts.training)
 T.state.ctx.grinderPos = function() return Vector3(-9, 3, -4.6) end   -- 粉碎机站的目标：料斗那一截（原版 bf6a7dc）
 local steps = {}
-for i, s in ipairs(T.STEPS) do steps[i] = { key = s.key, title = s.title, pc = s.pc, mobile = s.mobile, button = s.button, skip = s.skip ~= nil, setup = s.setup ~= nil } end
+for i, s in ipairs(T.STEPS) do steps[i] = { key = s.key, title = s.title, pc = s.pc, mobile = s.mobile, button = s.button, skip = s.skip ~= nil, setup = s.setup ~= nil,
+  point = s.point, restore = s.restore or false, refill = s.refill ~= nil } end
 local res = {}
 for j, sc in ipairs(${toLua(scenarios)}) do
   local row = {}
@@ -65,11 +68,12 @@ for j, sc in ipairs(${toLua(scenarios)}) do
   end
   res[j] = row
 end
-print(json({ steps = steps, yard = { MOVE_MARK = TY.MOVE_MARK, WALL = TY.WALL, PAVILION = TY.PAVILION, CRATES = TY.CRATES, BOOTH = TY.BOOTH,
+print(json({ funnel = T.FunnelPoints(), steps = steps, yard = { MOVE_MARK = TY.MOVE_MARK, WALL = TY.WALL, PAVILION = TY.PAVILION, CRATES = TY.CRATES, BOOTH = TY.BOOTH,
   PIER = TY.PIER, KEEP = TY.KEEP }, res = res }))`)
 
-close(TRAIN_STEPS.map(s => ({ key: s.key, title: s.title, pc: s.pc, mobile: s.mobile, button: s.button, skip: !!s.skip, setup: !!s.setup })),
-  luaData.steps, 'steps')
+close(TRAIN_STEPS.map(s => ({ key: s.key, title: s.title, pc: s.pc, mobile: s.mobile, button: s.button, skip: !!s.skip, setup: !!s.setup,
+  point: s.point, restore: s.restore || false, refill: !!s.refill })), luaData.steps, 'steps')
+close(Training.funnelPoints(), luaData.funnel, '漏斗节点')
 close(TRAIN_YARD, luaData.yard, 'TrainYard')
 
 Training._resetForTest()
@@ -90,6 +94,173 @@ scenarios.forEach((sc, j) => {
     close(row, luaData.res[j][i], `场景 #${j} 第 ${i + 1} 站 ${s.key}`)
   })
 })
+
+// ---------------------------------------------------------------- 靶子复原 + 逐站埋点（同一串操作，对拍原版）
+const ops = [
+  ['entry', 'ask'], ['start'], ['upd', 0.5, 2], ['goto', 6],
+  // 第 7 站：门架提前拆到只剩 10%、还有碎块在掉 → 等塌落停下再砌；砌好后站内打烂（< 50%）→ 补砌，最多 3 次
+  ['set', 'train_pavilion', 'solid', 10], ['coll', 2], ['skip'], ['upd', 0.5, 3], ['coll', 0], ['upd', 0.1, 1], ['snap'], ['upd', 0.1, 2], ['done', 'train_pavilion'],
+  ['upd', 0.1, 1], ['set', 'train_pavilion', 'solid', 40], ['upd', 0.1, 1], ['done', 'train_pavilion'], ['set', 'train_pavilion', 'solid', 30], ['upd', 0.1, 1],
+  ['done', 'train_pavilion'], ['set', 'train_pavilion', 'solid', 30], ['upd', 0.1, 2], ['snap'],
+  ['c', 'fall', 8], ['upd', 0.5, 3], ['snap'],
+  // 第 11 站：岗亭剩 75%、碎块一直在掉 → 最多等 2.5 秒就砌
+  ['goto', 10], ['set', 'train_booth', 'solid', 150], ['coll', 5], ['skip'], ['upd', 1.0, 3], ['snap'], ['done', 'train_booth'], ['coll', 0],
+  // 第 12 站：岗亭完好不砌；挖掘机还没挖够、岗亭被打得只剩不到三成 → 补砌；挖够了就不管
+  ['skip'], ['upd', 0.1, 1], ['snap'], ['set', 'train_booth', 'solid', 50], ['upd', 0.1, 1], ['done', 'train_booth'], ['c', 'vcells', 40],
+  ['set', 'train_booth', 'solid', 10], ['upd', 0.1, 1], ['upd', 0.5, 2], ['snap'],
+  // 第 13 站：墩子好的；贴了包以后打掉一半多不补，没包了才补
+  ['upd', 0.1, 1], ['set', 'train_pier', 'solid', 20], ['blast', 1], ['upd', 0.1, 2], ['snap'], ['blast', 0], ['upd', 0.1, 1], ['snap'],
+  ['upd', 2.0, 3], ['exit'], ['snap'],
+]
+const wallsInit = { train_pavilion: 100, train_booth: 200, train_pier: 50 }
+const luaRestore = runLua(`
+local W = {}
+W.__index = W
+function W.new(o) return setmetatable({ text = (type(o) == 'table' and o.text) or '', vis = true }, W) end
+function W:SetVisible(v) self.vis = v end
+function W:IsVisible() return self.vis end
+function W:SetText(t) self.text = t end
+function W:GetText() return self.text end
+function W:SetStyle() end
+function W:GetAbsoluteLayout() return { x = 0, y = 0, w = 0, h = 0 } end
+function W:FindById() return nil end
+local any = setmetatable({}, { __index = function(t) return t end, __call = function(t) return t end, __newindex = function() end })
+package.loaded['urhox-libs/UI'] = setmetatable({ GetRoot = function() return W.new() end }, { __index = function() return W.new end })
+package.loaded['Game.Theme'] = { C = any, FS = any, Button = W.new }
+package.loaded['Game.Buildings'] = any
+package.loaded['Game.Mat'] = any
+package.loaded['Game.Sfx'] = any
+package.loaded['Game.Player'] = { x = 0, y = 0, z = -7.2, grounded = true, vehicle = false }
+local out = { log = {}, snaps = {} }
+local function rec(x) out.log[#out.log + 1] = x end
+package.loaded['Game.Hud'] = setmetatable({ Format = function(n) return tostring(math.floor(n + 0.5)) end,
+  Toast = function(text) rec({ 'toast', text }) end, IsModalOpen = function() return false end }, { __index = function() return function() return nil end end })
+package.loaded['Game.Crates'] = { Opened = function() return {} end, Bubbles = function() return {} end, pickCount = 0,
+  TYPES = { wood = { label = '木箱' }, toolbox = { label = '铁皮工具箱' }, safe = { label = '保险柜' } }, SpawnAt = function() return nil end }
+local AdService = require('Game.AdService')
+local Growth = require('Game.Growth')
+local S = require('Game.State'); local R = require('Game.Run'); local C = require('Game.Config')
+S.Save = function() end
+AdService.LogEvent = function(name, p)
+  local q = {}
+  for k, v in pairs(p or {}) do if k ~= 'run_id' then q[k] = v end end
+  rec({ 'ev', name, q })
+end
+Growth.MilestoneOf = function(t, point) rec({ 'milestone', t, point }) end
+local T = require('Game.Training')
+T.Build()
+R.Reset(C.Contracts.training)
+S.tutorialDone = false
+local walls = {}
+for name, total in pairs(${toLua(wallsInit)}) do walls[name] = { name = name, total = total, solid = total, rebuildRow = -1 } end
+local falling, packs = 0, 0
+T.Init({
+  equip = function() end, grant = function(id) S.owned[id] = true end, resetUnstuck = function() end, unstuckCount = function() return 0 end,
+  grinderPos = function() return nil end, blastCount = function() return packs end, exit = function() T.Stop('home') end,
+  wall = function(n) return walls[n] end,
+  restoreWall = function(n)
+    local w = walls[n]
+    if not w or w.rebuildRow >= 0 then return false end
+    rec({ 'restore', n })
+    w.rebuildRow = 0
+    return true
+  end,
+  collapsing = function() return falling end,
+})
+for _, op in ipairs(${toLua(ops)}) do
+  local k = op[1]
+  if k == 'entry' then T.SetEntry(op[2])
+  elseif k == 'start' then T.Start()
+  elseif k == 'goto' then T.Goto(op[2])
+  elseif k == 'skip' then T.Skip()
+  elseif k == 'exit' then T.Exit()
+  elseif k == 'set' then walls[op[2]][op[3]] = op[4]
+  elseif k == 'done' then walls[op[2]].rebuildRow = -1; walls[op[2]].solid = walls[op[2]].total
+  elseif k == 'coll' then falling = op[2]
+  elseif k == 'blast' then packs = op[2]
+  elseif k == 'c' then T.state.c[op[2]] = op[3]
+  elseif k == 'upd' then for _ = 1, op[3] do T.Update(op[2]) end
+  elseif k == 'snap' then
+    local st = T.state
+    local L = S.trainingLive
+    out.snaps[#out.snaps + 1] = { step = st.i, stepRestores = st.stepRestores, restores = st.restores, pend = st.pend ~= nil, doneN = st.doneN,
+      skipped = st.skipped, active = st.active, runNo = st.runNo, entry = st.entry, live = L and { L.step, L.key, L.stepRestores, L.restores, L.doneN } or false }
+  end
+end
+print(json(out))`)
+{
+  Training._resetForTest()
+  Run.reset(CONTRACTS.training)
+  State.tutorialDone = false
+  State.trainingRuns = 0
+  State.trainingLive = null
+  const log = [], snaps = []
+  const prev = setHooks({
+    toast: text => log.push(['toast', text]),
+    logEvent: (name, p) => {
+      if (name === 'milestone') { log.push(['milestone', p.type, p.point]); return }
+      const q = { ...p }
+      delete q.run_id
+      log.push(['ev', name, q])
+    },
+  })
+  const walls = {}
+  for (const [name, total] of Object.entries(wallsInit)) walls[name] = { name, total, solid: total, rebuildRow: -1 }
+  let falling = 0, packs = 0
+  Training.init({
+    isMobile: () => false, equip: () => {}, grant: id => { State.owned[id] = true }, resetUnstuck: () => {}, unstuckCount: () => 0,
+    grinderPos: () => null, blastCount: () => packs, exit: () => Training.stop('home'), walls: () => [],
+    player: () => ({ x: 0, y: 0, z: -7.2, grounded: true, vehicle: false }),
+    wall: n => walls[n] || null,
+    restoreWall: n => {
+      const w = walls[n]
+      if (!w || w.rebuildRow >= 0) return false
+      log.push(['restore', n])
+      w.rebuildRow = 0
+      return true
+    },
+    collapsing: () => falling,
+  })
+  for (const op of ops) {
+    const [k, a, b, c] = op
+    if (k === 'entry') Training.setEntry(a)
+    else if (k === 'start') Training.start()
+    else if (k === 'goto') Training.goto(a)
+    else if (k === 'skip') Training.skip()
+    else if (k === 'exit') Training.exit()
+    else if (k === 'set') walls[a][b] = c
+    else if (k === 'done') { walls[a].rebuildRow = -1; walls[a].solid = walls[a].total }
+    else if (k === 'coll') falling = a
+    else if (k === 'blast') packs = a
+    else if (k === 'c') Training.state.c[a] = b
+    else if (k === 'upd') for (let i = 0; i < b; i++) Training.update(a)
+    else if (k === 'snap') {
+      const st = Training.state, L = State.trainingLive
+      snaps.push({ step: st.i, stepRestores: st.stepRestores, restores: st.restores, pend: st.pend !== null, doneN: st.doneN,
+        skipped: st.skipped, active: st.active, runNo: st.runNo, entry: st.entry, live: L ? [L.step, L.key, L.stepRestores, L.restores, L.doneN] : false })
+    }
+  }
+  setHooks(prev)
+  // 233 版旧事件 training_step 等走 AdService.logEvent，原版也是；里程碑原版走 Growth（这里两边都记成 milestone）
+  close(snaps, luaRestore.snaps, '靶子复原快照')
+  const norm = l => l.filter(x => !(x[0] === 'ev' && x[1] === 'training_step')).map(x => JSON.stringify(x[0] === 'ev' ? [x[0], x[1], Object.keys(x[2]).sort().map(k => [k, x[2][k]])] : x))
+  const tsLog = norm(log), luaLog = norm(luaRestore.log)
+  for (let i = 0; i < Math.max(tsLog.length, luaLog.length); i++) assert.equal(tsLog[i], luaLog[i], `靶子复原 / 埋点第 ${i} 条`)
+  const restores = log.filter(x => x[0] === 'restore').map(x => x[1])
+  assert.deepEqual(restores, ['train_pavilion', 'train_pavilion', 'train_pavilion', 'train_booth', 'train_booth', 'train_pier'], '重砌顺序')
+  assert.ok(log.some(x => x[0] === 'toast' && x[1] === '门架补好了'))
+  assert.equal(State.trainingLive, null, '退出：「正在练」清掉')
+  // 杀进程补报
+  State.trainingLive = { run: 'att_x', step: 5, key: 'buy', stepT: 12, runT: 80, entry: 'home', first: true, runNo: 2, doneN: 1, skipped: 3, restores: 0, stepRestores: 0, subsidy: 50 }
+  const evs = []
+  const prev2 = setHooks({ logEvent: (name, p) => evs.push([name, p]) })
+  assert.equal(Training.reportStale(), true)
+  assert.equal(Training.reportStale(), false, '补完清掉，不重复补')
+  setHooks(prev2)
+  assert.deepEqual(evs.map(e => [e[0], e[1].result, e[1].step ?? e[1].last_step]), [['training_step_end', 'quit_app', 5], ['training_end', 'quit_app', 5]])
+  assert.equal(evs[1][1].entry, 'home')
+  console.log(`  靶子复原 + 逐站埋点：${log.length} 条记录（重砌 ${restores.length} 次）和原版逐条一致；杀进程补报 quit_app ✓`)
+}
 
 // ---------------------------------------------------------------- 流程
 const granted = []

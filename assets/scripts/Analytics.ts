@@ -77,7 +77,10 @@ export function trackEvent(category: string, action: string, label?: string, val
 
 // ============================================================================ 会话：启动、加载里程碑、活跃时长、前后台
 type VisitKind = 'first' | 'returning' | 'unknown'
+type KvStorage = { getItem(key: string): string | null; setItem(key: string, value: string): unknown }
 const VISIT_KEY = 'chailou233.v1.analytics.visited'
+/** 报过的里程碑（本机标记，≈ GameGrowth SDK 的「每人每节点只记一次」）：JSON 数组 ["new_user:home", "training:s1_move", …] */
+const MILESTONE_KEY = 'chailou233.v1.analytics.milestones'
 const ACTIVE_MARKS = [30, 60, 180, 300, 600, 1800]
 const LOAD_STAGES = ['engine', 'assets', 'sfx', 'scene', 'home']
 const seconds = (ms: number) => Math.max(0, Math.round(ms / 1000))
@@ -98,6 +101,10 @@ const S = {
   contract: null as null | { id: string; once: Set<string>; spend: Record<string, number> },
   /** 最近一次打开购买弹窗的来源（buy 的结果带上它） */
   iapSource: 'other',
+  /** 本机存储（startSession 给的；里程碑去重用） */
+  storage: null as KvStorage | null,
+  /** 报过的里程碑（第一次用时从本机存储读） */
+  milestones: null as Set<string> | null,
 }
 
 export function resetAnalyticsForTest() {
@@ -109,13 +116,17 @@ export function resetAnalyticsForTest() {
   S.marks.clear()
   S.contract = null
   S.iapSource = 'other'
+  S.storage = null
+  S.milestones = null
 }
 
 /** 启动（PlatformGlue 建好时调一次）：记 flow/app_start（first / returning 是本机标记，不是账号） */
-export function startSession(storage?: { getItem(key: string): string | null; setItem(key: string, value: string): unknown }) {
+export function startSession(storage?: KvStorage) {
   if (S.started) return
   S.started = true
   S.startAt = S.lastAt = clock()
+  S.storage = storage || null
+  S.milestones = null // 有了存储：下次报里程碑时重新读
   try {
     if (storage) {
       S.visit = storage.getItem(VISIT_KEY) ? 'returning' : 'first'
@@ -291,6 +302,32 @@ function flushSpend() {
   c.spend = {}
 }
 
+/** 里程碑：每台设备每个节点只报一次（本机存储记着；存储坏了就只在本次运行内去重） */
+function trackMilestone(type: string, key: string) {
+  if (!S.milestones) {
+    S.milestones = new Set()
+    try {
+      const raw = S.storage ? S.storage.getItem(MILESTONE_KEY) : null
+      const arr = raw ? JSON.parse(raw) : []
+      if (Array.isArray(arr)) for (const k of arr) if (typeof k === 'string') S.milestones.add(k)
+    } catch {
+      // 读不出来当没报过
+    }
+  }
+  const id = `${type}:${key}`
+  if (S.milestones.has(id)) return
+  S.milestones.add(id)
+  try {
+    if (S.storage) S.storage.setItem(MILESTONE_KEY, JSON.stringify(Array.from(S.milestones)))
+  } catch {
+    // 写不进去也照报
+  }
+  trackEvent('funnel', type, key)
+}
+
+const TRAIN_RESULTS = ['done', 'skip', 'exit', 'home', 'switch', 'restart', 'quit_app']
+const trainResult = (r: unknown) => (TRAIN_RESULTS.indexOf(String(r)) >= 0 ? String(r) : 'other')
+
 function beginContract(id: string) {
   flushSpend()
   S.contract = { id, once: new Set(), spend: {} }
@@ -319,12 +356,19 @@ function beginContract(id: string) {
  * | tool_level / upgrade_level {id, lv, free?}             | economy / tool_level|upgrade_level / <id>:<paid|free> / 等级    |
  * | supply_grant {source, amount, contract}                | economy / supply / <ad|daily> / 金额                           |
  * | consumable_spend {kind, amount, contract}              | 本单累计，收工 / 放弃时 economy / <kind>_spend / <合同> / 合计   |
- * | training_start / step / skip / exit / done             | training / start|step|skip|exit|done / <站>:<key> …            |
+ * | training_step / skip / exit / done（旧事件，原版保留）   | training / step|skip|exit|done / <站>:<key> …                  |
+ * | training_start {entry, run_no, first_run, …}（原版 2bf27d7）| training / start / <ask|home|restart|other>:<first|again> / 第几轮 |
+ * | training_step_end {step, step_key, result, dur_s, …}    | training / step_end / <站>:<key>:<结果> / 这一站秒数             |
+ * | training_end {result, last_step, last_key, run_s, …}    | training / end / <结果>:<停在第几站> / 这一轮秒数                 |
+ * | training_target_restore {step, target, remain_pct, phase}| training / target_restore / <站>:<靶子>:<enter|refill> / 剩余 %  |
+ * | milestone {type, key}（原版 GameGrowth 里程碑）          | funnel / <new_user|training> / <节点标签>（每台设备每节点一次）   |
+ * | tutorial_ask {answer}                                  | ui / tutorial_ask / <shown|yes|no>                             |
  * | home_click {button}                                    | ui / home_click / <按钮>                                       |
  * | load {stage, ms?}（233 主循环补发；ms 不给 = 从页面打开算）| lifecycle / load_<stage> / web-mobile / 毫秒；home 另记 game_ready |
  * | load_error {stage}（233 主循环补发）                     | lifecycle / load_error / <stage>                               |
  * | iap_entry_view / iap_open / iap_close {source}         | iap / entry_view|open|close / <来源>                           |
  * | 其他事件名（小写字母数字下划线）                          | game / <事件名>                                                |
+ * run_id（训练轮次 ID）、progress（任务卡那行中文进度）、中文节点名不上报。
  */
 export function logGameEvent(event: string, params: Record<string, unknown> = {}) {
   try {
@@ -444,8 +488,27 @@ export function logGameEvent(event: string, params: Record<string, unknown> = {}
         return
       }
       // ------------------------------------------------------------ 新手训练场
-      case 'training_start':
-        trackEvent('training', 'start', 'training')
+      case 'training_start': {
+        const entry = ['ask', 'home', 'restart'].indexOf(String(p.entry)) >= 0 ? String(p.entry) : 'other'
+        trackEvent('training', 'start', `${entry}:${p.first_run === true ? 'first' : 'again'}`, int(p.run_no))
+        return
+      }
+      case 'training_step_end':
+        trackEvent('training', 'step_end', `${int(p.step) ?? 0}:${clean(p.step_key, 16)}:${trainResult(p.result)}`, int(p.dur_s))
+        return
+      case 'training_end':
+        trackEvent('training', 'end', `${trainResult(p.result)}:${int(p.last_step) ?? 0}`, int(p.run_s))
+        return
+      case 'training_target_restore':
+        trackEvent('training', 'target_restore', `${int(p.step) ?? 0}:${clean(p.target, 20)}:${p.phase === 'refill' ? 'refill' : 'enter'}`, int(p.remain_pct))
+        return
+      case 'milestone': {
+        const type = p.type === 'training' ? 'training' : 'new_user'
+        trackMilestone(type, clean(p.key, 24))
+        return
+      }
+      case 'tutorial_ask':
+        trackEvent('ui', 'tutorial_ask', ['shown', 'yes', 'no'].indexOf(String(p.answer)) >= 0 ? String(p.answer) : 'other')
         return
       case 'training_step':
       case 'training_skip':
