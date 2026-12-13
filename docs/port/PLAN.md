@@ -60,8 +60,20 @@ assets/scripts/
 | P4 | 第三至五章 60 单：生成器、大地块、按栋激活、连廊 / 分段起爆 / 夜班等特殊单 | |
 | P5 | 233 平台：激励视频 7 点位、存档（本机）、成绩（按决定）、百度统计、安全区、低内存 | 代码与本地验收完成（port/plat，见第 7 节）；百度站点 ID、appKey / cpId 待填，真机待验 |
 | P6 | 对照验收（截图、对拍、全单通关脚本）、打包、预览、提交预览给用户确认 | 打包 / 233 预览 / 界面验收脚本已有（port/plat）；原版画面对照、提交预览未做 |
+| P7 | 爬塔「拆遍全城」（原版 1.0.23 起，基线 2bf27d7）：方案 `docs/port/TOWER-PLAN.md`，按原版 M1 → M5 分阶段 | M0（数据 + 纯逻辑 + Wall 字段 + 方案）完成（port/tower）；主循环 / 界面 / 渲染等合同补齐、画面升级合并后接 |
 
 ## 4. 进度记录
+
+- 2026-12-13（port/tower）：**爬塔 M0：数据 + 纯逻辑 + 方案**（原版 2bf27d7，对拍基线单独记在 `tools/parity/tower-pin.json`）。
+  · 数据：`npm run export-tower`（`tools/export-tower.lua`，不碰 export-lua.lua）导出 `game/data/tower-tune / tower-floors / tower-buffs / tower-weapons / tower-arsenal.ts`。
+  · 纯逻辑 `game/tower/`：tower-tune（H(N)、疲软、限时、收入、买价、词缀…）、tower-save（独立存档 / 钱包，本机存储注入）、tower-buffs（三选一）、
+    tower-weapons / tower-arsenal（巨锤、超级武器注册表）、tower（状态机全部，广告 / 合同 / 界面经 `Tower.setEnv` 注入）、tower-growth（埋点 → hooks.logEvent）、
+    tower-cards（通关 / 失败 / 引导 / 三选一卡的控件状态与按钮）、tower-hud（顶栏、拆平塌光）、arsenal-frame（每帧 3000 格预算、配额、Boss 60%、收尾塌方、大招冷却）。
+  · `game/wall.ts` 加爬塔字段（towerHpMul / towerSupportLossMul / towerFragile / applyDamage 的 maxCells / setTowerFragile / Wall.beginFrame），默认中性。
+  · 对拍（`tools/tests/tower-*.test.mjs` 7 套）：数据 6 张表 + 9 个武器模块；404 层全部公式；存档 600 步随机操作；状态机 268 步剧本（状态 + 卡片每个控件 + 732 条流水）；
+    Wall 3 栋楼 × 75 步对 2bf27d7；ars_ / _shared.lua 85 步；顶栏 318 组。全部一致；合同模式原有测试不变（47/47 → 48/48）。
+  · 武器模型：`tools/weapons/`（Blender 5.2 从原版 .blend 导 .glb，Body + Body_Glow + muzzle），10/10 逐三角形和原版 `Data/WeaponMeshes` 一致，还没在 Cocos 里导入。
+  · 新 .ts 的 .meta 手工生成（uuid4），合并后统一构建确认。
 
 - 2026-12-11 夜：233 平台细节（port/plat，按《Maker 迁移 233 完整方案与验收标准》）：233 工具链 0.2.24 + 串行构建锁；MiSans + Twemoji 子集字体；
   低内存与出错兜底（DPR≤1.5、FatalScreen、flow/fatal 上报）；贴图集 512；不支持激励视频时引导文案也隐藏；修 3D 只画在左下角（画布被 Cocos 改回满分辨率）；
@@ -140,6 +152,20 @@ assets/scripts/
 - 大地块的楼冻结后，屋里的家具还留在原地（挡人、能砸），只是不再查脚下悬空（Interior.Update 跳过冻结的楼）；复原后不重摆（slotDone_）。原版如此。
 
 
+
+爬塔（port/tower，原版 2bf27d7）：
+- 【原版】`Tower.lua` 读 `cb_.getAffixes` 回调，但 main.lua 没提供（无影响）。照搬接口。
+- 【原版】`TowerTune.Hardness` 用 `pairs(REGION_BUMP)` 连乘，顺序不定（只差浮点末位）；TS 按起始层从小到大乘。
+- 【原版】`TowerSave.Equipped(tempSet)` 用 `pairs(tempSet)` 拼临时武器列表，F1 巨锤 + 助推试用同时存在且装备失效时，取哪把顺序不定；TS 按插入顺序（巨锤在前）。
+- 【原版】Wall 碎块格子表 `pc[p]` 用 `pairs(d.pieceOf)` 建：`ApplyDamage` 带 maxCells 在碎块中途截断时先掉哪几格不定；TS 按下标从小到大。
+- 【原版】集束枪 / 链枷 / `BuildMeshView` 兜底分支把发光倍率当透明度传给 `Mat.Glow(r, g, b, 1.55)`（渲染层，M4 移植时按「不透明自发光」处理，见 TOWER-PLAN §3）。
+- 【原版】`Hud.CheckTip`（局内提示 ≤10 字）只打 `[LongTip]` 日志不截断；按钮 / 卡片文案不受这条限制。
+- 【原版】main.lua 出生点 `placeAtStart` 用 `Tower.Floor()`，别处用 `Tower.DisplayFloor()`（通关卡没关时两者差 1）。M1 接入时照搬并核对。
+- 【原版】写死在 main.lua 的爬塔武器常数（蓝焰 1.65 / 0.72、脉冲 0.65 / 0.85 / 0.45、锤冲击波 1.15、震区 0.45、黄金屋 +5 保险柜、宝箱楼 +3 箱）不在 TowerTune 里，M1 / M2 照抄并注明行号。
+- 【移植改动】爬塔存档不写文件：`TowerSave.setStorage` 注入本机存储，键 `chailou233.v1.tower`（不读 TapTap 版 chailou_tower_save.json），JSON 代替 cjson。
+- 【移植改动】TowerGrowth 发 `hooks.logEvent`（→ 百度），`Growth.Page` 换成 `TowerGrowth.page` 钩子；`Ranking.OnTowerFloor`（cl_tower 云排行榜）换成 `Tower.setEnv({ onTowerFloor })`（233 本机成绩）。
+- 【移植改动】超级武器模块这一轮只有数据（导出）+ 注册表规范化；`SkillCooldown` 是模块函数，阈值照抄在 tower-arsenal.ts（airstrike 103、black_hole 121、nuke 112、tornado 104 行）。没移植 Fire / Skill 的武器 `W.Skill` 用占位函数（保住 `tool.skill`）。
+- 【移植改动】TowerCards 用「控件状态对象」代替界面树（文字 / 显隐 / 禁用 / 颜色 / 角标按原版顺序改），界面层照着画；`utf8.len` 不用 `for...of` 遍历字符串（Cocos 宽松编译）。
 
 ## 7. 233 平台验收（port/plat，2026-12-11 夜）
 
