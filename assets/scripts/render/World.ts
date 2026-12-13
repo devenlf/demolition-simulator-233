@@ -37,7 +37,7 @@ import { SceneView, NodeHandle } from './SceneView'
 import { ModelInst } from './ModelView'
 import { FxView } from './FxView'
 import { LightWallView } from './LightWallView'
-import { applyLook, currentLook, getMaterial, loadRenderRes, loadRes, materialCount, meshFromMerged, onRenderResReady, refreshRenderers, renderMode, RenderRes, setRenderMode, setShadowFlags } from './meshes'
+import { applyLook, currentLook, getMaterial, loadRenderRes, loadRes, materialCount, meshFromMerged, onRenderResReady, refreshRenderers, RenderRes, setRenderMode, setShadowFlags } from './meshes'
 import { clearColorOf, Look, LOOK_DAY, LOOK_NIGHT, QUALITY, QualityName, sunFromUrhoDir } from './look'
 import { PostChain } from './post'
 import { fromSceneMat } from './light'
@@ -184,16 +184,21 @@ export class World implements GameWorld {
 
   /**
    * 画质 ≈ Prefs.ApplyQuality（look.ts QUALITY）：高 = 逐像素 PBR + 2 级级联阴影（每级 512）+ 泛光（WebGL2 再开 2×MSAA）；
-   * 中 = 同上、阴影图减半、不开 MSAA；低 = 原来的烘焙方案（顶点里算光、不受光材质、无阴影无泛光，前向直接画到屏幕）。
+   * 中 = 逐像素 PBR + 阴影图减半（1 级 30 米），不开泛光（前向直接上屏）；低 = 逐顶点光照、无阴影无泛光，前向直接上屏。
    * 只换材质 define、阴影和后处理开关，不重建网格。
    */
   quality: QualityName = 'high'
+  private appliedKey = ''
   setQuality(q: QualityName) {
     this.quality = q
     this.applyQuality()
   }
 
+  /** 生效（同一档、后处理材质也没变就不重来：偏好每改一项都会走 Prefs.onApply，调音量不该让管线重建缓冲） */
   private applyQuality() {
+    const key = this.quality + '|' + (this.post.pass.material ? 1 : 0)
+    if (key === this.appliedKey) return
+    this.appliedKey = key
     const t = QUALITY[this.quality] || QUALITY.high
     if (setRenderMode(t.lit)) refreshRenderers(this.root)
     const scene = director.getScene() as Scene | null
@@ -215,6 +220,7 @@ export class World implements GameWorld {
     L.shadowBias = 0.0005
     L.shadowNormalBias = 0.02
     const webgl2 = (director.root as any)?.device?.gfxAPI === gfx.API.WEBGL2
+    this.post.pass.levels = t.bloomLevels
     this.post.configure(t.bloom && !!this.post.pass.material, webgl2 ? t.msaa : 0)
     this.applyClear()
     // Builtin 管线只在窗口尺寸变化时读阴影开关 / 阴影图大小、建离屏缓冲：换画质后让它重读

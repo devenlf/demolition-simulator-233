@@ -137,17 +137,22 @@ export interface QualityTier {
   cascadeLambda: number
   /** PCF：0 硬、1 软 2×2（原版手机 PCF 4 次采样） */
   pcf: 0 | 1
-  /** 泛光（原版各档都有，只看阴影分档；中画质留着） */
+  /**
+   * 泛光（原版各档都有）。233 开泛光要离屏渲染再合成，Cocos 的 JS 渲染图每帧多出 1.4 ms 左右 CPU（Mac 实测，和泛光几级关系不大），
+   * 手机上要 ×3–5：只在高画质开，中画质前向直接上屏（还能用画布自带的抗锯齿）。
+   */
   bloom: boolean
+  /** 泛光几级（1/4 起每级减半，最多 4 级；原版 5 级） */
+  bloomLevels: number
   /** WebGL2 上开 MSAA（泛光要离屏渲染，画布自带的抗锯齿用不上了）；0 = 不开，2 / 4 = 采样数 */
   msaa: 0 | 2 | 4
 }
 
 export const QUALITY: Record<QualityName, QualityTier> = {
-  high: { lit: true, shadows: true, shadowMapSize: 1024, cascades: 2, shadowDistance: 42, shadowOccluderRange: 40, cascadeLambda: 0.75, pcf: 1, bloom: true, msaa: 2 },
-  // 中：阴影图减半（同原版）；另外只用 1 级、画 30 米（2 级时大地块的格子楼要在两级阴影图里各画一遍，三角形翻三倍，中画质的手机扛不住）
-  mid: { lit: true, shadows: true, shadowMapSize: 512, cascades: 1, shadowDistance: 30, shadowOccluderRange: 30, cascadeLambda: 0.75, pcf: 1, bloom: true, msaa: 0 },
-  low: { lit: false, shadows: false, shadowMapSize: 512, cascades: 1, shadowDistance: 0, shadowOccluderRange: 0, cascadeLambda: 0.75, pcf: 0, bloom: false, msaa: 0 },
+  high: { lit: true, shadows: true, shadowMapSize: 1024, cascades: 2, shadowDistance: 42, shadowOccluderRange: 40, cascadeLambda: 0.75, pcf: 1, bloom: true, bloomLevels: 4, msaa: 2 },
+  // 中：阴影图减半（同原版）；另外只用 1 级、画 30 米（2 级时大地块的格子楼要在两级阴影图里各画一遍）；不开泛光（见 bloom）
+  mid: { lit: true, shadows: true, shadowMapSize: 512, cascades: 1, shadowDistance: 30, shadowOccluderRange: 30, cascadeLambda: 0.75, pcf: 1, bloom: false, bloomLevels: 0, msaa: 0 },
+  low: { lit: false, shadows: false, shadowMapSize: 512, cascades: 1, shadowDistance: 0, shadowOccluderRange: 0, cascadeLambda: 0.75, pcf: 0, bloom: false, bloomLevels: 0, msaa: 0 },
 }
 
 /** 泛光（原版 Daytime.xml：Bloom Threshold 1.0、Bloom Weight 0.25；BloomHDR shader：亮度 Rec.709、(L-阈值)/L 软阈值，四级模糊相加） */

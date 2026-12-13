@@ -9,8 +9,8 @@
 import { EffectAsset, Material, Vec4, gfx, renderer, rendering } from 'cc'
 import { BLOOM } from './look'
 
-/** 泛光几级（1/4、1/8、1/16、1/32） */
-const LEVELS = 4
+/** 泛光最多几级（1/4、1/8、1/16、1/32） */
+const MAX_LEVELS = 4
 
 const clearBlack = new gfx.Color(0, 0, 0, 0)
 
@@ -36,6 +36,8 @@ export class ChailouPostPass implements rendering.PipelinePassBuilder {
   material: Material | null = null
   threshold = BLOOM.threshold
   weight = BLOOM.weight
+  /** 用几级（1–4）：每级多两个渲染 pass，Cocos 的 JS 渲染图每个 pass 都有不小的 CPU 开销（look.ts QUALITY.bloomLevels） */
+  levels = 3
   private readonly params = new Vec4()
   /** 跑过几帧（调试 / 测试看泛光是不是真的接上了） */
   frames = 0
@@ -59,7 +61,7 @@ export class ChailouPostPass implements rendering.PipelinePassBuilder {
     const id = window.renderWindowId
     let w = cameraConfigs.width, h = cameraConfigs.height
     this.names.length = this.widths.length = this.heights.length = 0
-    for (let i = 0; i < LEVELS; i++) {
+    for (let i = 0; i < MAX_LEVELS; i++) {
       w = Math.max(1, Math.floor(w / (i === 0 ? 4 : 2)))
       h = Math.max(1, Math.floor(h / (i === 0 ? 4 : 2)))
       const name = `ChBloom${id}_${i}`
@@ -75,7 +77,8 @@ export class ChailouPostPass implements rendering.PipelinePassBuilder {
     this.frames++
     const mat = this.material!
     const id = camera.window.renderWindowId
-    if (this.names.length !== LEVELS || !this.names[0].startsWith(`ChBloom${id}_`)) this.windowResize(ppl, _pplConfigs, cameraConfigs, camera.window)
+    if (this.names.length !== MAX_LEVELS || !this.names[0].startsWith(`ChBloom${id}_`)) this.windowResize(ppl, _pplConfigs, cameraConfigs, camera.window)
+    const LEVELS = Math.max(1, Math.min(MAX_LEVELS, this.levels | 0))
     const scene = context.colorName as string
     const QH = rendering.QueueHint
     const P = this.params
