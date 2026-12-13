@@ -1,12 +1,12 @@
 // ≈ 原版 scripts/Game/TowerArsenal.lua：M4 超级武器模块注册表（9 把：链锤 / 集束枪 / 链枷 / 轨道炮 / 打桩机 / 黑洞 / 空袭 / 龙卷风 / 核爆）。
-// 纯逻辑，不 import 'cc'。这一轮只搬注册表和元数据规范化（normalizeWeapon），武器本身的 Fire / Skill / Update / BuildView
-// （伤害、特效、模型）还没移植：模块的数据字段由 tools/export-tower.lua 从原版导出到 game/data/tower-arsenal.ts，
-// 这里 ensureLoaded() 按原版 MODULES 顺序逐个 register；以后移植武器模块时 register 一个带函数的对象即可（同原版约定）。
+// 纯逻辑，不 import 'cc'。模块的数据字段由 tools/export-tower.lua 从原版导出到 game/data/tower-arsenal.ts，ensureLoaded() 按原版 MODULES 顺序
+// 逐个建模块对象并 register；已移植的武器（game/tower/arsenal/index.ts 的 ARSENAL_IMPLS，M4a 五把）在建模块对象时把 Fire / Swing / Update /
+// HasActive / Release / Clear / SyncStats / AimText 挂上（同原版 require 进来的 W），没移植的只有数据（M4b 四把，界面层拦下）。
 //
 // 和原版的差别：
-//   · 原版 EnsureLoaded 是 pcall(require, 路径)；这里是从导出数据建模块对象（函数字段为空）。注册顺序、_seq、排序规则不变。
+//   · 原版 EnsureLoaded 是 pcall(require, 路径)；这里是从导出数据建模块对象 + 按 id 装函数。注册顺序、_seq、排序规则不变。
 //   · SafeCall 里的 print 换成 console.warn；pcall → try/catch。
-//   · PerpAxes 用纯 {x,y,z}（原版 Vector3）。BuildMeshView（模型 + 调色板 + glow 材质）属渲染层，见 docs/port/TOWER-PLAN.md。
+//   · PerpAxes 用纯 {x,y,z}（原版 Vector3）。BuildMeshView（模型 + 调色板 + glow 材质）在 game/tower/arsenal/view.ts。
 import { TOWER_ARSENAL } from '../data/tower-arsenal'
 import { ARSENAL_IMPLS } from './arsenal/index'
 

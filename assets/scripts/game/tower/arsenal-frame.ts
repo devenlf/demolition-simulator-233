@@ -4,8 +4,8 @@
 //     按武器模块记，模块出错停用时一并作废）、爬塔里蓝焰炮的独立冷却键、冷却在暂停 / 弹窗 / 加载 / 广告时冻结。
 //   · ArsenalShared ≈ Game/Arsenal/_shared.lua 的纯逻辑：ResolveCtx 的倍率合并、Boss 层大招 60% 配额（同一波共用句柄、按持有者计数释放）、
 //     Settle 返回值解析、Boss 收尾塌方队列（每次 2600 格、隔一帧做一次、2 秒超时）、IsPaused（过图冻结、通关卡背面放行）。
-// 不在这里（要等主循环接入，见 docs/port/TOWER-PLAN.md）：按墙分帧塌落队列（sliced / deferred / hitSeq，依赖原版 2bf27d7 Wall 的
-// BeginAnalyzeSupport / StepAnalyzeSupport / DetachCells）、damageWallSelective、各武器的 Fire / Skill / Update 与特效。
+// 分帧塌落队列（sliced / deferred / hitSeq，用 Wall 的只读分析器）在 ./arsenal/settle.ts，damageWallSelective / ctx 墙体接口在 ./arsenal/damage.ts，
+// ctx 在 ./arsenal/ctx.ts，各武器在 ./arsenal/<id>.ts，主循环接线在 main/arsenal-glue.ts（爬塔 M4a）。
 // 纯逻辑，不 import 'cc'；向量用 {x,y,z}。
 import { TowerArsenal } from './tower-arsenal'
 

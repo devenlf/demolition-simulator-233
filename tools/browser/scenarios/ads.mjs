@@ -44,6 +44,18 @@ export default async function (t) {
     assert.deepEqual(txt, [], `失败卡不该有广告字样：${txt.join(' / ')}`)
     await t.shot('tower-fail-none')
     ok('爬塔不支持视频：通关卡 / 整备 / 失败卡没有看视频按钮和字样，巨锤引导卡不弹')
+    // 爬塔 M4a：超武面板（首领都打过了）——5 把已移植的超武也没有「视频解锁」按钮 / 字样，点了也不拉视频
+    await t.ev(() => { const c = globalThis.__chailou; c.towerCards.closeAll(); c.towerSave.data.best = 100; c.tower.openPrep(); c.game.tower.openSuper(true) })
+    await t.wait(600)
+    txt = await t.visibleText(AD_TEXT)
+    assert.deepEqual(txt, [], `超武面板不该有广告字样：${txt.join(' / ')}`)
+    const sh0 = await t.adShows()
+    await t.cb('onTowerSuperAction', 'watch', 'chain_hammer')
+    await t.wait(800)
+    assert.equal(await t.adShows(), sh0, '不支持视频：点了也不拉视频')
+    assert.equal(await t.ev(() => globalThis.__chailou.towerSave.hasWeapon('chain_hammer')), false)
+    await t.shot('tower-super-none')
+    ok('爬塔 M4a 不支持视频：超武面板没有「视频解锁」、不拉视频、拿不到超武')
   }
   await t.open()
   await t.ready()
@@ -215,6 +227,33 @@ export default async function (t) {
   assert.equal(await overdrive('fail'), false); ok('tower_overdrive 播放失败：不准备助推')
   await t.shot('tower-prep-overdrive')
   assert.equal(await overdrive('complete'), true); ok('tower_overdrive 看完：本层狂暴 30 秒已准备')
+  // ---------------------------------------------------------------- 爬塔 M4a：超武面板「视频解锁」（tower_weapon）——关闭 / 失败 / 看完
+  const unlock = async mode => {
+    await t.ev(() => {
+      const c = globalThis.__chailou
+      c.towerCards.closeAll(); c.towerSave.data.best = 100; c.towerStart(5)
+    })
+    await waitFloor(5)
+    await t.ev(() => { const c = globalThis.__chailou; c.tower.openPrep(); c.game.tower.openSuper(true) })
+    await t.wait(500)
+    await t.setAd(mode)
+    const row = await t.ev(() => globalThis.__chailou.glue.build(() => null).towerPrep.super.rows.find(r => r.id === 'chain_hammer'))
+    assert.ok(row.watch.visible && row.watch.text === '视频解锁', '超武面板：链锤「视频解锁」')
+    const s0 = await t.adShows()
+    await t.cb('onTowerSuperAction', 'watch', 'chain_hammer')
+    await t.wait(4500)
+    const a = await t.ev(() => ({ owned: globalThis.__chailou.towerSave.hasWeapon('chain_hammer'), eq: globalThis.__chailou.towerSave.data.equipped, toasts: globalThis.__chailou.toasts().slice(-4) }))
+    return { shows: (await t.adShows()) - s0, owned: a.owned, eq: a.eq, toasts: a.toasts }
+  }
+  let ul = await unlock('cancel')
+  assert.deepEqual([ul.shows, ul.owned], [1, false]); ok('超武「视频解锁」关闭：拉起 1 次、不给武器')
+  ul = await unlock('fail')
+  assert.deepEqual([ul.shows, ul.owned], [1, false]); ok('超武「视频解锁」播放失败：不给武器')
+  await t.shot('tower-super-unlock')
+  ul = await unlock('complete')
+  assert.deepEqual([ul.shows, ul.owned, ul.eq], [1, true, 'chain_hammer'], JSON.stringify(ul))
+  assert.ok(!ul.toasts.includes('暂未实装'), '不再「暂未实装」')
+  ok('超武「视频解锁」看完：链锤永久拥有、直接装上')
   const shows = await t.adShows()
   console.log(`本场景共拉起视频 ${shows} 次`)
 }

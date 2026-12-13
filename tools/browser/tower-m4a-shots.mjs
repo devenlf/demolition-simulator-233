@@ -50,12 +50,21 @@ export default async function (t) {
   const impacts = () => t.ev(() => globalThis.__chailou.game.impacts)
   /** 按住 hold 毫秒再松，等到出手那一帧 */
   const fireAndWait = async (hold = 40, n = 1) => {
+    // 楼拆得差不多会弹通关卡（出手冻结）：收起卡片、重开本层、装回手上那把
+    await t.ev(() => {
+      const c = globalThis.__chailou, g = c.game
+      if (c.tower.phase() !== 'play' || g.isModal()) {
+        const id = g.tools.current().id, f = c.tower.displayFloor()
+        c.towerCards.closeAll(); c.towerStart(f); c.tower.equipWeapon(id)
+      }
+    })
+    await t.wait(300)
     const i0 = await impacts()
     await t.ev(() => globalThis.__chailou.game.tools.resetTowerCooldowns())
     await press(true)
     await t.wait(hold)
     await press(false)
-    await untilRaf(a => globalThis.__chailou.game.impacts >= a[0] + a[1], 5000, [i0, n])
+    await untilRaf(a => globalThis.__chailou.game.impacts >= a[0] + a[1], 5000, [i0, n]).catch(() => console.log('（这一下没出手）'))
   }
   /** 拥有 + 等级 + 开第 floor 层 + 装上，等 .glb 读到（懒加载） */
   const equip = async (id, lv, floor) => {
