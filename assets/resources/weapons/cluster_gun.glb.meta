@@ -1,0 +1,163 @@
+{
+  "ver": "2.3.14",
+  "importer": "gltf",
+  "imported": true,
+  "uuid": "0820c56b-8c53-4a75-8117-1f3212778700",
+  "files": [],
+  "subMetas": {
+    "cbcd6": {
+      "importer": "gltf-mesh",
+      "uuid": "0820c56b-8c53-4a75-8117-1f3212778700@cbcd6",
+      "displayName": "",
+      "id": "cbcd6",
+      "name": "Body.mesh",
+      "userData": {
+        "gltfIndex": 0,
+        "triangleCount": 1028
+      },
+      "ver": "1.1.1",
+      "imported": true,
+      "files": [
+        ".bin",
+        ".json"
+      ],
+      "subMetas": {}
+    },
+    "91ccd": {
+      "importer": "gltf-mesh",
+      "uuid": "0820c56b-8c53-4a75-8117-1f3212778700@91ccd",
+      "displayName": "",
+      "id": "91ccd",
+      "name": "Body_Glow.mesh",
+      "userData": {
+        "gltfIndex": 1,
+        "triangleCount": 268
+      },
+      "ver": "1.1.1",
+      "imported": true,
+      "files": [
+        ".bin",
+        ".json"
+      ],
+      "subMetas": {}
+    },
+    "35c67": {
+      "importer": "gltf-material",
+      "uuid": "0820c56b-8c53-4a75-8117-1f3212778700@35c67",
+      "displayName": "",
+      "id": "35c67",
+      "name": "army_green.material",
+      "userData": {
+        "gltfIndex": 0
+      },
+      "ver": "1.0.14",
+      "imported": true,
+      "files": [
+        ".json"
+      ],
+      "subMetas": {}
+    },
+    "26c56": {
+      "importer": "gltf-material",
+      "uuid": "0820c56b-8c53-4a75-8117-1f3212778700@26c56",
+      "displayName": "",
+      "id": "26c56",
+      "name": "dark_steel.material",
+      "userData": {
+        "gltfIndex": 1
+      },
+      "ver": "1.0.14",
+      "imported": true,
+      "files": [
+        ".json"
+      ],
+      "subMetas": {}
+    },
+    "4f2da": {
+      "importer": "gltf-material",
+      "uuid": "0820c56b-8c53-4a75-8117-1f3212778700@4f2da",
+      "displayName": "",
+      "id": "4f2da",
+      "name": "steel.material",
+      "userData": {
+        "gltfIndex": 2
+      },
+      "ver": "1.0.14",
+      "imported": true,
+      "files": [
+        ".json"
+      ],
+      "subMetas": {}
+    },
+    "81ef6": {
+      "importer": "gltf-material",
+      "uuid": "0820c56b-8c53-4a75-8117-1f3212778700@81ef6",
+      "displayName": "",
+      "id": "81ef6",
+      "name": "glow_orange.material",
+      "userData": {
+        "gltfIndex": 3
+      },
+      "ver": "1.0.14",
+      "imported": true,
+      "files": [
+        ".json"
+      ],
+      "subMetas": {}
+    },
+    "8bf98": {
+      "importer": "gltf-scene",
+      "uuid": "0820c56b-8c53-4a75-8117-1f3212778700@8bf98",
+      "displayName": "",
+      "id": "8bf98",
+      "name": "cluster_gun.prefab",
+      "userData": {
+        "gltfIndex": 0
+      },
+      "ver": "1.0.14",
+      "imported": true,
+      "files": [
+        ".json"
+      ],
+      "subMetas": {}
+    }
+  },
+  "userData": {
+    "imageMetas": [],
+    "lods": {
+      "enable": false,
+      "hasBuiltinLOD": false,
+      "options": [
+        {
+          "screenRatio": 0.25,
+          "faceCount": 1
+        },
+        {
+          "screenRatio": 0.125,
+          "faceCount": 0.25
+        },
+        {
+          "screenRatio": 0.01,
+          "faceCount": 0.1
+        }
+      ]
+    },
+    "assetFinder": {
+      "meshes": [
+        "0820c56b-8c53-4a75-8117-1f3212778700@cbcd6",
+        "0820c56b-8c53-4a75-8117-1f3212778700@91ccd"
+      ],
+      "skeletons": [],
+      "textures": [],
+      "materials": [
+        "0820c56b-8c53-4a75-8117-1f3212778700@35c67",
+        "0820c56b-8c53-4a75-8117-1f3212778700@26c56",
+        "0820c56b-8c53-4a75-8117-1f3212778700@4f2da",
+        "0820c56b-8c53-4a75-8117-1f3212778700@81ef6"
+      ],
+      "scenes": [
+        "0820c56b-8c53-4a75-8117-1f3212778700@8bf98"
+      ]
+    }
+  }
+}
