@@ -91,6 +91,8 @@ export class DomUi {
 
   private toastSeq: number | undefined
   private toastT = 0
+  /** 爬塔「搬运中…」遮罩挂着，提示条先按住（见 update） */
+  private toastHeld = false
   private noticeSeq: number | undefined
   private noticeT = 0
   private titleSeq: number | undefined
@@ -322,8 +324,16 @@ export class DomUi {
     // 触控面板（首页 / 弹窗时隐藏并松开所有手指；编辑布局时照样显示）
     this.pad.update(dt, view.pad, !play || modal)
 
-    // 提示条
-    const t = view.toast
+    // 提示条。233 版：浏览器里按需读楼型时爬塔的「搬运中…」会挂好几秒，本层的开场提示（词缀 /「第N层·首领」）在这期间就发出来了，
+    // 会叠在遮罩的金边面板上（原版同步装完才弹，和遮罩不会同时出现）：遮罩挂着时先不换提示条、已经显示的先藏起来，遮罩收了再照常显示（时长从那时算）
+    if (view.towerLoading) {
+      if (!this.toastHeld && this.toastT > 0) show(this.toastWrap, false)
+      this.toastHeld = true
+    } else if (this.toastHeld) {
+      this.toastHeld = false
+      if (this.toastT > 0) show(this.toastWrap, true)
+    }
+    const t = this.toastHeld ? null : view.toast
     if (t && t.seq !== this.toastSeq) {
       this.toastSeq = t.seq
       if (t.text) {
@@ -338,7 +348,7 @@ export class DomUi {
         show(this.toastWrap, false)
       }
     }
-    if (this.toastT > 0) {
+    if (this.toastT > 0 && !this.toastHeld) {
       this.toastT -= dt
       if (this.toastT <= 0) show(this.toastWrap, false)
       else if (this.toastT < 0.2) css(this.toastText, 'opacity', (this.toastT / 0.2).toFixed(2))

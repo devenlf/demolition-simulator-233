@@ -72,11 +72,12 @@ function indepClearBonus(n, fortuneLv, special) {
   if (special === 'topple' || special === 'sequence') return Math.max(1, Math.floor(raw * 0.7 + 0.5))
   return raw
 }
-// Boss 层解锁的武器（原版 2bf27d7 tower_fullrun_test.lua 第 182–195 行 EXP_BOSS_WEAPON；短名按子串核对）
+// Boss 层解锁的武器（原版 2bf27d7 tower_fullrun_test.lua 第 182–195 行 EXP_BOSS_WEAPON；短名按子串核对。原版 e62d4ed 起第 90 / 110 层短名改成
+// 「空袭标」「风刃枪」（2bf27d7 是「空袭信标」「龙卷风」），这里只核「空袭」「风」，出包前重导数值也照样过）
 const EXP_BOSS_WEAPON = {
   10: ['ad_pulse', '脉冲钻'], 20: ['ad_rocket', '火箭筒'], 30: ['chain_hammer', '链锤'], 40: ['ad_plasma', '蓝焰炮'], 50: ['cluster_gun', '集束'],
-  60: ['flail', '链枷'], 70: ['black_hole', '黑洞'], 80: ['railgun', '轨道炮'], 90: ['airstrike', '空袭信标'], 100: ['quake_piler', '打桩机'],
-  110: ['tornado', '龙卷风'], 120: ['nuke', '核爆弹'],
+  60: ['flail', '链枷'], 70: ['black_hole', '黑洞'], 80: ['railgun', '轨道炮'], 90: ['airstrike', '空袭'], 100: ['quake_piler', '打桩机'],
+  110: ['tornado', '风'], 120: ['nuke', '核爆弹'],
 }
 const PORTED = new Set(['ad_pulse', 'ad_rocket', 'ad_plasma'])
 
