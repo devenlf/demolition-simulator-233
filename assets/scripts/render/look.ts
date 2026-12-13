@@ -1,12 +1,16 @@
-// 画面参数总表（纯计算，不 import 'cc'，node 里能测）：光照、阴影、雾、色调映射、泛光、画质分档全在这一个文件里，
-// 以后拿到手机实录（资料/手机实录-原版/）逐镜对色只改这里。标「待手机校」的是推算值。
+// 画面参数总表（纯计算，不 import 'cc'，node 里能测）：光照、阴影、雾、色调映射、泛光、画质分档全在这一个文件里。
+// 2026-12-13 已对着手机真机（资料/手机实录-原版/adb/，一加 8T 画质高）校过：tools/browser/lookcal-shots.mjs 出同机位截图，
+// tools/lookcal/compare.mjs 逐区域对色（过程和差值表见 PLAN 第 4 节 port/lookcal）。标「推算」的是没有手机参照的。
 //
 // 原版手机端（已核实，见 docs/port/SYNC-1.0.27-分析.md 第 3 节、PLAN 第 7 节）：
-//   前向 CEMap（无 SSAO）→ 线性 HDR → 泛光 Legacy（阈值 1.0、权重 0.25）→ ACES（Narkowicz 拟合，不乘曝光）→ sRGB（pow 1/2.4）。
+//   前向 CEMap（无 SSAO）→ 线性 HDR → 泛光 Legacy（阈值 1.0、权重 0.25）→ ACES（Narkowicz 拟合）→ sRGB（pow 1/2.4）。
+//   泛光合成时场景乘 (1 - 权重) = 0.75、泛光乘权重（手机真机反推：天空是纯清屏色，(205, 213, 218) = ACES(0.75 × 雾色)，
+//   不受光照参数影响；马路、屋顶、阴影里等各区域换算回 HDR 也都是 233 的 0.72–0.75 倍）→ exposure。
 //   运行时 shader（UrhoXRuntime Res/shadercache_runtime/shadercache_metal.pak 里的 PBRLitSolid / BloomHDR / Unlit，zstd 字典解出来读的）：
 //     · 环境漫反射 = SH L2（Daytime.xml 的 27 个系数，按 Unity「归一化」约定直接求值）× 环境强度 + AmbientColor（预烘焙模式恒 0）；
 //     · 环境高光 = 预滤波立方体图（DaySpecularHDR，RGBM×6）× 环境强度 × 1/(a²+1) × Fresnel(F0 → 掠射角 min(光滑度+金属度, 0.02))；
-//       233 不能带这张图：用同一组 SH 当「模糊的天空」近似（见 envL1Gain / envL2Gain），粗糙面几乎一样，光滑金属的反射轮廓会糊一些；
+//       233 不能带这张图：用同一组 SH（Daytime SH 就是这张图的余弦卷积，量过，见 envL1Gain）+ 一个球面高斯亮区（图里地平线上的太阳光晕，
+//       见 envLobe）近似。粗糙面几乎一样；光滑金属（羊角锤镀铬锤面、金色饰条）朝光晕那边会一片亮白，和手机一致，但没有云、地平线的细节；
 //     · 太阳 = NdotL ×（底色 ×（1-金属度）/ π + GGX 高光 D·V·F）× 灯色 × 阴影，阴影 = 0.05 + 0.95 × 阴影图结果（Shadow Intensity 0.05）；
 //     · F0 = 0.08 × 高光强度（Mat.Color 的 MatSpecColor 0.3 → 0.024；VoxelPBR SPECULAR 0.5 → 0.04；贴图集 PBRDiff 默认 0.5）与底色按金属度插值；
 //     · 聚光（夜班头灯）= 平方反比 × (1-(d/r)⁴)² 窗口 × 锥角 ((cos-cosOuter)/(cosInner-cosOuter))²；
@@ -50,11 +54,20 @@ export interface Look {
   sunBrightness: number
   // ---- 环境光（Zone.ambientIntensity 同时设漫反射 / 高光两路强度）
   ambientIntensity: number
-  /** 环境高光再乘的系数（没有原版的立方体图，用 SH 近似；待手机校） */
+  /** 环境高光里 SH 那部分再乘的系数（亮区单独用 envLobe 补上以后，其余方向的天比 SH 截断暗：拟合 0.8） */
   envSpecScale: number
-  /** 环境高光里 SH 一阶 / 二阶项的放大（越大天地反差越强、越像镜面；光滑面用，粗糙度 1 时退回 1；待手机校） */
+  /**
+   * 环境高光里 SH 一阶 / 二阶项的放大（光滑面用，粗糙度 1 时退回 1）。Daytime SH 是环境图的余弦卷积（辐照度 / π），
+   * 镜面反射要的是辐射度本身：按 Ramamoorthi–Hanrahan 卷积系数 A0 : A1 : A2 = π : 2π/3 : π/4 反卷积 → 一阶 × 1.5、二阶 × 4。
+   */
   envL1Gain: number
   envL2Gain: number
+  /**
+   * 环境图里的亮区（原版 DaySpecularHDR：地平线上方的太阳光晕，RGBM 解出来峰值 ≈ 5–6），SH 截断成模糊一片，这里单独用一个球面高斯补上：
+   * 方向（原版坐标：yaw 0 = +z、90 = +x；elev 仰角，已经算上 Env Cube Angle 290 + 63.97 的旋转）、锐度、峰值颜色（线性 HDR，乘环境强度前）。
+   * 用的时候按材质粗糙度和 GGX 反射瓣卷积（总能量不变）：镀铬（粗糙 0.16）几乎原样，粗糙 0.8 以上摊平到 0.2 以下。
+   */
+  envLobe: { yaw: number; elev: number; sharpness: number; color: RGB }
   // ---- 阴影（Shadow Intensity：阴影里保留多少直射光）
   shadowIntensity: number
   // ---- 雾 / 清屏（线性 HDR 值，原版 zone.fogColor）
@@ -63,7 +76,7 @@ export interface Look {
   fogEnd: number
   // ---- 头灯（夜班，原版聚光 2.4 / 42 米 / 68°；内锥角原版没设，按 Urho 默认 spot 图的软边估）
   lamp: { on: boolean; color: RGB; brightness: number; range: number; fov: number; innerFov: number }
-  // ---- 色调（原版没有曝光：Zone 没开 autoExposure；留一个总乘数给手机校色）
+  // ---- 色调：色调映射前的总乘数。原版没开自动曝光，但 Legacy 泛光合成把场景乘了 (1 - 泛光权重) = 0.75（见文件头）
   exposure: number
 }
 
@@ -79,22 +92,30 @@ export function sunFromUrhoDir(d: readonly number[]): RGB {
 
 /**
  * 白天（原版 applyLighting(false)：太阳 1.6、(1, 0.98, 0.94)、方向 (-0.55, -0.72, 0.42)；Zone 环境 0.9、雾 (0.66, 0.80, 0.95) 55–185）。
- * Daytime.xml 原本太阳 3、Use Temperature（默认色温 6590K ≈ 白），脚本覆盖成 1.6；色温乘的那点暖色忽略。
+ * Daytime.xml 原本太阳 3、Use Temperature（默认色温 6590K，按 Urho3D 的公式 ≈ (1.04, 0.98, 1.05)，基本是白），脚本覆盖成 1.6；色温不乘
+ * （手机上受光面并不偏品红 / 偏蓝，乘了反而差得更多）。
+ * 手机真机校过（2026-12-13）：太阳、环境、阴影、雾全用原版值就对得上，只差合成里的 0.75（exposure）和环境高光的近似（envSpecScale / envL2Gain / envLobe）。
  */
 export const LOOK_DAY: Look = {
   sunDirUrho: [-0.55, -0.72, 0.42],
   sunColor: [1.0, 0.98, 0.94],
   sunBrightness: 1.6,
   ambientIntensity: 0.9,
-  envSpecScale: 1.0,
+  envSpecScale: 0.8,
   envL1Gain: 1.5,
-  envL2Gain: 1.5,
+  envL2Gain: 4.0,
+  // 从原版 DaySpecularHDR_QualityLow（64² 立方体，ASTC 6×6，RGBM × 6，浏览器 WebGL 解码）拟合：最小二乘「0.8 × SH(1.5, 4) + 球面高斯」。
+  // 0 / 1 级 mip：锐度 24、峰值 ≈ 5.0–5.7；2 级 mip（镀铬面粗糙 0.16 在原版取 mip ≈ 1.9）：锐度 16、峰值 (3.4, 4.0, 3.9)，取 2 级。
+  // 方向：按 GL 立方体约定读出来在 yaw 120°（太阳那一侧）、仰角 15°；但手机上羊角锤镀铬面在朝向 90° / 135° / 180° 亮白、225°–315° 发暗，
+  // 233 里亮区放 120° 时最亮的是 180°、放 60° 时 90° / 135° 亮（和手机一样）。60° 正好是 120° 绕 x 轴的镜像（引擎采样立方体时 z 轴
+  // 大概是反的；SH 的 z 分量很小，漫反射上看不出来），按手机取 60°。
+  envLobe: { yaw: 60, elev: 15, sharpness: 16, color: [3.4, 4.0, 3.9] },
   shadowIntensity: 0.05,
   fog: [0.66, 0.80, 0.95],
   fogStart: 55,
   fogEnd: 185,
   lamp: { on: false, color: [1.0, 0.95, 0.84], brightness: 2.4, range: 42, fov: 68, innerFov: 50 },
-  exposure: 1.0,
+  exposure: 0.75,
 }
 
 /** 夜班 #77（原版 applyLighting(true)：太阳 0.52、(0.62, 0.74, 1.0)、方向 (-0.35, -0.78, 0.50)；环境 0.48；雾 (0.09, 0.12, 0.22) 36–145；头灯开） */
@@ -138,8 +159,10 @@ export interface QualityTier {
   /** PCF：0 硬、1 软 2×2（原版手机 PCF 4 次采样） */
   pcf: 0 | 1
   /**
-   * 泛光（原版各档都有）。233 开泛光要离屏渲染再合成，Cocos 的 JS 渲染图每帧多出 1.4 ms 左右 CPU（Mac 实测，和泛光几级关系不大），
-   * 手机上要 ×3–5：只在高画质开，中画质前向直接上屏（还能用画布自带的抗锯齿）。
+   * 泛光（原版各档都有，阈值 1.0、权重 0.25）。手机真机上看不出来：起爆火球边上没有光晕、天和地面亮度起爆前后不变（11 号实录），
+   * 白车、天空、金属高光边上也没有外溢；233 开 / 关泛光，羊角锤镀铬面反光那几像素只差 ≤3 级，街景整张平均差 1 级。
+   * 而 233 开泛光要离屏渲染再合成（Cocos JS 渲染图每帧多 1.4 ms 左右 CPU，手机上 ×3–5；离屏缓冲 + 2×MSAA 显存 24 MB）：
+   * 2026-12-13 手机校色后各档都默认关（代码和开关留着：这里改 true 即可，post.ts 按 exposure 换算过阈值 / 权重，和原版「场景 × 0.75 + 泛光 × 0.25」一致）。
    */
   bloom: boolean
   /** 泛光几级（1/4 起每级减半，最多 4 级；原版 5 级） */
@@ -149,14 +172,28 @@ export interface QualityTier {
 }
 
 export const QUALITY: Record<QualityName, QualityTier> = {
-  high: { lit: true, shadows: true, shadowMapSize: 1024, cascades: 2, shadowDistance: 42, shadowOccluderRange: 40, cascadeLambda: 0.75, pcf: 1, bloom: true, bloomLevels: 4, msaa: 2 },
+  // 高：阴影 2 级 42 米（同原版）。泛光默认关（见 bloom），不离屏也就不用 MSAA，前向直接上屏用画布自带的抗锯齿；要开泛光时 bloom: true、msaa: 2
+  high: { lit: true, shadows: true, shadowMapSize: 1024, cascades: 2, shadowDistance: 42, shadowOccluderRange: 40, cascadeLambda: 0.75, pcf: 1, bloom: false, bloomLevels: 4, msaa: 0 },
   // 中：阴影图减半（同原版）；另外只用 1 级、画 30 米（2 级时大地块的格子楼要在两级阴影图里各画一遍）；不开泛光（见 bloom）
   mid: { lit: true, shadows: true, shadowMapSize: 512, cascades: 1, shadowDistance: 30, shadowOccluderRange: 30, cascadeLambda: 0.75, pcf: 1, bloom: false, bloomLevels: 0, msaa: 0 },
   low: { lit: false, shadows: false, shadowMapSize: 512, cascades: 1, shadowDistance: 0, shadowOccluderRange: 0, cascadeLambda: 0.75, pcf: 0, bloom: false, bloomLevels: 0, msaa: 0 },
 }
 
-/** 泛光（原版 Daytime.xml：Bloom Threshold 1.0、Bloom Weight 0.25；BloomHDR shader：亮度 Rec.709、(L-阈值)/L 软阈值，四级模糊相加） */
+/**
+ * 泛光（原版 Daytime.xml：Bloom Threshold 1.0、Bloom Weight 0.25；BloomHDR shader：亮度 Rec.709、(L-阈值)/L 软阈值，四级模糊相加；
+ * 合成 = 场景 × (1 - 权重) + 泛光 × 权重，场景那一半就是 LOOK_DAY.exposure 的 0.75，post.ts 按 exposure 换算阈值 / 权重）
+ */
 export const BLOOM = { threshold: 1.0, weight: 0.25 }
+
+/**
+ * 233 在 RGBA8（已经 ACES + sRGB）里混合半透明 / 叠加，近似原版「线性 HDR 里混合、最后整张 ACES」（chailou.effect 文件头）：
+ *   半透明：透明度换成 α' = 1 - (1-α)^m，m = alphaM0 + alphaA × clamp((L - alphaL0) / alphaW)，L = 这一层出屏颜色的亮度。
+ *           随机颜色 / 透明度 / 背景、1–4 层叠加和「HDR 里混合」比最小二乘：0.8 / 1.2 / 0.4 / 0.5，RMS 11 级（照搬 α 混合 21 级）。
+ *           手机上看得出来的就是这个：拆除区光墙是一层奶白青色、盖住后面的房子，粉尘、火球「偏白偏亮」。
+ *   addPow：叠加 screen 混合的 src = ACES(颜色)^addPow。暗背景 0.5、中等 0.65、亮背景 0.75 最好，取 0.65（以前 0.75，按亮背景定的）。
+ * 不是原版参数，是混合方式的近似系数；改了要重新对 02 砸墙粉尘、拆除区光墙、11 起爆火球。
+ */
+export const BLEND = { alphaM0: 0.8, alphaA: 1.2, alphaL0: 0.4, alphaW: 0.5, addPow: 0.65 }
 
 // ---------------------------------------------------------------- 色调映射（和 shader 里一样，测试 / 清屏色 / 预览用）
 
@@ -264,6 +301,12 @@ function shPacked(): number[] {
   return u
 }
 
+/** 环境图亮区方向（Cocos 世界坐标，单位向量）：原版坐标 yaw / 仰角 → (sin yaw cos el, sin el, cos yaw cos el) → z 取反 */
+export function envLobeDir(l: Look): RGB {
+  const y = l.envLobe.yaw * Math.PI / 180, e = l.envLobe.elev * Math.PI / 180
+  return [Math.sin(y) * Math.cos(e), Math.sin(e), -Math.cos(y) * Math.cos(e)]
+}
+
 /** 一套光照 → 材质参数（名字 → vec4）。高 / 中 / 低画质用同一套（低画质逐顶点算，见 chailou.effect） */
 export function lookUniforms(l: Look): Record<string, [number, number, number, number]> {
   const sun = sunFromUrhoDir(l.sunDirUrho)
@@ -275,14 +318,16 @@ export function lookUniforms(l: Look): Record<string, [number, number, number, n
   const ambLevel = l.ambientIntensity * shEvalPacked(sh, 0, 1, 0)[1]
   const u: Record<string, [number, number, number, number]> = {
     mainColor: [1, 1, 1, 1],
-    texParams: [1, 0.5, 0, 0],
-    sunDir: [sun[0], sun[1], sun[2], 0],
+    texParams: [1, 0.5, BLEND.alphaM0, BLEND.alphaA],
+    sunDir: [sun[0], sun[1], sun[2], BLEND.addPow],
     sunColor: [l.sunColor[0] * sb, l.sunColor[1] * sb, l.sunColor[2] * sb, l.shadowIntensity],
     envParams: [l.ambientIntensity, l.ambientIntensity * l.envSpecScale, l.envL1Gain, l.envL2Gain],
     fogColor: [l.fog[0], l.fog[1], l.fog[2], l.exposure],
-    fogParams: [l.fogStart, 1 / Math.max(1, l.fogEnd - l.fogStart), 0, 0],
+    fogParams: [l.fogStart, 1 / Math.max(1, l.fogEnd - l.fogStart), BLEND.alphaL0, 1 / BLEND.alphaW],
     lampParams: [lamp.on ? lamp.brightness : 0, 1 / Math.max(1, lamp.range), cosO, 1 / Math.max(1e-3, cosI - cosO)],
     lampColor: [lamp.color[0], lamp.color[1], lamp.color[2], ambLevel],
+    envLobe: [...envLobeDir(l), l.envLobe.sharpness] as [number, number, number, number],
+    envLobeColor: [l.envLobe.color[0], l.envLobe.color[1], l.envLobe.color[2], 0],
   }
   const names = ['shRA', 'shRB', 'shRC', 'shGA', 'shGB', 'shGC', 'shBA', 'shBB', 'shBC']
   names.forEach((n, i) => { u[n] = [sh[i * 4], sh[i * 4 + 1], sh[i * 4 + 2], sh[i * 4 + 3]] })

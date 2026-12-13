@@ -1,6 +1,6 @@
 // 3D 场景（≈ 原版 main.lua CreateScene / applyLighting 的渲染部分）：实现 world-api.ts 的 GameWorld。
 // 逻辑都在 game/ 里（原版坐标）；这里只负责「照逻辑的状态摆东西」，坐标换算统一 z 取反（coords.ts）。
-//   相机、天色 / 雾 / 光照（参数表 look.ts；材质 chailou.effect：高 / 中逐像素 PBR + 太阳阴影 + 泛光，低画质顶点里算烘焙公式）
+//   相机、天色 / 雾 / 光照（参数表 look.ts；材质 chailou.effect：高 / 中逐像素 PBR + 太阳阴影（泛光默认关、开关在 look.ts），低画质顶点里算烘焙公式）
 //   格子楼（WallView：分块转好按 4×4×4 拼组）、塌落整块（CollapseView）、碎渣（DebrisView，每帧合批）
 //   场景清单 / 城市包摆放 / 整栋外壳（SceneView：静态的按 64 米格子合成大网格）
 //   程序模型（ModelView：节点树 1:1，网格按混合方式合并）、特效实例（FxView：每层每帧合批）
@@ -169,6 +169,7 @@ export class World implements GameWorld {
   /** 换一套光照参数（预览调参、手机校色用；立刻生效） */
   applyLook(look: Look) {
     applyLook(look)
+    this.post.pass.exposure = look.exposure
     this.applyClear()
     // 阴影图方向 = 太阳光线前进方向（DirectionalLight 照向节点的 -Z）
     const s = sunFromUrhoDir(look.sunDirUrho)
@@ -183,8 +184,9 @@ export class World implements GameWorld {
   }
 
   /**
-   * 画质 ≈ Prefs.ApplyQuality（look.ts QUALITY）：高 = 逐像素 PBR + 2 级级联阴影（每级 512）+ 泛光（WebGL2 再开 2×MSAA）；
-   * 中 = 逐像素 PBR + 阴影图减半（1 级 30 米），不开泛光（前向直接上屏）；低 = 逐顶点光照、无阴影无泛光，前向直接上屏。
+   * 画质 ≈ Prefs.ApplyQuality（look.ts QUALITY）：高 = 逐像素 PBR + 2 级级联阴影（每级 512）；
+   * 中 = 逐像素 PBR + 阴影图减半（1 级 30 米）；低 = 逐顶点光照、无阴影。三档都前向直接上屏（手机校色后泛光默认关，
+   * look.ts QUALITY.*.bloom 改 true 才走离屏 + 泛光，WebGL2 再按 msaa 开多重采样）。
    * 只换材质 define、阴影和后处理开关，不重建网格。
    */
   quality: QualityName = 'high'

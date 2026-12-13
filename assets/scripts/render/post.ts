@@ -36,6 +36,11 @@ export class ChailouPostPass implements rendering.PipelinePassBuilder {
   material: Material | null = null
   threshold = BLOOM.threshold
   weight = BLOOM.weight
+  /**
+   * 场景图里已经乘过的曝光（look.ts exposure = 原版合成时场景乘的 1 - 权重）。原版亮部按没乘过的 HDR 取阈值、合成时泛光乘权重；
+   * 233 的场景图是乘过的，所以亮部阈值 × 曝光、泛光权重 ÷ 曝光，结果和原版「场景 × 0.75 + 泛光 × 0.25」一样。World.applyLook 设。
+   */
+  exposure = 1
   /** 用几级（1–4）：每级多两个渲染 pass，Cocos 的 JS 渲染图每个 pass 都有不小的 CPU 开销（look.ts QUALITY.bloomLevels） */
   levels = 3
   private readonly params = new Vec4()
@@ -82,11 +87,13 @@ export class ChailouPostPass implements rendering.PipelinePassBuilder {
     const scene = context.colorName as string
     const QH = rendering.QueueHint
     const P = this.params
+    const e = Math.max(1e-3, this.exposure)
+    const thr = this.threshold * e, wgt = this.weight / e
     // 1. 亮部：全分辨率 → 1/4
     let pass = ppl.addRenderPass(this.widths[0], this.heights[0], 'chailou-bloom-prefilter')
     pass.addRenderTarget(this.names[0], gfx.LoadOp.CLEAR, gfx.StoreOp.STORE, clearBlack)
     pass.addTexture(scene, 'sceneTex')
-    P.set(this.threshold, this.weight, 1 / Math.max(1, cameraConfigs.width), 1 / Math.max(1, cameraConfigs.height))
+    P.set(thr, wgt, 1 / Math.max(1, cameraConfigs.width), 1 / Math.max(1, cameraConfigs.height))
     pass.setVec4('bloomParams', P)
     pass.addQueue(QH.OPAQUE).addFullscreenQuad(mat, 0)
     // 2. 逐级降采样
@@ -94,7 +101,7 @@ export class ChailouPostPass implements rendering.PipelinePassBuilder {
       pass = ppl.addRenderPass(this.widths[i], this.heights[i], 'chailou-bloom-down')
       pass.addRenderTarget(this.names[i], gfx.LoadOp.CLEAR, gfx.StoreOp.STORE, clearBlack)
       pass.addTexture(this.names[i - 1], 'bloomTex')
-      P.set(this.threshold, this.weight, 1 / this.widths[i - 1], 1 / this.heights[i - 1])
+      P.set(thr, wgt, 1 / this.widths[i - 1], 1 / this.heights[i - 1])
       pass.setVec4('bloomParams', P)
       pass.addQueue(QH.OPAQUE).addFullscreenQuad(mat, 1)
     }
@@ -103,7 +110,7 @@ export class ChailouPostPass implements rendering.PipelinePassBuilder {
       pass = ppl.addRenderPass(this.widths[i], this.heights[i], 'chailou-bloom-up')
       pass.addRenderTarget(this.names[i], gfx.LoadOp.LOAD, gfx.StoreOp.STORE)
       pass.addTexture(this.names[i + 1], 'bloomTex')
-      P.set(this.threshold, this.weight, 1 / this.widths[i + 1], 1 / this.heights[i + 1])
+      P.set(thr, wgt, 1 / this.widths[i + 1], 1 / this.heights[i + 1])
       pass.setVec4('bloomParams', P)
       pass.addQueue(QH.BLEND).addFullscreenQuad(mat, 2)
     }
@@ -116,7 +123,7 @@ export class ChailouPostPass implements rendering.PipelinePassBuilder {
     pass.addRenderTarget(out, gfx.LoadOp.CLEAR, gfx.StoreOp.STORE, clearBlack)
     pass.addTexture(scene, 'sceneTex')
     pass.addTexture(this.names[0], 'bloomTex')
-    P.set(this.threshold, this.weight, 0, 0)
+    P.set(thr, wgt, 0, 0)
     pass.setVec4('bloomParams', P)
     pass.addQueue(QH.OPAQUE).addFullscreenQuad(mat, 3)
     if (!toScreen) context.colorName = out
