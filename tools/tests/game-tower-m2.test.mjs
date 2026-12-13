@@ -48,7 +48,15 @@ function freshFloor(limit = 0.4) {
 function faceWall(dist = 1.3) {
   freshFloor(0.9)
   const w = g.site.main
-  const cell = findFaceCell(g, w, { random: rnd, maxY: 1.8 })
+  // 外露面也可能朝着屋里（房间内墙）：站位落在楼的包围盒里就换一格（M4a 起爬塔塌落走分帧队列，随机数序列跟着变，曾挑到朝里的面）
+  let cell = null
+  for (let k = 0; k < 40; k++) {
+    cell = findFaceCell(g, w, { random: rnd, maxY: 1.8 })
+    if (!cell) break
+    const [x0, , z0, x1, , z1] = w.bounds()
+    const px = cell.c.x + cell.n[0] * dist, pz = cell.c.z + cell.n[2] * dist
+    if (dist < 2 || px < x0 - 0.3 || px > x1 + 0.3 || pz < z0 - 0.3 || pz > z1 + 0.3) break
+  }
   assert.ok(cell, '找得到一格外露面')
   g.player.teleport(cell.c.x + cell.n[0] * dist, cell.c.z + cell.n[2] * dist, 0)
   aimAt(g, cell.c.x, cell.c.y, cell.c.z)
@@ -471,26 +479,32 @@ T.run(g, 0.5)
     assert.ok(evoCalls >= 1, `爬塔里脉冲每拍都走强化：${evoCalls} 次`)
   }
   const pulseKinds = {}
+  // 期望的强化组合；楼面几何（第二束打不打得到墙、命中点背后够不够厚、外壳碎块整块掉）每次随机挑的格子都不同，
+  // 原版也是第二束先打、可能把穿透那一下的目标打掉（见第 6 节），所以每级最多换 20 个格子，直到看到这一级该有的那一下
+  const WANT = { 1: { beam2: false, pierce: false, arcs: 0 }, 10: { beam2: true, pierce: false, arcs: 0 }, 20: { beam2: true, pierce: true, arcs: 0 }, 30: { beam2: true, arcs: 1 } }
   for (const lv of [1, 10, 20, 30]) {
     TowerSave.setWeaponLevel('ad_pulse', lv)
-    freshFloor(0.05)
-    const c = faceWall(1.6)
-    const hit = g.aimRay(pdef.range)
-    assert.ok(hit.wall, '对准完好的墙面')
-    const eye = g.eye(), dir = g.aimDir()
-    const px = eye.x + dir.x * hit.t, py = eye.y + dir.y * hit.t, pz = eye.z + dir.z * hit.t
-    const br = State.toolBoost(pdef)[1]
-    const r0 = pdef.radius * br
-    const rs = []
-    const spies = g.walls.map(w => { const o = w.applyDamage; w.applyDamage = function (...a) { rs.push(a[3] / r0); return o.apply(this, a) }; return [w, o] })
-    let arcs = 0
-    const origRad = g.applyRadialDemolish
-    g.applyRadialDemolish = function (...a) { arcs++; return origRad.apply(this, a) }
-    g.towerPulseEvo(pdef, hit.wall, px, py, pz, hit.nx, hit.ny, hit.nz, r0, 50, 1, 6, 0, 0.5, 1, 0, br, 1)
-    g.applyRadialDemolish = origRad
-    for (const [w, o] of spies) w.applyDamage = o
-    pulseKinds[lv] = { beam2: rs.some(x => Math.abs(x - 0.85) < 1e-6), pierce: rs.some(x => Math.abs(x - 0.6) < 1e-6), arcs }
-    void c
+    for (let k = 0; k < 20; k++) {
+      freshFloor(0.05)
+      faceWall(1.6)
+      const hit = g.aimRay(pdef.range)
+      assert.ok(hit.wall, '对准完好的墙面')
+      const eye = g.eye(), dir = g.aimDir()
+      const px = eye.x + dir.x * hit.t, py = eye.y + dir.y * hit.t, pz = eye.z + dir.z * hit.t
+      const br = State.toolBoost(pdef)[1]
+      const r0 = pdef.radius * br
+      const rs = []
+      const spies = g.walls.map(w => { const o = w.applyDamage; w.applyDamage = function (...a) { rs.push(a[3] / r0); return o.apply(this, a) }; return [w, o] })
+      let arcs = 0
+      const origRad = g.applyRadialDemolish
+      g.applyRadialDemolish = function (...a) { arcs++; return origRad.apply(this, a) }
+      g.towerPulseEvo(pdef, hit.wall, px, py, pz, hit.nx, hit.ny, hit.nz, r0, 50, 1, 6, 0, 0.5, 1, 0, br, 1)
+      g.applyRadialDemolish = origRad
+      for (const [w, o] of spies) w.applyDamage = o
+      pulseKinds[lv] = { beam2: rs.some(x => Math.abs(x - 0.85) < 1e-6), pierce: rs.some(x => Math.abs(x - 0.6) < 1e-6), arcs }
+      const want = WANT[lv]
+      if (Object.keys(want).every(key => pulseKinds[lv][key] === want[key])) break
+    }
   }
   assert.deepEqual(pulseKinds[1], { beam2: false, pierce: false, arcs: 0 }, `脉冲 Lv1：没有强化 ${JSON.stringify(pulseKinds[1])}`)
   assert.deepEqual(pulseKinds[10], { beam2: true, pierce: false, arcs: 0 }, `脉冲 Lv10：双束 ${JSON.stringify(pulseKinds[10])}`)

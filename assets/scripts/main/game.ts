@@ -60,6 +60,8 @@ import { TowerGlue, isTowerContract } from './tower-glue'
 import { TowerFx } from '../game/art/tower-fx'
 import { buildTowerBeacon } from '../game/art/tower-beacon'
 import { buildTowerHammer, setWeaponGlow, WEAPON_GLB, WeaponMeshData } from '../game/art/tower-weapon-model'
+import { ArsenalGlue } from './arsenal-glue'
+import { TowerArsenal } from '../game/tower/tower-arsenal'
 
 const { min, max, floor, sqrt, abs, sin, cos, atan2, ceil } = Math
 const DEG = 180 / Math.PI
@@ -157,6 +159,8 @@ export class MainGame {
   readonly district = district
   /** 爬塔「拆遍全城」接线 + 爬塔界面状态（main/tower-glue.ts） */
   readonly tower: TowerGlue
+  /** 爬塔超级武器（M4a：ctx / 分帧塌落队列 / 持续体 / 模型，main/arsenal-glue.ts） */
+  readonly arsenal: ArsenalGlue
   random: () => number = Math.random
 
   // ------------------------------------------------------------------ main.lua 第 74–122 行的局部变量
@@ -274,8 +278,10 @@ export class MainGame {
     this.world = deps.world
     this.isMobile = !!deps.mobile
     this.player = new Player(this.walls)
-    this.tools = new Tools((tool, charge) => this.onImpact(tool, charge), (tool, charge) => this.onSwing(tool, charge))
+    this.tools = new Tools((tool, charge) => this.onImpact(tool, charge), (tool, charge) => this.onSwing(tool, charge), tool => this.arsenal.onRelease(tool))
     this.tools.defResolver = id => State.toolDef(id) // 爬塔要能拿破城巨锤（≈ Tools.lua toolDef = State.ToolDef）
+    this.tools.arsenalOf = id => TowerArsenal.get(id) ?? null // 超级武器的专属姿态 / 防穿模参数（原版 W.poses / W.viewFit）
+    this.arsenal = new ArsenalGlue(this)
     // 原版 2bf27d7 Tools.lua 读 State.towerProvider：爬塔里每把武器单独冷却、按 ToolCdMul 折算、暂停时冻结、点按缓冲
     this.tools.tower = { active: () => Tower.active(), cooldownPaused: () => Tower.isCooldownPaused(), cdMul: id => State.toolCdMul(id) }
     this.lightWalls = new LightWalls(this.world)
@@ -324,16 +330,19 @@ export class MainGame {
   /** 爬塔武器模型几何（world.loadWeaponMesh；读到了就把先借来的大锤模型换掉） */
   private weaponMeshes = new Map<string, WeaponMeshData>()
   private loadWeaponMeshes() {
+    // 破城巨锤开机就读；超级武器第一次要建模型时才读（懒加载，arsenal-glue buildView）
+    for (const id of Object.keys(WEAPON_GLB)) if (!this.arsenal.hasMesh(id)) this.loadWeaponMesh(id)
+  }
+  /** 读一把武器的 .glb 几何（读到了就把先借来的占位模型换掉） */
+  loadWeaponMesh(id: string) {
     const w = this.world
     if (!w.loadWeaponMesh) return
-    for (const id of Object.keys(WEAPON_GLB)) {
-      w.loadWeaponMesh(id).then(d => {
-        if (!d) return
-        this.weaponMeshes.set(id, d)
-        const vm = this.viewModels.get(id)
-        if (vm && vm.fallback) { this.world.remove(vm.handle); this.viewModels.delete(id) }
-      }, e => this.log('[weapon] 读模型出错：' + String(e)))
-    }
+    w.loadWeaponMesh(id).then(d => {
+      if (!d) return
+      this.weaponMeshes.set(id, d)
+      const vm = this.viewModels.get(id)
+      if (vm && vm.fallback) { this.world.remove(vm.handle); this.viewModels.delete(id) }
+    }, e => this.log('[weapon] 读模型出错：' + String(e)))
   }
 
   log(msg: string) { if (this.deps.log) this.deps.log(msg) }
@@ -557,7 +566,7 @@ export class MainGame {
     // 碎渣、坍塌、炸药
     Debris.init(this.walls)
     Collapse.init(this.walls)
-    Collapse.onImpact = (x, y, z, cells, speed) => this.onChunkImpact(x, y, z, cells, speed)
+    Collapse.onImpact = (x, y, z, cells, speed, quota) => this.onChunkImpact(x, y, z, cells, speed, quota)
     Collapse.onPlayerHit = () => this.onPlayerHit()
     Collapse.onTopple = (x, z, dx, dz, L) => this.onToppleLanded(x, z, dx, dz, L)
     Collapse.onSfx = (name, opts) => this.sfx(name, opts)
@@ -1034,6 +1043,7 @@ export class MainGame {
 
   /** 打掉格子之后：倾倒判定 → 支撑力 → 塌落；返回塌落格子 ≈ settleStructure */
   settleStructure(w: Wall): WallCellRef[] {
+    if (Tower.active()) return this.arsenal.settleStructure(w) // 原版 2bf27d7 第 634–709 行：爬塔统一进超武分帧队列
     if (w === this.site.main && this.tryTopple(w)) {
       if (!w.cleared && w.solid <= w.total * CFG.ClearThreshold) this.onMainCleared(w)
       return []
@@ -1266,7 +1276,7 @@ export class MainGame {
   /**
    * 范围爆破伤害（火箭弹 / 奇点坍缩弹 / 巨锤冲击波 / 震裂区共享）≈ applyRadialDemolish（原版 2bf27d7 第 998–1060 行）。
    * 爬塔（tool 给了时）：爆炸类武器吃「防爆」词缀 ×0.6；每栋按爆心所在格算承重减伤 / 降档。
-   * 原版爬塔把要结算的楼丢进超武分帧队列 ars_.queueTowerSettle（M4）；233 先照合同走 pendingSettle（下一拍结算）。
+   * 爬塔把要结算的楼丢进超武分帧队列（ars_.queueTowerSettle，M4a 起），合同照旧 pendingSettle（下一拍结算）。
    */
   applyRadialDemolish(pos: V3T, normal: V3T, radius: number, damage: number, power: number, isUltimate: boolean, tool?: ToolDef | null) {
     const towerOn = Tower.active()
@@ -1295,10 +1305,12 @@ export class MainGame {
         this.lootSafes(w, r.destroyed)
         Flow.noteCells(r.destroyed.length * w.vol)
         this.hurtProtected(w, r.destroyed.length)
-        this.pendingSettle.add(w)
+        if (towerOn) this.arsenal.queueTowerSettle(w) // 原版 2bf27d7 第 1027 行：爬塔进超武分帧队列
+        else this.pendingSettle.add(w)
       }
     }
     propsDamageSphere(pos[0], pos[1], pos[2], radius * 1.6, isUltimate ? 60 : 35, 6)
+    if (towerOn && totalGone > 0) this.arsenal.recordCellsUsed(totalGone) // 第 1036 行：算进每帧 3000 格预算
     if (State.trialTool && State.tool === State.trialTool) {
       Crates.noteTrialCells(totalGone)
       Training.noteTrial(totalGone)
@@ -1347,6 +1359,7 @@ export class MainGame {
     const ck = this.skillCdKey(cur)
     this.ultCd = (ck && !(cur as any)?.arsenal && !Tower.active()) ? (this.skillCds.get(ck) ?? 0) : 0
     this.tools.resetTowerCooldowns()
+    if (this.arsenal) this.arsenal.clear() // ars_.clear 的队列 / 预算 / 超武持续体部分
   }
 
   /**
@@ -1365,6 +1378,7 @@ export class MainGame {
     }
     const towerOn = Tower.active()
     const nextCd = towerOn ? Tower.skillCooldown(tool) : (sk.cd ?? tool.ultimateCd ?? 10.0)
+    if (this.arsenal.fireSkill(tool, cdKey, nextCd)) return // 原版第 2659–2677 行：超级武器的大招（放成功才上冷却）
     if (cdKey) this.skillCds.set(cdKey, nextCd)
     this.ultCd = nextCd
     const eye = this.eye(), dir = this.aimDir()
@@ -1395,6 +1409,7 @@ export class MainGame {
   /** 工具挥到位 / 连续出手的一拍 ≈ onImpact */
   onImpact(tool: ToolDef, charge: number) {
     this.impacts++
+    if (this.arsenal.onImpact(tool, charge)) return // 原版 2bf27d7 第 2711–2724 行：超级武器 W.Fire
     if (tool.mode === 'place') {
       this.placeCharge(tool)
       return
@@ -1580,7 +1595,8 @@ export class MainGame {
     // 失去支撑的部分整块塌下来 / 水塔倾倒
     let fallen: WallCellRef[] = []
     if (nDestroyed > 0) {
-      if (auto) this.pendingSettle.add(wall)
+      if (towerOn) fallen = this.arsenal.meleeSettle(wall, auto) // 原版第 3023–3030 行：爬塔进分帧队列 / 被拦下时提示推迟
+      else if (auto) this.pendingSettle.add(wall)
       else fallen = this.settleStructure(wall)
     }
 
@@ -1749,13 +1765,14 @@ export class MainGame {
 
   /** ≈ onSwing（原版 2bf27d7：破城巨锤挥下去拉一道拖尾，蓄力 ≥0.85 是金色加粗那种） */
   onSwing(tool: ToolDef, charge?: number) {
+    if (this.arsenal.onSwing(tool, charge)) return // 原版第 3090–3099 行：超级武器 W.Swing
     if (tool.charge || tool.vehicle) this.sfx('whoosh', { gain: 0.7 })
     if (tool.id === 'tower_hammer') TowerFx.spawnSwingTrail(this.eye(), this.aimDir(), (charge ?? 0) >= 0.85)
   }
 
   // ================================================================== 坍塌回调（≈ 第 999–1061 行）
   /** 塌下来的整块落地：砸坏落点附近的结构，按距离震屏 ≈ onChunkImpact */
-  onChunkImpact(x: number, y: number, z: number, cells: number, speed: number) {
+  onChunkImpact(x: number, y: number, z: number, cells: number, speed: number, quota?: any) {
     this.district.wake(x, z, 4.0)
     // 第三章定向倒塌：大块落地时记一笔，落够 400 格就判——六成以上落进黄区算倒对了
     if (this.levelInfo && Contract.working() && Contract.special() === 'topple' && Contract.toppled === undefined && cells >= 6) {
@@ -1776,9 +1793,9 @@ export class MainGame {
     // 原版 2bf27d7：爬塔塌落砸击 × 楼层耐久（impactScale，和 towerHpMul 同比例）
     const damage = (CFG.Collapse.crushBase + speed * CFG.Collapse.crushPerSpeed) * (Tower.active() ? Tower.impactScale() : 1.0)
     propsDamageSphere(x, y + 0.5, z, radius + 0.8, damage * 2 + cells * 0.3, 4)
-    const inTransit = Tower.active() && Tower.inTransit()
-    for (const w of this.walls.slice()) {
-      if (inTransit && !this.isCurrentTowerPlotWall(w)) continue // 原版 2bf27d7 第 3162 行（爬塔的单帧预算 / 来源配额是 M4）
+    // 原版 2bf27d7 第 3159–3186 行：爬塔受每帧 3000 格预算与碎块自带来源配额约束，deferSettle 进分帧队列；合同照旧同步
+    if (Tower.active()) this.arsenal.chunkImpact(x, y, z, radius, damage, quota)
+    else for (const w of this.walls.slice()) {
       const r = w.applyDamage(x, y + 0.12, z, radius, damage, 3, null, null, null, null)
       this.finishTransitIfTargetHit(w, r.destroyed.length, r.damaged)
       if (r.destroyed.length > 0) {
@@ -3199,7 +3216,12 @@ export class MainGame {
     let model: ModelNode
     let fallback = false
     const wm = WEAPON_GLB[id] ? this.weaponMeshes.get(id) : undefined
-    if (id === 'tower_hammer' && wm) {
+    const av = this.arsenal.hasMesh(id) ? this.arsenal.buildView(id, holder, palette(), wm) : null
+    if (av) {
+      // 爬塔超级武器（原版 TowerArsenal.BuildMeshView）：.glb 几何 + 原版调色板 + 手套；没读到先占位（懒加载）
+      model = av.model
+      fallback = av.fallback
+    } else if (id === 'tower_hammer' && wm) {
       // 原版 2bf27d7 Tools.lua buildTowerHammer：.glb 几何 + 原版调色板 + 双手手套
       model = buildTowerHammer(holder, palette(), wm)
     } else {
@@ -3229,6 +3251,7 @@ export class MainGame {
     poseViewModel(vm.holder, vm.model, cur, this.tools.pose)
     // 原版 Tools.lua 第 1668–1671 行：巨锤 glow 槽每帧按 pulse 调亮（待机呼吸 / 蓄力最高 ×4.2）
     if (cur.id === 'tower_hammer' && !vm.fallback) setWeaponGlow(vm.model, this.tools.glowPulse())
+    else if ((cur as any).arsenal && !vm.fallback) this.arsenal.syncGlow(cur.id, vm.model, this.tools.glowPulse())
     this.world.updateModel(vm.handle, vm.holder)
   }
 
@@ -3294,6 +3317,7 @@ export class MainGame {
 
   private updateInner(realDtIn: number, input: GameInput, toolbar: string[]) {
     const realDt = min(realDtIn, 0.05)
+    this.arsenal.beginFrame() // 原版 2bf27d7 第 5500 行 ars_.beginFrame
     this.frame++
     if (this.frozen) return
     const towerOn = Tower.active()
@@ -3370,6 +3394,7 @@ export class MainGame {
     const clear = this.aimRay(2.5)
     this.tools.setWallClearance(clear.wall ? clear.t : 10.0)
     // 加速卡：出手 ×1.3；爬塔再乘手速技能 / 三选一 / 狂暴（原版 2bf27d7 swingMul）
+    this.arsenal.beforeTools(actionBlocked) // 原版第 5597–5604 行：超武按等级同步数值、弹窗时打断蓄力 / 按住
     const swingMul = Buffs.swingMul() * (towerOn ? Tower.swingMul() : 1.0)
     // 原版 2bf27d7 第 5606 行：出手按 dt × 加速，爬塔武器的呼吸 / 点按缓冲按真实时间
     this.tools.update(dt * swingMul, held, this.player.bobAmount, this.player.bobPhase, this.weakTimer > 0, realDt)
@@ -3394,13 +3419,17 @@ export class MainGame {
     this.blast.update(realDt)
     Collapse.update(dt, this.player.x, this.player.y, this.player.z, CFG.Player.radius, CFG.Player.height)
 
-    // 连续工具攒下的支撑力结算
-    this.settleTimer += realDt
-    if (this.settleTimer >= 0.15 || !this.tools.isFiring()) {
-      this.settleTimer = 0.0
-      for (const w of Array.from(this.pendingSettle)) {
-        this.pendingSettle.delete(w)
-        if (this.walls.includes(w)) this.settleStructure(w)
+    // 连续工具攒下的支撑力结算（爬塔：超武持续体 + 分帧塌落队列，原版 2bf27d7 第 5670–5720 行）
+    if (towerOn) {
+      this.arsenal.update(dt, realDt, modal, held)
+    } else {
+      this.settleTimer += realDt
+      if (this.settleTimer >= 0.15 || !this.tools.isFiring()) {
+        this.settleTimer = 0.0
+        for (const w of Array.from(this.pendingSettle)) {
+          this.pendingSettle.delete(w)
+          if (this.walls.includes(w)) this.settleStructure(w)
+        }
       }
     }
     this.propToastT = max(0, this.propToastT - realDt)
@@ -3444,6 +3473,7 @@ export class MainGame {
     // 爬塔武器特效（原版 2bf27d7 第 5742 行 TowerFx.Update(dt)：跟着顿帧 / 慢动作走）
     TowerFx.update(dt)
     this.world.drawFx('towerfx', TowerFx.list())
+    this.arsenal.syncFx() // 超武自己挂的场景节点（粘弹 / 甩球残影）
 
     // 碎渣与吸附（吸渣器开火时开启 3D 负压旋风并把碎渣直接拉进吸口）
     const vacActive = !!curTool && curTool.mode === 'suck' && this.tools.isFiring() && (curTool.autoCompress || !State.bagFull())
@@ -3603,6 +3633,7 @@ export class MainGame {
           aim.ok = true
         }
       }
+      if (!modal) this.arsenal.aimText(tool, aim) // 原版第 5923–5934 行：超武自己的准星文字
     } else if (tool && !modal && tool.mode === 'place') {
       aim.ok = this.aimRay(tool.range + State.toolBoost(tool)[2]).wall !== null
     }
@@ -3838,6 +3869,8 @@ export class MainGame {
       towerSetConsecFails: (k: number) => { TowerSave.data.consecFails = Math.max(0, Math.floor(k || 0)); TowerSave.save() },
       // 爬塔 M2（验收截图 / 场景测试用）：特效、武器等级、拥有、放大招
       towerFx: TowerFx,
+      // 爬塔 M4a：超武框架（分帧队列统计 / 调试）
+      arsenal: g.arsenal, towerArsenal: TowerArsenal,
       towerOwn: (id: string) => { TowerSave.ownWeapon(id, false); TowerSave.syncToState(State as any, Run as any) },
       towerSetWeaponLevel: (id: string, lv: number) => TowerSave.setWeaponLevel(id, lv),
       skill: () => g.fireUltimate(),

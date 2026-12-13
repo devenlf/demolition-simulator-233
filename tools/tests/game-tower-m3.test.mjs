@@ -206,14 +206,14 @@ TowerSave.data.starter = 3 // 破城巨锤满段（M2 已测；这里只要好�
   const info = Tower.lastWinCardInfo()
   assert.equal(info.bossFreeGranted, true, 'Boss 送 1 次免费升级')
   assert.ok((TowerSave.data.freeUps ?? 0) >= free0)
-  // Boss 卡「解锁<武器>」指向 M4 还没移植的超级武器：拦下（不拉视频、不给武器）
+  // Boss 卡「解锁<武器>」：第 30 层是雷霆链锤——M3 时还没移植、拦下提示「暂未实装」；M4a 起已移植，看完视频直接到手
   assert.ok(info.bossWeapon && info.bossWeapon.id, `第 30 层 Boss 解锁 ${info.bossWeapon && info.bossWeapon.id}`)
   const bw = info.bossWeapon.id
   const nLog = g.hud.log.length
   g.tower.cardAction('winWeapon')
   await settle()
-  assert.equal(TowerSave.hasWeapon(bw), false, 'M4 超级武器没被解锁')
-  assert.ok(g.hud.log.slice(nLog).some(x => x.text === '暂未实装'), '提示「暂未实装」')
+  assert.equal(TowerSave.hasWeapon(bw), true, `Boss 卡看完：${bw} 到手（M4a 起已移植）`)
+  assert.ok(!g.hud.log.slice(nLog).some(x => x.text === '暂未实装'), '不再提示「暂未实装」')
   // 三选一 + 换一批（tower_reroll）
   const offer = Tower.buffOffer()
   assert.ok(offer && offer.cards.length === 3 && !offer.rerolled, 'Boss 层三选一')
