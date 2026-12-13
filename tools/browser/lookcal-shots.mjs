@@ -161,12 +161,22 @@ await cb('onContractMini', true).catch(() => {})
 await sleep(200)
 
 // ---------------------------------------------------------------- 03：原地转一圈
+// --refl（新构建才有 world.fxDebug）：同一帧冻结后再截一张反射方向 <名>_refl.png（tools/lookcal/envfit.mjs 按原版环境图推算锤头颜色）
+const refl = args.includes('--refl') && await ev(() => typeof globalThis.__chailou.world.fxDebug === 'function')
 if (want('03')) {
   const names = ['000度', '045度', '090度', '135度', '180度', '225度', '270度', '315度']
   for (let k = 0; k < 8; k++) {
     await place(TURN_POS.x, TURN_POS.z, TURN_YAW[k], TURN_POS.pitch)
     await sleep(700)
+    if (refl) await ev(() => { globalThis.__chailou.game.frozen = true })
     await shot('03_turn360_' + names[k])
+    if (refl) {
+      await ev(() => globalThis.__chailou.world.fxDebug('refl'))
+      await sleep(400)
+      await page.screenshot({ path: join(out, '03_turn360_' + names[k] + '_refl.png') })
+      await ev(() => { const c = globalThis.__chailou; c.world.fxDebug('off'); c.game.frozen = false })
+      await sleep(300)
+    }
   }
 }
 
