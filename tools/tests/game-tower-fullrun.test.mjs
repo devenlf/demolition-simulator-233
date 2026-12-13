@@ -21,7 +21,7 @@
 import assert from 'node:assert/strict'
 import { loadGame, flush, lcg } from './_game.mjs'
 
-const T = await loadGame(['assets/scripts/game/level-site', 'assets/scripts/game/tower/tower-hud'])
+const T = await loadGame(['assets/scripts/game/level-site', 'assets/scripts/game/tower/tower-hud', 'assets/scripts/game/tower/arsenal/index'])
 const M = T.M
 const { State, Contract, UiGlue, Resume, Records, Tower, TowerSave, TowerTune, TowerBuffs, TowerCards, Collapse, Flow, district, CFG, TOWER_SAVE_KEY } = M
 const settle = async () => { for (let i = 0; i < 4; i++) await flush() }
@@ -79,7 +79,9 @@ const EXP_BOSS_WEAPON = {
   60: ['flail', '链枷'], 70: ['black_hole', '黑洞'], 80: ['railgun', '轨道炮'], 90: ['airstrike', '空袭'], 100: ['quake_piler', '打桩机'],
   110: ['tornado', '风'], 120: ['nuke', '核爆弹'],
 }
-const PORTED = new Set(['ad_pulse', 'ad_rocket', 'ad_plasma'])
+// 已移植能解锁的：合同模式现成三把 + 已装进超武注册表的（M4a 五把；M4b 合进来后自动跟上）
+const isPorted = id => ['ad_pulse', 'ad_rocket', 'ad_plasma'].includes(id) || M.arsenalPorted(id)
+const EXP_UNLOCKED = Object.keys(EXP_BOSS_WEAPON).map(Number).sort((x, y) => x - y).map(f => EXP_BOSS_WEAPON[f][0]).filter(isPorted)
 
 // ================================================================ 环境
 let g, glue, cb
@@ -532,7 +534,7 @@ for (let f = 1; f <= LAST; f++) {
   } else {
     assert.equal(cards().win.nextBtn.text, `去第 ${f + 1} 层`)
   }
-  // ---- Boss：送免费升级；解锁武器（已移植的看视频解锁；M4 的拦下「暂未实装」）；×2
+  // ---- Boss：送免费升级；解锁武器（已移植的看视频解锁；还没移植的拦下「暂未实装」）；×2
   if (TowerTune.kind(f) === 'boss') {
     assert.equal(TowerSave.data.freeUps, Math.min(TD.FREE_UP_MAX_STOCK, freeBefore + 1), `第 ${f} 层 Boss 送免费升级`)
     assert.equal(cards().win.bossFreeBadge.visible, freeBefore < TD.FREE_UP_MAX_STOCK, '「Boss 通关赠送：免费升级 +1」（库存满了不送、不出）')
@@ -541,7 +543,7 @@ for (let f = 1; f <= LAST; f++) {
     if (ew) {
       assert.ok(bw && bw.id === ew[0], `第 ${f} 层 Boss 解锁 ${ew[0]}（${bw && bw.id}）`)
       assert.ok(cards().win.weaponBtn.visible && cards().win.weaponBtn.text.includes(ew[1]), `第 ${f} 层按钮「${cards().win.weaponBtn.text}」`)
-      if (PORTED.has(ew[0])) {
+      if (isPorted(ew[0])) {
         if (f === 10) {
           T.setAd('fail')
           cb.onTowerCard('winWeapon')
@@ -668,8 +670,8 @@ for (let f = 1; f <= LAST; f++) {
 const floorsSec = (performance.now() - t0Floors) / 1000
 assert.ok(realTransit >= 5 && walkTransit >= 5, `真等 3 秒直达 ${realTransit} 次、走进本块 ${walkTransit} 次`)
 assert.equal(failTested, 4)
-assert.deepEqual(bossUnlocked, ['ad_pulse', 'ad_rocket', 'ad_plasma'])
-assert.equal(bossBlocked.length, 9)
+assert.deepEqual(bossUnlocked, EXP_UNLOCKED)
+assert.equal(bossBlocked.length, Object.keys(EXP_BOSS_WEAPON).length - EXP_UNLOCKED.length)
 assert.deepEqual(titleAt, { T06: 100, T07: 120, T08: 160, T09: 240 }, '加固克星 / 塔顶之王 / 无尽拆迁 / 永不停工按真实楼层解锁')
 console.log(`  第 1–${LAST} 层逐层打通（${floorsSec.toFixed(1)} 秒）：整图装 ${worldLoads()} 次、District 装 ${districtLoads} 次；过图真等 3 秒直达 ${realTransit} 次 / 走进本块 ${walkTransit} 次；` +
   `失败卡 ${failTested} 次；第 2 层真拆单帧最慢 ${f2MaxMs.toFixed(1)} ms；Boss 解锁 ${bossUnlocked.join(' ')}、拦下 M4 ${bossBlocked.length} 把；塔钱包 ${expCoins} ✓`)
