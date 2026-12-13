@@ -16,6 +16,7 @@ export async function loadGame() {
     'assets/scripts/game/district', 'assets/scripts/game/achieve', 'assets/scripts/game/train-yard', 'assets/scripts/game/interior',
     'assets/scripts/game/tower/tower', 'assets/scripts/game/tower/tower-save', 'assets/scripts/game/tower/tower-cards', 'assets/scripts/game/tower/tower-tune',
     'assets/scripts/game/tower/tower-growth', 'assets/scripts/game/tower/tower-buffs', 'assets/scripts/main/tower-views', 'assets/scripts/game/wall',
+    'assets/scripts/game/art/tower-fx', 'assets/scripts/game/art/tower-weapon-model', 'assets/scripts/game/tower/tower-weapons',
   ])
   const store = new Map()
   const storage = {
@@ -61,7 +62,7 @@ export async function loadGame() {
       const rr = store.get(RECORDS_KEY)
       Records.reset()
       if (rr) Records.load(JSON.parse(rr))
-      const world = new NullWorld({ buildMeshes: !!opts.buildMeshes })
+      const world = new NullWorld({ buildMeshes: !!opts.buildMeshes, weaponMesh: opts.weaponMesh })
       const g = new MainGame({
         world, syntySync, mobile: !!opts.mobile,
         sfx: { play: (n) => sfx.push(n), loop: () => ({ stop() {} }) },

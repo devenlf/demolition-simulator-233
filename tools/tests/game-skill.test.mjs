@@ -44,17 +44,17 @@ function frame(g, press) {
   v = view()
   assert.ok(v.hud.ult.cd > 9 && v.hud.ult.cdMax === 10)
   // 出手冷却：接单 / 自由拆 / 开合同板清零
-  g.tools.cooldown = 3
+  g.tools.cds.set('__contract__', 3) // 合同模式那一份出手冷却（tools.ts CONTRACT_CD_KEY）
   cb.onPause(); cb.onPauseBoard()
-  assert.equal(g.tools.cooldown, 0, '开合同板：出手冷却清零')
+  assert.equal(g.tools.cooldownOf(), 0, '开合同板：出手冷却清零')
   cb.onPopupClose('board')
-  g.tools.cooldown = 3
+  g.tools.cds.set('__contract__', 3) // 合同模式那一份出手冷却（tools.ts CONTRACT_CD_KEY）
   g.freeMode()
-  assert.equal(g.tools.cooldown, 0, '自由拆：出手冷却清零')
-  g.tools.cooldown = 3
+  assert.equal(g.tools.cooldownOf(), 0, '自由拆：出手冷却清零')
+  g.tools.cds.set('__contract__', 3) // 合同模式那一份出手冷却（tools.ts CONTRACT_CD_KEY）
   await g.requestStart('shack')
   await settle()
-  assert.equal(g.tools.cooldown, 0, '接单：出手冷却清零')
+  assert.equal(g.tools.cooldownOf(), 0, '接单：出手冷却清零')
   console.log('  电脑：技能按钮、Q 放、冷却；接单 / 自由拆 / 开合同板清出手冷却 ✓')
 }
 

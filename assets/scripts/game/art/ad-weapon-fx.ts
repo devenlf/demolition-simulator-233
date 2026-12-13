@@ -150,7 +150,7 @@ export class AdWeaponFx {
   }
 
   /** ≈ AdWeaponFx.SetPlasmaBeam：5m 蓝焰炮开火时每帧给炮口和光束终点（不开火传 false） */
-  setPlasmaBeam(active: boolean, fromPos?: V3T | null, toPos?: V3T | null) {
+  setPlasmaBeam(active: boolean, fromPos?: V3T | null, toPos?: V3T | null, widthMul?: number) {
     if (!active || !fromPos || !toPos) {
       if (this.beam.on) this.beamVisible(false)
       return
@@ -168,19 +168,21 @@ export class AdWeaponFx {
     const mid = from.add(to).mul(0.5)
     const qCyl = dir.y < -0.9999 ? euler(180, 0, 0) : fromTo(v3(0, 1, 0), dir)
     const qFwd = fromTo(v3(0, 0, 1), dir)
-    const pulse = 1.0 + sin(time * 42.0) * 0.22
+    // 原版 2bf27d7：widthMul（爬塔蓝焰炮 Lv10 光束 ×1.65 × 单武器范围调参）同时放大光束、命中光球、旋环
+    const wm = widthMul ?? 1.0
+    const pulse = (1.0 + sin(time * 42.0) * 0.22) * wm
     const B = this.beam
     setPos(B.core, mid); setRot(B.core, qCyl); setScale(B.core, 0.042 * pulse, len, 0.042 * pulse)
     setPos(B.outer, mid); setRot(B.outer, qCyl); setScale(B.outer, 0.115 * pulse, len, 0.115 * pulse)
     setPos(B.hitOrb, to)
-    const hs = 0.42 + sin(time * 34.0) * 0.12
+    const hs = (0.42 + sin(time * 34.0) * 0.12) * wm
     setScale(B.hitOrb, hs, hs, hs)
     B.rings.forEach((rn, i0) => {
       const i = i0 + 1
       const u = ((i - 1) / 3.0 + time * 2.8) % 1.0
       setPos(rn, from.add(dir.mul(len * u)))
       setRot(rn, qFwd.mul(euler(0, 0, time * 360 + i * 90)))
-      const rr = 0.09 + 0.24 * sin(u * pi)
+      const rr = (0.09 + 0.24 * sin(u * pi)) * wm
       setScale(rn, rr, rr, 0.12)
     })
   }
