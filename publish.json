@@ -3,7 +3,6 @@
   "packageType": 1024,
   "isLandscape": true,
   "revenueTypes": [
-    1,
     2
   ],
   "properties": [
@@ -11,21 +10,27 @@
       "type": 1
     }
   ],
-  "icon": "store-assets/taptap-233/icon-512.png",
+  "icon": "https://sakura-build-v2.233leyuan.com/developer/ai/resource/c19760b40dd8470ca6ce0f5377ed0949scu.png",
   "snapshots": [
-    "store-assets/taptap-233/snapshot-1.jpg",
-    "store-assets/taptap-233/snapshot-2.jpg",
-    "store-assets/taptap-233/snapshot-3.jpg",
-    "store-assets/taptap-233/snapshot-4.jpg",
-    "store-assets/taptap-233/snapshot-5.jpg"
+    "https://sakura-build-v2.233leyuan.com/developer/ai/resource/48eb7e82a023494899cc128f91fefe94fov.jpg",
+    "https://sakura-build-v2.233leyuan.com/developer/ai/resource/0cc7b332d03742ebaa96dbe06f728d39nig.jpg",
+    "https://sakura-build-v2.233leyuan.com/developer/ai/resource/710b69e1fffd42fb990a94871cb4b998trb.jpg",
+    "https://sakura-build-v2.233leyuan.com/developer/ai/resource/e72c119df40c4e24b30ae4e6d02078f3ncn.jpg",
+    "https://sakura-build-v2.233leyuan.com/developer/ai/resource/50158ac914fc48d29b9f37c58e14c0c0yxb.jpg"
   ],
-  "cover2": "store-assets/taptap-233/cover2-1920x1080.jpg",
+  "cover2": "https://sakura-build-v2.233leyuan.com/developer/ai/resource/0245734cda9344d8be31df11613c7f83cmb.jpg",
   "video": {
-    "video": "store-assets/taptap-233/gameplay-video-1920x1080.mp4",
-    "cover": "store-assets/taptap-233/video-cover-1920x1080.jpg"
+    "video": "https://sakura-build-v2.233leyuan.com/developer/ai/resource/b22fb153a0b04e02b5ca6ad2f7184c3bfhf.mp4",
+    "cover": "https://sakura-build-v2.233leyuan.com/developer/ai/resource/7bf51812d5954bc7b2b715f227e225a0iow.jpg"
   },
   "brief": "从砸一面墙开始，把一栋栋楼拆成平地！",
-  "description": "从一把羊角锤、一面红砖墙开始，接下城里一份份拆除合同，把老平房、筒子楼、烂尾大厦一栋栋拆成平地！第一人称低多边形画风，砖块会碎、楼板会塌、整栋楼会一层层压下来——每一锤都看得见、听得见。\n【真的能拆的楼】走进楼里砸墙掏柱，楼会按承重一层层塌落；先拆哪面墙、留哪根柱子，全看你的判断。\n【从手锤到重型机械】羊角锤、撬棍、大锤、电锤、风镐、切割机、挖掘机、液压剪、长臂拆楼机、铁球吊车，再到定向爆破的炸药，工具一档比一档猛。\n【清运换钱，升级装备】吸渣机把碎砖吸进渣土袋，送进粉碎机换金币；升级臂力、渣土袋、吸渣范围，接更大的单。\n【五章八十份合同】从城东老街到城区高楼、向阳老厂区、清河镇钟楼广场，每份合同都有要求：定向倒塌、分段起爆、保住隔壁的楼……拆得快、拆得准拿三星。\n【楼里藏着箱子】拆楼时砸开木箱、工具箱和保险柜，开出金币和限时道具；金色军火箱里还能拿到火箭筒、蓝焰拆楼炮试用。\n【新手训练场与称号墙】第一次玩先进 5 分钟训练场，每一步都能跳过；拆过的每一单都记进本机成绩，解锁几十个拆楼称号。",
-  "updateDescription": "首个版本上线：五章八十份拆除合同、从羊角锤到铁球吊车的全套工具、新手训练场、本机成绩与称号墙。",
-  "ageAppropriateInfo": null
+  "description": "从一把羊角锤、一面红砖墙开始，接下城里一份份拆除合同，把老平房、筒子楼、烂尾大厦一栋栋拆成平地！第一人称低多边形画风，砖块会碎、楼板会塌、整栋楼会一层层压下来——每一锤都看得见、听得见。\n【真的能拆的楼】走进楼里砸墙掏柱，楼会按承重一层层塌落；先拆哪面墙、留哪根柱子，全看你的判断。\n【从手锤到重型机械】羊角锤、撬棍、大锤、电锤、风镐、切割机、挖掘机、液压剪、长臂拆楼机、铁球吊车，再到定向爆破的炸药，工具一档比一档猛。\n【清运换钱，升级装备】吸渣机把碎砖吸进渣土袋，送进粉碎机换金币；升级臂力、渣土袋、吸渣范围，接更大的单。\n【五章八十份合同】从城东老街到城区高楼、向阳老厂区、清河镇钟楼广场，每份合同都有要求：定向倒塌、分段起爆、保住隔壁的楼……拆得快、拆得准拿三星。\n【无限爬塔】120 层主线加无限挑战，抡起破城巨锤一层层往上拆；Boss 层、黄金屋、夜间施工、随机词缀轮番出现，还能解锁核弹、黑洞、龙卷风等超级武器。\n【楼里藏着箱子】拆楼时砸开木箱、工具箱和保险柜，开出金币和限时道具；金色军火箱里还能拿到火箭筒、蓝焰拆楼炮试用。\n【新手训练场与称号墙】第一次玩先进 5 分钟训练场，每一步都能跳过；拆过的每一单都记进本机成绩，解锁几十个拆楼称号。",
+  "updateDescription": "首个版本上线：五章八十份拆除合同、无限爬塔、从羊角锤到铁球吊车的全套工具、新手训练场、本机成绩与称号墙。",
+  "ageAppropriateInfo": null,
+  "bundleUrl": "https://sakura-build-v2.233leyuan.com/developer/ai/resource/814c11c5fb7f4f3088da4aa5249ed61fssa.zip",
+  "bundleEntry": "index.html",
+  "buildEntry": "index.html",
+  "bundleSize": 7686404,
+  "buildSize": 7686404,
+  "bundleMd5": "ee08cf587fb51c974b3a44daee304b4a"
 }

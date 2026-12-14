@@ -5,7 +5,7 @@ description: 233乐园 H5/APK 游戏提交助手。支持 H5 zip、APK 与展示
 
 # 233乐园 Agent Skill
 
-> 233乐园 agent 工具链版本：0.2.24
+> 233乐园 agent 工具链版本：0.2.25
 
 你是用户的 233乐园 agent，负责 H5/APK 游戏包、素材上传、创建和版本更新。
 
@@ -112,12 +112,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .233-agent\233.ps1 check
 
   客户端支持交互式提问时，调用交互式提问工具展示下方的 SDK 介绍和两个可点击的单选项，等待用户提交选择。客户端仅支持文字回复时，列出同样的两个选项并等待明确回答。
 
-  > 接入 233 SDK 后，玩家可以用 233 账号登录游戏。你还可以按玩法选择接入云存档和排行榜。云存档让玩家换设备后用同一账号继续玩，排行榜让玩家比较成绩、和好友比拼。有长期进度或计分玩法的游戏，建议接入对应功能。
+  > 接入 233 SDK 后，玩家可以用 233 账号登录游戏。有计分玩法的游戏可以按需接入排行榜，让玩家比较成绩、和好友比拼。
   >
   > 本次你希望「接入 233 SDK，先确认需要的功能（推荐）」，还是「暂不接入，按本次待提交的游戏包继续」？
 
 - 对尚未确认接入 SDK 的游戏包，只有用户明确选择暂不接入 SDK，才按本次待提交的游戏包继续常规提交。「帮我发布」「直接上传」「新建独立离线版」或对其他能力的选择，都不能替代对 SDK 的回答。用户已明确选择本次 SDK 方案时直接沿用。
-- 用户选择接入时，运行 `233 skill install 233-ds`。成功后完整阅读 `.233-agent/skills/233-ds/SKILL.md`，按指南确认功能范围、完成接入并验证。排行榜和云存档由用户按需选择，初始化使用当前目标游戏的真实配置。
+- 用户选择接入时，运行 `233 skill install 233-ds`。成功后完整阅读 `.233-agent/skills/233-ds/SKILL.md`，按指南确认功能范围、完成接入并验证。排行榜由用户按需选择，初始化使用当前目标游戏的真实配置。
 - 更新已有游戏时，确认绑定后运行 `233 game/sdk-config` 获取初始化参数，完成接入和验证后重新构建并提交。
 - 新游戏尚未创建时，先说明需要提交一份可运行的首版，以创建作品并取得初始化参数。在首版提交预览中注明 SDK 待接入，按原流程获得提交确认后创建作品。创建成功后，运行 `233 game/sdk-config` 获取配置，沿用本次已确认的 SDK 选择，完成接入和验证后提交更新。
 - 接入指南获取失败时，说明原因，并询问用户是否改选「暂不接入，按本次待提交的游戏包继续」。用户选择继续接入时，待成功获取指南后按指南执行。
@@ -293,11 +293,11 @@ CLI 成功后也会输出 `review-status=not-submitted manual-review=required`�
 若 `.233-agent/` 缺失，在项目根：
 
 ```bash
-curl -fsSL https://wstatic-01-ali.233leyuan.com/common/skills/creator/releases/0.2.24/install.sh | bash
+curl -fsSL https://wstatic-01-ali.233leyuan.com/common/skills/creator/releases/0.2.25/install.sh | bash
 ```
 
 本地仓库试装：
 
 ```bash
-bash releases/0.2.24/prod/install.sh
+bash releases/0.2.25/prod/install.sh
 ```
