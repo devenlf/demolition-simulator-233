@@ -372,8 +372,11 @@ export class MainGame {
   /** 规则层的副作用出口（hooks.ts）接到 HUD / 音效 / 埋点 / 镜头 */
   private installHooks() {
     this.hud.onLongTip = msg => this.log(msg)
+    // 原版 1.0.30 Hud：弹窗开着时收起 / 挂起提示条；爬塔四张卡开着提示条整个压掉（TowerCards RegisterToastBlocker）
+    this.hud.isModal = () => this.isModal()
+    this.hud.isToastBlocked = () => TowerCards.isOpen()
     setHooks({
-      toast: (text, kind, sec) => this.hud.showToast(text, kind, sec),
+      toast: (text, kind, sec, opts) => this.hud.showToast(text, kind, sec, opts),
       float: (pos, text, kind, size) => {
         const p = pos ?? this.aheadPos(2.0)
         this.hud.float(p, text, kind, size)
@@ -3679,7 +3682,7 @@ export class MainGame {
     // 世界标签
     this.updateLabels()
     this.ui.group = State.tool === 'dynamite' && !this.blast.armed() ? `编组 ${this.blast.group}` : null
-    this.hud.update(realDt)
+    this.hud.update(realDt, this.tower ? this.tower.loading() : false)
 
     this.world.sync(realDt)
   }

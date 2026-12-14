@@ -498,7 +498,8 @@ T.run(g, 0.5)
       let arcs = 0
       const origRad = g.applyRadialDemolish
       g.applyRadialDemolish = function (...a) { arcs++; return origRad.apply(this, a) }
-      g.towerPulseEvo(pdef, hit.wall, px, py, pz, hit.nx, hit.ny, hit.nz, r0, 50, 1, 6, 0, 0.5, 1, 0, br, 1)
+      // 原版 1.0.30（6aeb039）起多传原始半径、格子倍数（0.25 米格 = r0 / 1，不放大）
+      g.towerPulseEvo(pdef, hit.wall, px, py, pz, hit.nx, hit.ny, hit.nz, r0, r0, 1, 50, 1, 6, 0, 0.5, 1, 0, br, 1)
       g.applyRadialDemolish = origRad
       for (const [w, o] of spies) w.applyDamage = o
       pulseKinds[lv] = { beam2: rs.some(x => Math.abs(x - 0.85) < 1e-6), pierce: rs.some(x => Math.abs(x - 0.6) < 1e-6), arcs }

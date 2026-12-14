@@ -22,6 +22,7 @@
 > （普攻 + 大招 W.Skill、持续体、Lv10 / 20 / 30、Boss 60%、自建调色板 .glb 模型）、碎渣球形吸附 PullSphere（ctx.PullDebris）、它们自己挂的特效节点并进 TowerFx 合批；
 > 解锁 / 试用 / Boss 卡 / 超武面板 9 把全部打通，「暂未实装」兜底去掉。接入点见 §2.6，验收见 PLAN 第 7 节末「爬塔 M4b」。
 > 原版爬塔数值还在调（M5tune 第四轮、T6 用实测拆速给 9 把新武器定 `WEAPON_TUNE`，M4b 四把 2bf27d7 还是 1.0）：**出包前 `npm run export-tower <新提交>` 重导一次、跑 `npm test`**。
+> **同步原版 1a36961（Maker 1.0.30）已完成（port/sync130，2026-12-14）**：爬塔大格子血量 cs^0.5、架空 / 悬空 DAG 与开局锚点、大体素武器半径 / 贯穿保底、集束枪粘弹下落、轨道炮俯射与站位、同图切层装备同步、进层提示遇弹窗延后、1.0.30 限时倍率收口（TuneHash 2fe3b19a58a0c550）；对拍基线 tower-pin / maker-pin 都是 1a36961，逐文件见 PLAN 第 4 节。
 > **同步原版 1c2e7b6（Maker 1.0.29）已完成（port/sync129，2026-12-14）**：M5tune 定稿数值（WEAPON_TUNE 9 把全量标定、ultCdMul、分段拆速、慢楼型限时、升级价锚点）、M3 词缀互斥 / lot 空壳预算、
 > M4a 大体素尺度缩放 / 地震桩动态锚点 / ctx.HpScale、M4b TargetCellInfo / GridRadius、大招冷却跨层保留 + m:ss；对拍基线 tower-pin / maker-pin 都是 1c2e7b6。接入点见 §2.7，逐提交处理见 PLAN 第 4 节。
 > 原版 feat/tower 上 1c2e7b6 之后还有 WIP（ca7e66b / a69fd74 / 3f29302 …，没进 origin/main）没跟；它们进 origin/main 后再同步。
