@@ -7,6 +7,7 @@ import { readFile, stat, mkdir, writeFile } from 'node:fs/promises'
 import { extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import puppeteer from 'puppeteer-core'
+import { fake233 } from '../browser/fake233ds.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const args = process.argv.slice(2)
@@ -92,7 +93,7 @@ async function open(url) {
   page.on('console', m => logs.push(`[${m.type()}] ${m.text()}`))
   page.on('pageerror', e => logs.push(`[pageerror] ${e.message}`))
   await page.setRequestInterception(true)
-  page.on('request', r => (/233xyx|233leyuan|baidu/.test(r.url()) ? r.abort() : r.continue()))
+  page.on('request', r => (fake233(r) ? undefined : /233xyx|233leyuan|baidu/.test(r.url()) ? r.abort() : r.continue()))
   if (cpu > 1) { const c = await page.createCDPSession(); await c.send('Emulation.setCPUThrottlingRate', { rate: cpu }) }
   const full = `http://localhost:${port}/index.html?${url}&hud=0${light ? '&light=' + encodeURIComponent(light) : ''}${quality ? '&quality=' + quality : ''}`
   const t0 = Date.now()

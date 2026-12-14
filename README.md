@@ -71,10 +71,11 @@ node tools/acceptance/preview233.mjs       # 预览页里跑 10 个参考机型�
 
 | 改动 | 原因 | 位置 |
 |---|---|---|
-| 排行榜 → 本机「成绩 + 称号墙」（最高合同、每单最快 / 最赚、通关次数、最近战绩，称号按成绩解锁；首页「成绩」有新称号红点） | 233 没有排行榜接口（用户 2026-12-11 定） | `game/records.ts`、`ui/records.ts` |
+| 排行榜：总榜走 233DS（最高合同榜、财富总榜、爬塔最高层，分数照原版 Ranking.lua，平台上按这几个名字建榜，成绩页「排行榜」开平台榜单页）；每单最快 / 最赚榜 → 本机「成绩 + 称号墙」（最高合同、每单最快 / 最赚、通关次数、最近战绩，称号按成绩解锁；首页「成绩」有新称号红点） | 用户 2026-12-11 定本机成绩，2026-12-14 加 233DS 总榜 | `game/ranking.ts`、`Sdk233.ts`、`game/records.ts`、`ui/records.ts` |
 | 激励视频 9 个点位（原版 7dfc5a9 加了一键满级、看视频拿工具）走 233 `MetaH5Ad`：只认 `code 0 + adType 1 + status 4`，关闭 / 跳过后 1.5 秒宽限，播放后最长等 10 分钟，同时一个，播放时静音；原版 45 秒超时放宽到 11 分钟 | 233 平台规则（`.233-agent/skills/iaa/SKILL.md`） | `Ads.ts`、`PlatformGlue.ts`、`Boot.ts`（`AdService.timeoutSec`） |
 | 不支持激励视频（不在 233 里、旧 App、SDK 没加载上）时，所有看视频按钮和引导文案都隐藏，金色箱直接给替代奖励 | 迁移验收 P3 / D1 | `game/ads.ts`（`adsSupported`、`adWording`）、`game/crates.ts` 等 |
-| ¥4.9 永久免广告卡（`ad_free_permanent`），只管金色军火箱和开箱加倍；appKey / cpId 没填时入口不出、不加载内购 SDK | 用户 2026-12-11 定 | `Iap.ts`、`game/ads.ts`、`ui/panels.ts`（IapPanel） |
+| ¥4.9 永久免广告卡（`ad_free_permanent`），只管金色军火箱和开箱加倍；走 233DS.pay（端外提示去 233 App 买） | 用户 2026-12-11 定 | `Iap.ts`、`Sdk233.ts`、`game/ads.ts`、`ui/panels.ts`（IapPanel） |
+| 进游戏要 233 账号登录 + 可玩校验（实名、未成年时长 / 时段）；不可玩时遮罩盖住、游戏停住 | 233DS 必接 | `Sdk233.ts`、`ui/LoginGate.ts`、`Boot.ts`、`PlatformGlue.ts` |
 | 埋点上报端从 `sdk:LogEvent` 换成百度统计（时机照原版；另补加载里程碑、接单 / 放弃 / 超时、前后台、出错兜底）；不传账号、订单、存档、报错原文 | 迁移验收 P3 | `Analytics.ts`、`tools/analytics-bootstrap.mjs`、`tools/build.mjs` |
 | 原版 2bf27d7 的 GameGrowth（`Game/Growth.lua`）不接 SDK，同名事件只报一次百度：训练场 `training_start / step_end / end / target_restore`、`tutorial_ask`、`ad_timing`、里程碑（新手漏斗 / 训练场逐站，节点用英文标签、每台设备每节点只报一次，本机存储去重）；`level_start / level_end` 由已有的接单 / 收工 / 放弃事件承担，杀进程补的 `level_end quit` 没有对应（训练场靠 `training_end quit_app` 补报）；训练轮次 ID、任务卡进度原文、中文节点名不上报 | 233 只有百度统计 | `game/growth.ts`、`game/training.ts`、`Analytics.ts` |
 | 待领列表里的开箱加倍、金色箱：有免广告卡直接领（按钮「直接领取」）；一键满级、看视频拿工具照旧看视频 | 用户 2026-12-11 定（卡只管局内宝箱） | `game/crates.ts`、`ui/panels.ts`（CratePendPanel） |
@@ -87,21 +88,21 @@ node tools/acceptance/preview233.mjs       # 预览页里跑 10 个参考机型�
 | 低内存：手机渲染 ≤1.5 倍设备像素（并每帧校正画布和渲染窗口一致）、城市包贴图集 512、出错兜底「重新加载」 | 迁移验收 P4（包塘曾因低端机进不去被拒） | `Boot.ts`、`ui/FatalScreen.ts`、`assets/resources/textures` |
 | 产物转译到 Chrome 80 / Safari 15，CSS 不用 flex gap / inset / aspect-ratio | 233 兼容基线 | `tools/build.mjs`、`ui/style.ts`、`tools/compat-check.mjs` |
 | 中途存档里大地块已拆格子编码整体 +1 | TS 下标 0 基（原版 1 基） | `main/game.ts` |
-| 爬塔 cl_tower 云排行榜 → 本机成绩「爬塔最高层」+ 13 个爬塔称号（T01–T13，无限层显示圈数） | 233 没有排行榜接口（用户 2026-12-13 定） | `game/records.ts`、`ui/records.ts`、`docs/records-titles.md` |
+| 爬塔 cl_tower 云排行榜 → 233DS「爬塔最高层」榜（平台建了才交）+ 本机成绩「爬塔最高层」+ 13 个爬塔称号（T01–T13，无限层显示圈数） | 用户 2026-12-13 定本机成绩，2026-12-14 加 233DS 榜 | `game/records.ts`、`ui/records.ts`、`docs/records-titles.md` |
 | 爬塔武器模型用 tools/weapons 从原版 .blend 导出的 .glb（`assets/resources/weapons/`，Cocos glTF 导入只取几何，颜色照原版调色板）；巨锤 glow 自发光按顶点材质量化换网格 | 原版运行时用 Lua 三角面表；233 的材质参数在顶点里 | `game/art/tower-weapon-model.ts`、`render/weapon-mesh.ts` |
 | 爬塔 7 个激励视频点位并进同一张点位表：豁免新手保护、免广告卡不管；不支持激励视频时爬塔看视频按钮和巨锤引导卡都不出 | 用户 2026-12-13 定 | `game/ads.ts`、`main/tower-views.ts`、`main/tower-glue.ts` |
 | 爬塔存档只存本机（键 `chailou233.v1.tower`）；切后台把还在塌的碎块折进钱包再落盘，关页面才 Tower.onStop；楼型数据按需读，读的时候「搬运中…」 | 233 没有云存档；H5 随时可能被切走 | `main/ui-glue.ts`（wireRules）、`main/game.ts` |
 | TowerGrowth 埋点上报百度（tower 分类，只报层号 / 结果 / 武器 / 增益 id） | 233 只有百度统计 | `game/tower/tower-growth.ts`、`Analytics.ts` |
 
-原版没有内购、文字输入（不需要敏感词）、社群 / QQ 群 / 评论引导、兑换码、外链；多语言只有中文。
+原版没有内购、账号登录、文字输入（不需要敏感词）、社群 / QQ 群 / 评论引导、兑换码、外链；多语言只有中文。
 
 ## 平台参数（待填）
 
 | 参数 | 现状 | 在哪填 |
 |---|---|---|
-| 233 作品号 | 新建作品，还没建（`game/list` 查过没有拆楼）；建好后 `game/bind` | `.233-agent`（CLI 自己管） |
-| 内购 appKey / cpId | 空（免广告卡入口不出）；作品建好后 `233 game/iap-config` 查 | `assets/scripts/Iap.ts` 的 `IAP_APP_KEY` / `IAP_CP_ID` |
+| 233 作品号 | ONyqyz06eS2biUF614uS（gameId 2748156，2026-12-14 建） | `.233-agent/game.json`（CLI 自己管） |
+| 233DS / 内购 appKey / cpId | appKey 10000086782、cpId 112068707、包名 com.wkny.hubi.xzfanb.koay（`233 game/sdk-config`） | `assets/scripts/Sdk233.ts` 的 `SDK233_CONFIG`、`Iap.ts` 的 `IAP_APP_KEY` / `IAP_CP_ID` |
 | 百度统计站点 ID | `251b634a334b0ad99651100bac5668ab`（`chailou.233leyuan.com`，siteId 23773073，账号 10000746297） | `tools/build.mjs` 的 `DEFAULT_BAIDU_TONGJI_ID`（或构建时 `BAIDU_TONGJI_ID=`） |
-| `publish.json` | **还是大海捞针的内容**（名称、图标、截图、包地址、简介），提交前必须整份换成拆楼的 | 主会话维护 |
+| `publish.json` | 拆楼的名称、简介、TapTap 宣传图 / 视频（CLI 建作品时已换成 OSS 地址） | 主会话维护 |
 
 上传、发布、建作品（`upload-build` / `publish` / `game/*`）都要先给用户看提交预览、用户确认后才能跑。

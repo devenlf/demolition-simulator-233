@@ -58,6 +58,9 @@ export interface UiGlueOpts {
   /** 内购入口（233 免广告卡；没配置 appKey 时 iap() 返回 null） */
   iap?: () => { priceText: string; owned: boolean; productName: string; description: string; busy?: boolean; message?: string; retrySave?: boolean } | null
   iapBuy?: () => Promise<{ ok: boolean; message: string }>
+  /** 233 排行榜（233DS 登录好且可玩时为真；打开平台榜单页） */
+  leaderboard?: () => boolean
+  openLeaderboard?: () => void
   /** 埋点（入口露出 / 打开弹窗） */
   logEvent?: (event: string, params: Record<string, unknown>) => void
 }
@@ -230,6 +233,7 @@ export class UiGlue {
     }
     v.achieve = pop.isOpen('achieve') ? V.achieveView(Object.keys(State.achieved).length) : null
     v.records = pop.isOpen('records') ? V.recordsView(g.ui.recordsSeq, Records.version, g.ui.recordsTab, g.ui.recordsSelect) : null
+    if (v.records) v.records.leaderboard = !!this.opts.leaderboard?.()
     if (pop.isOpen('iap')) {
       const iap = this.opts.iap ? this.opts.iap() : null
       ;(v as any).iap = iap ? { openSeq: this.iapState.seq, productName: iap.productName, description: iap.description, priceText: iap.priceText,
@@ -308,6 +312,7 @@ export class UiGlue {
       onHomeCatalog: () => { click('shop'); g.openCatalog() },
       onHomeAchieve: () => { click('achieve'); g.openAchieve() },
       onHomeRecords: () => { click('records'); g.openRecords(null) },
+      onOpenLeaderboard: () => { click('leaderboard'); this.opts.openLeaderboard?.() },
       onHomeSettings: () => { click('settings'); g.openSettings() },
       onHomeDaily: () => {
         click('daily_crate')

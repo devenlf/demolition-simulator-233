@@ -5,6 +5,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import puppeteer from 'puppeteer-core'
+import { fake233 } from '../browser/fake233ds.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const args = process.argv.slice(2)
@@ -34,7 +35,7 @@ page.on('console', m => console.log(`[${m.type()}] ${m.text()}`))
 page.on('pageerror', e => console.log(`[pageerror] ${e.message}`))
 page.on('requestfailed', r => console.log('[requestfailed]', r.url(), r.failure()?.errorText))
 await page.setRequestInterception(true)
-page.on('request', r => (/233xyx|233leyuan|baidu/.test(r.url()) ? r.abort() : r.continue()))
+page.on('request', r => (fake233(r) ? undefined : /233xyx|233leyuan|baidu/.test(r.url()) ? r.abort() : r.continue()))
 await page.goto(`http://localhost:${port}/index.html?${query}`, { waitUntil: 'load' })
 await page.waitForFunction(() => globalThis.__preview?.ready || globalThis.__preview?.error, { timeout: 90000 }).catch(() => console.log('没等到 ready'))
 await new Promise(r => setTimeout(r, Number(opt('wait', '500'))))

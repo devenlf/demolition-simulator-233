@@ -964,6 +964,8 @@ export interface TitleView {
 
 export interface RecordsView {
   openSeq: number
+  /** 233 排行榜可以看（233DS 登录好且可玩）：标题栏出「排行榜」按钮，点了开 233 平台榜单页 */
+  leaderboard?: boolean
   rev?: number
   /** 打开时停在哪个页签 */
   tab?: 'records' | 'titles'
@@ -1095,6 +1097,8 @@ export interface UiCallbacks {
   onHomeAchieve(): void
   /** 「成绩」（原版排行榜位置） */
   onHomeRecords(): void
+  /** 成绩页标题栏「排行榜」：打开 233 平台榜单页（≈ 原版首页排行榜） */
+  onOpenLeaderboard?(): void
   onHomeSettings(): void
   /** 今日首单补给牌 */
   onHomeDaily(): void

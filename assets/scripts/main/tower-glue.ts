@@ -24,6 +24,7 @@ import { AdService } from '../game/ads'
 import { Buffs } from '../game/buffs'
 import { Collapse } from '../game/collapse'
 import { Records } from '../game/records'
+import { Ranking } from '../game/ranking'
 import { State } from '../game/state'
 import type { ToolDef } from '../game/config-fn'
 
@@ -109,7 +110,7 @@ export class TowerGlue {
       isModalOpen: () => g.isModal() || this.loading(),
       setLoading: (on, text) => { this.loadingText = on ? (text || '搬运中…') : (this.assetBusy ? this.loadingText : null) },
       clearToast: () => g.hud.clearToast(),
-      onTowerFloor: best => { if (Records.onTowerFloor(best)) Records.save() },
+      onTowerFloor: best => { if (Records.onTowerFloor(best)) Records.save(); Ranking.onTowerFloor(best) }, // 本机成绩 + 233DS 爬塔最高层榜
       // 爬塔称号 T01–T13（开打 / 通关 / 失败 / 技能升级）：记进成绩存档（不碰塔存档、合同统计），爬塔里只判爬塔称号和「收藏家」两条；
       // 新解锁的走合同那套称号横幅（announce 里会 Records.save()）
       onTitleEvent: e => {

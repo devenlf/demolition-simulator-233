@@ -1,11 +1,11 @@
-// 233 乐园 H5 内购（window.H5MetaApi，本地发货，没有游戏服务端）。拆楼只卖一件商品：
+// 233 乐园 H5 内购（本地发货，没有游戏服务端；2026-12-14 起底层走 233DS SDK 的 pay，见 Sdk233.ts iapApi —— 两套 SDK 不能同时加载，
+// 不再加载独立内购 SDK mta-h5-api.js / window.H5MetaApi）。拆楼只卖一件商品：
 //   ¥4.9「永久免广告卡」（productCode ad_free_permanent）——局内宝箱的两个激励视频点位
 //   （crate_weapon 金色军火箱领武器、crate_boost 开箱加倍）不放视频直接领；其余 5 个点位照旧看视频。
 //   规则本身在 game/ads.ts（AD_FREE_PLACEMENTS / AdService.adFree），这里只管买、存、查。
 //
-// appKey / cpId：要等 233 后台建好「拆楼」这款游戏后用 `233 game/iap-config` 查到再填到下面两个常量。
-//   **不要**沿用大海捞针的。留空时 iapConfigured() = false：
-//   入口不显示、不等 SDK、不 init / login / pay、不发任何请求（tools/build.mjs 也不往 index.html 注入内购 SDK）。
+// appKey / cpId：233 作品「拆楼模拟器：从砸墙开始」（2026-12-14 建，`233 game/sdk-config`），和 Sdk233.ts SDK233_CONFIG 同一组。
+//   留空时 iapConfigured() = false：入口不显示、不 init / login / pay。
 //
 // 稳健做法沿用大海捞针 233 版：
 //   - 权益按 233 账号（login 返回的 uid）分开存：chailou233.v1.iap.<uid>；换号不串权益。
@@ -16,12 +16,10 @@
 //   - 发过货的订单号记在 grantedOrderIds（最近 16 个），同一订单重复回调只发一次（幂等）。
 //   - 支付超时只结束界面等待；迟到的成功回执照样给原 uid 发货。
 
-export const IAP_SDK_SCRIPT_ID = '233-iap-sdk'
-export const IAP_SDK_URL = 'https://wstatic-01-ali.233leyuan.com/common/h5API/mta-h5-api.js'
-/** 233 后台「拆楼模拟器」的 appKey（建好游戏后填；留空 = 内购关闭） */
-export const IAP_APP_KEY = ''
-/** 233 后台「拆楼模拟器」的 cpId / developerId（建好游戏后填；留空 = 内购关闭） */
-export const IAP_CP_ID = ''
+/** 233 后台「拆楼模拟器」的 appKey（game/sdk-config 查到的，gameId 2748156；留空 = 内购关闭） */
+export const IAP_APP_KEY = '10000086782'
+/** 233 开发者账号的 cpId（同一个开发者账号下的游戏共用；留空 = 内购关闭） */
+export const IAP_CP_ID = '112068707'
 
 /** appKey 和 cpId 都填了才算开通内购 */
 export function iapConfigured(appKey: string = IAP_APP_KEY, cpId: string = IAP_CP_ID): boolean {
@@ -121,65 +119,6 @@ function deadline<T>(promise: Promise<T>, ms: number): Promise<T> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('233 connection timed out')), ms)
     promise.then(value => { clearTimeout(timer); resolve(value) }, error => { clearTimeout(timer); reject(error) })
-  })
-}
-
-const findMetaApi = (): H5MetaApi | undefined =>
-  typeof window !== 'undefined' ? (window as Window & { H5MetaApi?: H5MetaApi }).H5MetaApi : undefined
-
-function withTimeout<T>(ms: number, fallback: T, start: (finish: (value: T) => void) => void): Promise<T> {
-  return new Promise<T>(resolve => {
-    let settled = false
-    const finish = (value: T) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      resolve(value)
-    }
-    const timer = setTimeout(() => finish(fallback), ms)
-    try {
-      start(finish)
-    } catch {
-      finish(fallback)
-    }
-  })
-}
-
-/** 等 index.html 里的内购 SDK 脚本（<script id="233-iap-sdk">）挂上 window.H5MetaApi；页面里没有这个脚本直接返回 undefined */
-async function waitForMetaApi(timeoutMs = 8000): Promise<H5MetaApi | undefined> {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return undefined
-  const existing = findMetaApi()
-  if (existing) return existing
-
-  const script = typeof document.getElementById === 'function' ? document.getElementById(IAP_SDK_SCRIPT_ID) : null
-  if (!script) return undefined
-
-  return withTimeout<H5MetaApi | undefined>(timeoutMs, undefined, finish => {
-    const now = findMetaApi()
-    if (now) {
-      finish(now)
-      return
-    }
-    let polls = 0
-    const pollTimer = setInterval(() => {
-      polls++
-      const api = findMetaApi()
-      if (api) {
-        clearInterval(pollTimer)
-        finish(api)
-      } else if (polls >= 80) {
-        clearInterval(pollTimer)
-      }
-    }, 100)
-    const done = (val: H5MetaApi | undefined) => {
-      clearInterval(pollTimer)
-      finish(val)
-    }
-    script.addEventListener('load', () => {
-      const api = findMetaApi()
-      if (api) done(api)
-    }, { once: true })
-    script.addEventListener('error', () => done(undefined), { once: true })
   })
 }
 
@@ -301,7 +240,7 @@ export interface H5IapClientOptions {
   /** 不给用上面的 IAP_APP_KEY / IAP_CP_ID（测试里换成假的） */
   appKey?: string
   cpId?: string
-  /** 取 SDK（默认等 index.html 的 <script id="233-iap-sdk">；测试里换成假的） */
+  /** 取 SDK（PlatformGlue 给 Sdk233Session.iapApi()：233DS 登录好以后的 init / login / pay；测试里换成假的；不给 = 内购不可用） */
   loadApi?: () => Promise<H5MetaApi | undefined>
 }
 
@@ -325,7 +264,7 @@ export class H5IapClient {
   ) {
     this.appKey = String(opts.appKey ?? IAP_APP_KEY).trim()
     this.cpId = String(opts.cpId ?? IAP_CP_ID).trim()
-    this.loadApi = opts.loadApi ?? (() => waitForMetaApi())
+    this.loadApi = opts.loadApi ?? (async () => undefined)
     this.status = this.configured ? 'idle' : 'disabled'
   }
 

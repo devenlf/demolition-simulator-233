@@ -1,12 +1,12 @@
 // 构建 233 H5 包（Cocos Creator 3.8.8 → build/web-mobile），再做 233 需要的后处理：
-//   标题、viewport-fit、安全底色、233 激励视频 / 内购 SDK、百度统计；static-ui 图标拷进 ui/、static-fonts 字体拷进 fonts/
+//   标题、viewport-fit、安全底色、233 激励视频 SDK、233DS SDK、百度统计；static-ui 图标拷进 ui/、static-fonts 字体拷进 fonts/
 //   （MiSans + Twemoji 子集，tools/fonts.mjs 生成，首屏两个字重 preload）；转译到 Chrome 80 / Safari 15；
 //   检查产物里没有中文路径和 sourcemap。
 //   npm run build
 //   COCOS_REAL_ROOT="$(pwd -P)" npm run build        # Agent 后台环境：经系统启动器（open）跑 Cocos
 //   BAIDU_TONGJI_ID=<32 位统计代码 ID> npm run build   # 百度统计站点；空字符串 = 不接
-// 内购 SDK（mta-h5-api.js）只在 assets/scripts/Iap.ts 的 IAP_APP_KEY / IAP_CP_ID 都填了时才注入：
-//   没配置时游戏不显示内购入口、不调 SDK，页面也就不去拉这个脚本（233 iap 接入说明：没有完整标识不写占位、不接支付）。
+// 233DS SDK（登录 / 可玩校验 / 内购 / 排行榜，assets/scripts/Sdk233.ts）：<body> 里第一个 <script> 前插一行远程 <script>，
+//   不下载、不打进包；独立内购 SDK mta-h5-api.js 不再注入（两套不能同时加载）。
 import { spawnSync } from 'node:child_process'
 import { copyFile, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join, relative, resolve } from 'node:path'
@@ -29,7 +29,7 @@ const iapConst = name => {
   return m[1].trim()
 }
 const IAP_ON = iapConst('IAP_APP_KEY') !== '' && iapConst('IAP_CP_ID') !== ''
-console.log(IAP_ON ? '[build] 内购已配置：注入 233 内购 SDK' : '[build] 内购没配置 appKey / cpId：不注入内购 SDK（内购入口不显示）')
+console.log(IAP_ON ? '[build] 内购已配置（走 233DS pay）' : '[build] 内购没配置 appKey / cpId：内购入口不显示')
 const executable = process.env.COCOS_CREATOR ?? '/Applications/Cocos/Creator/3.8.8/CocosCreator.app/Contents/MacOS/CocosCreator'
 const sceneUuid = JSON.parse(await readFile(join(root, 'assets/scene/Main.scene.meta'), 'utf8')).uuid
 const platform = 'web-mobile'
@@ -116,9 +116,16 @@ const additions = [
   '<link id="font-preload-bold" rel="preload" href="fonts/MiSans-Bold.woff2" as="font" type="font/woff2" crossorigin>',
   ...(BAIDU_TAG ? [BAIDU_TAG] : []),
   '<script id="233-reward-sdk" async src="https://cdn.233xyx.com/h5ad/metah5ad_v1.min.js"></script>',
-  ...(IAP_ON ? ['<script id="233-iap-sdk" type="module" src="https://wstatic-01-ali.233leyuan.com/common/h5API/mta-h5-api.js"></script>'] : []),
 ].filter(tag => !html.includes(tag.match(/id="([^"]+)"/)[0]))
 if (additions.length) html = html.replace('</head>', `  ${additions.join('\n  ')}\n</head>`)
+// 233DS SDK（登录 / 可玩校验 / 内购 / 排行榜，assets/scripts/Sdk233.ts）：只用线上地址，放在 body 里游戏脚本之前（.233-agent/skills/233-ds/SKILL.md）；
+// 不再注入独立内购 SDK mta-h5-api.js（两套不能同时加载，内购改走 233DS.pay）
+const SDK233_TAG = '<script id="233ds-sdk" src="https://wstatic-01-ali.233leyuan.com/common/skills/233-ds/sdk.js"></script>'
+if (!html.includes('id="233ds-sdk"')) {
+  const at = html.indexOf('<script', html.indexOf('<body'))
+  if (at < 0) throw new Error('index.html body 里没有脚本，233DS SDK 放不进去')
+  html = html.slice(0, at) + SDK233_TAG + '\n' + html.slice(at)
+}
 await writeFile(entry, html)
 
 // 界面图标（纯 ASCII 文件名）→ build/web-mobile/ui/
