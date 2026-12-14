@@ -1,4 +1,4 @@
-// #12 微型核爆弹 nuke（120 层 Boss 解锁）≈ 原版 2bf27d7 scripts/Game/Arsenal/nuke.lua（962 行，行号指它）：橄榄 + 辐射黄。
+// #12 微型核爆弹 nuke（120 层 Boss 解锁）≈ 原版 1c2e7b6 scripts/Game/Arsenal/nuke.lua（999 行，行号指 2bf27d7 版 962 行；ea83b40 的改动另注）：橄榄 + 辐射黄。
 // 双模：出手键微核手雷（冷却 1.2 秒，抛物线 22 米 / 秒 + 上抛 3.2、重力 16）；通用技能键投微型核弹（冷却 30 秒，Lv10 22 秒；28 米 / 秒、重力 8），
 // 落地：闪白 0.34 秒 + 慢动作 0.2 秒 + 蘑菇云（2.1 秒）+ 冲击波，半径 12 米（Lv20 16 米）的楼 0.4 秒内由内向外分 5 圈结算
 // （每圈按 1.75 米小球切片、从楼顶往下每 2.05 米一层；第 k 圈 (k-1) × 0.072 秒解锁；单帧改动 ≤ 3000 格，软上限 1500 / 最后 3 帧 2400），
@@ -6,6 +6,7 @@
 // Boss 层：大招开 60% 配额（核弹飞行时就拿、落地转交给爆心），直伤 / 塌方都扣这一个配额。普通楼一发夷平。
 // 数据字段（name / tool / levels / skill / colors / viewFit / poses）从导出数据来，这里只挂函数（同 M4a 的模块）。
 // 模型：自建调色板 + Shared.BuildWeaponView（第 119–128 行，P 一定有 MakeGlow → Tools.MakeGlowMat），几何是 .glb。
+// 1c2e7b6（ea83b40）：手雷 / 核爆半径和切片小球按目标楼格径放宽（Shared.gridRadius），切片每次带 maxCells = 这一帧剩下的预算（因此一律走 damageWallSelective）。
 // 特效节点（手雷 / 弹头 / 爆点 / 蘑菇云）挂在 Shared.ensureFxNode(ctx, 'NukeFx')（./fx-scene.ts，主循环并进 TowerFx 一起画）。
 import type { ArsenalWeapon } from '../tower-arsenal'
 import type { Wall } from '../../wall'
@@ -26,10 +27,10 @@ interface Bound { x0: number; y0: number; z0: number; x1: number; y1: number; z1
 interface Slice { ring: number; trackRing: boolean; unlockT: number; x: number; y: number; z: number; r: number }
 interface Proj {
   kind: 'grenade' | 'nuke'; node: FxNode | null; pos: V3; vel: V3; gravity: number; traveled: number; maxDist: number
-  rc: M4bRc; ctx: ArsenalCtx | null; quota?: ArsenalQuota | null; deferredPos?: V3 | null; deferredSolid?: boolean
+  rc: M4bRc; ctx: ArsenalCtx | null; quota?: ArsenalQuota | null; deferredPos?: V3 | null; deferredSolid?: boolean; hitRef?: { wall: Wall } | null
 }
 interface Blast {
-  pos: V3; radius: number; dmg: number; shockMul: number; power: number; level: number; isBoss: boolean; quota: ArsenalQuota | null
+  pos: V3; radius: number; subR: number; dmg: number; shockMul: number; power: number; level: number; isBoss: boolean; quota: ArsenalQuota | null
   totalKilled: number; t: number; bounds: Bound[]; targetWalls: Wall[]; slices: Slice[]; cursor: number
   waveSlices: Slice[] | null; waveCursor: number; waveT: number; ringsSeen: Set<number>; ringsDoneRecorded: boolean
   settleNeeded: boolean; settleCooldown: number; settleWaitT: number; settled: boolean; secondWavePending: boolean; secondWaveTime: number
@@ -42,7 +43,8 @@ function newStats() {
   return {
     fires: 0, skills: 0, nukesDetonated: 0, ringsProcessed: 0, maxSingleFrameKilled: 0, lastNukeKilled: 0, lastNukeStartCells: 0,
     lastNukeIsBoss: false, lastNukeDuration: 0.0, lastShockMul: 1.0, secondWaves: 0, settleCalls: 0, totalKilled: 0, maxStepMs: 0.0,
-    sawScaledRealDt: false, lastDmgMul: 0.0, lastRange: 0.0, lastIsCrit: false, grenadesExploded: 0, grenadeExplodedDuringBlast: 0,
+    sawScaledRealDt: false, lastDmgMul: 0.0, lastRange: 0.0, lastIsCrit: false, lastTargetCell: 0.25, lastEffRadius: 0.0,
+    grenadesExploded: 0, grenadeExplodedDuringBlast: 0,
   }
 }
 
@@ -79,7 +81,7 @@ function buildRingSlices(pos: V3, R: number, ringCount: number, windowSec: numbe
   for (const b of bounds) {
     if (pos.x + R + subR >= b.x0 && pos.x - R - subR <= b.x1 && pos.z + R + subR >= b.z0 && pos.z - R - subR <= b.z1) yHi = max(yHi, b.y1)
   }
-  const yStep = 2.05
+  const yStep = subR <= 1.76 ? 2.05 : (subR * 1.17) // 1c2e7b6：切片球放大时层距跟着放大
   const ySteps: number[] = []
   let yCur = yHi
   while (yCur >= 1.2) {
@@ -115,7 +117,7 @@ function buildRingSlices(pos: V3, R: number, ringCount: number, windowSec: numbe
           }
         }
       } else {
-        const segs = max(6, ceil((2.0 * pi * rad) / 2.05))
+        const segs = max(6, ceil((2.0 * pi * rad) / yStep))
         for (let s = 0; s <= segs - 1; s++) {
           const ang = (s / segs) * pi * 2.0
           const sx = pos.x + cos(ang) * rad
@@ -182,9 +184,19 @@ export function installNuke(W: ArsenalWeapon): void {
   }
 
   // 第 345–410 行
-  function detonateNuke(ctx: any, pos: V3, rc: M4bRc, quota: ArsenalQuota | null | undefined, projToken: any) {
+  function detonateNuke(ctx: any, pos: V3, rc: M4bRc, quota: ArsenalQuota | null | undefined, projToken: any, hitRef: { wall: Wall } | null) {
     stats.nukesDetonated++
-    const R = (rc.level >= 20 ? 16.0 : T().ultRadius) * rc.radiusMul
+    const baseR = (rc.level >= 20 ? 16.0 : T().ultRadius) * rc.radiusMul
+    // 1c2e7b6（ea83b40）：格子 > 0.25 米的楼爆炸半径略放宽（×≤1.35、≥4 格）、切片小球放宽（×≤1.8、≥2 格）
+    const [targetCell, cs] = Shared.targetCellInfo(ctx, hitRef, pos, baseR + 2.0)
+    let R = baseR
+    let sliceSubR = 1.75
+    if (cs > 1.01) {
+      R = Shared.gridRadius(ctx, baseR, hitRef, pos, { searchR: baseR + 2.0, rate: 0.12, maxScale: 1.35, minCells: 4.0 })[0]
+      sliceSubR = Shared.gridRadius(ctx, 1.75, hitRef, pos, { searchR: baseR + 2.0, rate: 0.28, maxScale: 1.80, minCells: 2.0 })[0]
+    }
+    stats.lastTargetCell = targetCell
+    stats.lastEffRadius = R
     const dmg = T().ultDamage * rc.dmgMul
     const startCells = Shared.remainingTargetCells(ctx)
     const isBoss = rc.isBoss === true
@@ -204,10 +216,10 @@ export function installNuke(W: ArsenalWeapon): void {
     const bounds = collectTargetBounds(ctx)
     const scanR = rc.level >= 30 ? (R * 1.25) : R
     const targetWalls = Shared.collectAffectedWalls(ctx, pos, scanR, true)
-    const slices = buildRingSlices(pos, R, T().ringCount, T().settleWindow, 1.75, bounds, true)
+    const slices = buildRingSlices(pos, R, T().ringCount, T().settleWindow, sliceSubR, bounds, true)
     stats.lastShockMul = rc.shockMul
     const bl: Blast = {
-      pos, radius: R, dmg, shockMul: rc.shockMul, power: rc.power, level: rc.level, isBoss, quota: null, totalKilled: 0, t: 0.0,
+      pos, radius: R, subR: sliceSubR, dmg, shockMul: rc.shockMul, power: rc.power, level: rc.level, isBoss, quota: null, totalKilled: 0, t: 0.0,
       bounds, targetWalls, slices, cursor: 0, waveSlices: null, waveCursor: 0, waveT: 0.0, ringsSeen: new Set(), ringsDoneRecorded: false,
       settleNeeded: false, settleCooldown: 0, settleWaitT: 0.0, settled: false, secondWavePending: rc.level >= 30, secondWaveTime: 0.44, ctx,
     }
@@ -306,7 +318,7 @@ export function installNuke(W: ArsenalWeapon): void {
         bl.ringsSeen.add(sl.ring)
         stats.ringsProcessed++
       }
-      const dmgOpts = { kind: damageKind, ring: sl.ring, settle: false, deferSettle: true, quota: bl.quota }
+      const dmgOpts = { kind: damageKind, ring: sl.ring, settle: false, deferSettle: true, quota: bl.quota, gridScaled: true, maxCells: max(1, frameMax - totalNow) }
       const sliceDmg = (damageKind === 'nuke_second_wave') ? (bl.dmg * (bl.shockMul ?? 1.0)) : bl.dmg
       const [k] = Shared.damage(activeCtx, sl.x, sl.y, sl.z, sl.r, sliceDmg, bl.power, dmgOpts)
       added += k
@@ -346,7 +358,7 @@ export function installNuke(W: ArsenalWeapon): void {
       Shared.playSfx(activeCtx, 'explosion', { gain: 0.90, minGap: 0.04 })
       Shared.shake(activeCtx, 0.55)
       if (!bl.quota || !bl.quota.exhausted()) {
-        bl.waveSlices = buildRingSlices(bl.pos, waveR, 3, 0.24, 1.75, bl.bounds ?? [], false)
+        bl.waveSlices = buildRingSlices(bl.pos, waveR, 3, 0.24, bl.subR ?? 1.75, bl.bounds ?? [], false)
         bl.waveCursor = 0
         bl.waveT = 0.0
         bl.settleNeeded = true
@@ -456,8 +468,12 @@ export function installNuke(W: ArsenalWeapon): void {
         p.traveled += hitDist ?? stepLen
       }
       if (p.deferredPos || hitDist != null || hitGround || p.traveled >= p.maxDist) {
+        const hitRef = hitWall ? { wall: hitWall } : (p.hitRef ?? null)
         if (p.kind === 'grenade') {
-          const r = T().radius * p.rc.radiusMul
+          const baseR = T().radius * p.rc.radiusMul
+          const [r, targetCell] = Shared.gridRadius(activeCtx, baseR, hitRef, nextPos, { searchR: max(2.5, baseR + 1.5), minCells: 2.0, maxScale: 2.4, rate: 0.45 })
+          stats.lastTargetCell = targetCell
+          stats.lastEffRadius = r
           const d = T().damage * p.rc.dmgMul
           let hitSolid = p.deferredSolid || (hitDist != null && (!hitWall || !hitWall.protected))
           const gWalls = Shared.collectAffectedWalls(activeCtx, nextPos, r)
@@ -468,7 +484,7 @@ export function installNuke(W: ArsenalWeapon): void {
           if (blasts.length > 0 && stepUsed >= T().maxCellsPerFrame && hasLiveWalls) {
             waitForBudget = true
           } else {
-            const [k, dmgInfo] = Shared.damage(activeCtx, nextPos.x, nextPos.y, nextPos.z, r, d, p.rc.power, { kind: 'nuke_grenade', settle: false, deferSettle: true })
+            const [k, dmgInfo] = Shared.damage(activeCtx, nextPos.x, nextPos.y, nextPos.z, r, d, p.rc.power, { kind: 'nuke_grenade', settle: false, deferSettle: true, gridScaled: true, hit: hitRef })
             killed = k
             const damaged = (dmgInfo && typeof dmgInfo === 'object') ? (dmgInfo.damaged ?? 0) : 0
             const blocked = (dmgInfo && typeof dmgInfo === 'object') ? (dmgInfo.blocked === true) : false
@@ -478,6 +494,7 @@ export function installNuke(W: ArsenalWeapon): void {
           if (waitForBudget) {
             p.deferredPos = nextPos
             p.deferredSolid = hitSolid
+            p.hitRef = hitRef
             piIdx++
           } else {
             stepUsed += killed
@@ -498,7 +515,7 @@ export function installNuke(W: ArsenalWeapon): void {
             projs.splice(piIdx, 1)
           }
         } else {
-          detonateNuke(activeCtx, nextPos, p.rc, p.quota, p)
+          detonateNuke(activeCtx, nextPos, p.rc, p.quota, p, hitRef)
           if (p.node) p.node.remove()
           projs.splice(piIdx, 1)
         }
