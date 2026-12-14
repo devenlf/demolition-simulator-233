@@ -2,7 +2,7 @@
 // 原版每个 8³ 分块一个节点（实心格子、玻璃、外壳三份子几何）；H5 上一栋楼几十上百块，每块 3 次绘制太多，
 // 这里每块转好之后按 4×4×4 块（32³ 格、8 米见方）拼成一组，一组最多三份网格（实心 / 玻璃 / 外壳），脏了哪块只重拼那一组。
 // 用法：new WallView(parent, wall) 建好整栋；每帧（打完、塌完之后）调 sync() 重建脏块。
-// 投影：实心和外壳投影（原版 Wall.lua chunkCastShadows 默认开）；玻璃是半透明材质，不进阴影图（原版玻璃也投影，233 省掉）。
+// 投影：实心、玻璃、外壳都投影（原版 Wall.lua chunkCastShadows 默认开，玻璃 VoxelPBRAlpha 也有 shadow pass；chailou.effect 半透明技术带投影 pass）。
 // 按栋激活分帧建楼时 new WallView(parent, wall, false) 先不建，District 每建好一块用 applyChunks 交过来。
 import { Material, Node, Texture2D } from 'cc'
 import { CHUNK } from '../game/wall'
@@ -108,7 +108,7 @@ export class WallView {
         const geos = concatGeos(g.chunks.map(ci => this.cache.get(ci)?.[k]))
         const slots = g.slots[k]
         for (let i = 0; i < geos.length; i++) {
-          if (!slots[i]) slots[i] = new DynamicMeshSlot(this.node, `g${gi}_${k}${i}`, m[k], this.castShadows && k !== 'alpha')
+          if (!slots[i]) slots[i] = new DynamicMeshSlot(this.node, `g${gi}_${k}${i}`, m[k], this.castShadows)
           slots[i].set(geos[i])
         }
         for (let i = geos.length; i < slots.length; i++) slots[i].set(null)
@@ -131,7 +131,7 @@ export class WallView {
   setCastShadows(on: boolean) {
     if (this.castShadows === on) return
     this.castShadows = on
-    for (const [, g] of this.groups) for (const k of KINDS) for (const s of g.slots[k]) setShadowFlags(s.renderer, on && k !== 'alpha', true)
+    for (const [, g] of this.groups) for (const k of KINDS) for (const s of g.slots[k]) setShadowFlags(s.renderer, on, true)
   }
 
   destroy() {

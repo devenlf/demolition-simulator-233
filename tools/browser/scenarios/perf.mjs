@@ -4,6 +4,8 @@
 //   画布尺寸（手机渲染 ≤1.5 倍设备像素）、按住出手 6 秒里的帧率和每帧逻辑耗时。
 //   node tools/browser/run.mjs tools/browser/scenarios/perf.mjs --gpu --size 844x390@3 [--quality high|mid|low]
 // 本机（Mac + ANGLE Metal）的数，不代表低端安卓；结果另存 perf.json。
+// --collapse（port/quality 加）：第 10 单「高楼」贴好标记的炸药起爆、整栋塌（同 look-shots 04 的机位），起爆后 4 秒逐帧量
+//   绘制次数 / 在场塌落块（峰值）和「每帧 + gl.finish」（中位 / 95% / 最慢），看塌落块投影的代价；--collapse-only 跳过三单只量这一段。
 // --quality：先在设置里切画质（render2 起有高 / 中 / 低三档）；另外量绘制次数 / 三角形（引擎上一帧统计），
 // 以及「每帧 + gl.finish」的耗时（逼 GPU 画完再计时，近似一帧 CPU + GPU 的总成本，比帧率更能看出画质档之间的差别）。
 // 帧率两个数：引擎出帧（cc.director 帧数）和浏览器 rAF。Cocos 3.8 的节拍器按「开机时刻 + 整数个 16.7 ms」对齐，回调时刻一抖就会跳过一帧，
@@ -146,7 +148,7 @@ export default async function (t) {
   line('首页', await mem(t))
   await t.shot('perf-home')
 
-  const runs = [['第 1 单 路边小平房', 'shack', faceMain], ['#80 钟楼广场（收官）', 'lv80', faceDistrict], ['#77 新村（夜班）', 'lv77', faceDistrict]]
+  const runs = t.flag('collapse-only') ? [] : [['第 1 单 路边小平房', 'shack', faceMain], ['#80 钟楼广场（收官）', 'lv80', faceDistrict], ['#77 新村（夜班）', 'lv77', faceDistrict]]
   for (const [name, id, face] of runs) {
     const t0 = Date.now()
     await enterContract(t, id)
@@ -164,7 +166,44 @@ export default async function (t) {
     await t.cb('onResultHome')
     await t.wait(1500)
   }
-  line('三单打完回首页', await mem(t))
+  if (runs.length) line('三单打完回首页', await mem(t))
+  if (t.flag('collapse') || t.flag('collapse-only')) {
+    await enterContract(t, 'tower')
+    await t.wait(2000)
+    const mc = Number(t.opt('max-cast', '0'))
+    if (mc > 0) await t.ev(n => { const v = globalThis.__chailou.world.collapse; if (v) v.maxCast = n }, mc)
+    await t.ev(() => {
+      const c = globalThis.__chailou, g = c.game
+      c.equipForce('dynamite')
+      c.state.coins = 9999999
+      c.placeMarkedCharges()
+      const [x0, , z0, x1] = g.site.main.bounds()
+      const cx = (x0 + x1) / 2, px = cx + 2, pz = z0 - 10
+      g.player.teleport(px, pz, 0)
+      g.player.yaw = Math.atan2(cx - px, z0 - pz) * 180 / Math.PI; g.player.pitch = -16
+    })
+    await t.wait(1500)
+    const r = await t.ev(async () => {
+      const c = globalThis.__chailou, g = c.game, d = globalThis.cc.director, tick0 = d.tick
+      const gl = globalThis.cc.game.canvas.getContext('webgl2') || globalThis.cc.game.canvas.getContext('webgl')
+      c.detonate()
+      const tw = performance.now()
+      while (!(g.blast.fuse < 0) && performance.now() - tw < 15000) await new Promise(r => setTimeout(r, 16))
+      const fin = []
+      let maxDraws = 0, maxChunks = 0
+      d.tick = function (dt) {
+        const a = performance.now(); const r = tick0.call(this, dt); gl.finish(); fin.push(performance.now() - a)
+        const st = c.world.stats(); maxDraws = Math.max(maxDraws, st.drawCalls); maxChunks = Math.max(maxChunks, st.collapse); return r
+      }
+      await new Promise(r => setTimeout(r, 4000))
+      d.tick = tick0
+      const s = fin.slice().sort((a, b) => a - b)
+      return { frames: fin.length, maxDraws, maxChunks, medianMs: +(s[s.length >> 1] || 0).toFixed(1), p95Ms: +(s[Math.floor(s.length * 0.95)] || 0).toFixed(1), worstMs: +(s[s.length - 1] || 0).toFixed(1) }
+    })
+    out.collapse = r
+    console.log(`[整栋塌（第 10 单高楼起爆后 4 秒）] ${r.frames} 帧 · 绘制峰值 ${r.maxDraws} · 塌落块峰值 ${r.maxChunks} · 每帧 + gl.finish 中位 ${r.medianMs} ms、95% ${r.p95Ms} ms、最慢 ${r.worstMs} ms`)
+    await t.shot('perf-collapse')
+  }
   // --tower（port/fxcolor 加）：爬塔第 1 层破城巨锤，站在楼前反复「蓄满 1.25 秒 → 砸」（glow 每帧变亮、冲击环 / 闪爆叠加特效），量同样的数
   if (t.flag('tower')) {
     await t.cb('onHomeTower')

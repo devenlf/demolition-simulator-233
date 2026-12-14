@@ -104,6 +104,12 @@ async function applyOverrides() {
     }, lookOverride)
   }
   if (postOverride) await ev(o => { const p = globalThis.__chailou.world.post.pass; Object.assign(p, o) }, postOverride)
+  // --atlas-mip none|linear|nearest（port/quality 查贴图墙偏红用）：临时换城市包贴图集的 mip 过滤
+  const atlasMip = opt('atlas-mip', '')
+  if (atlasMip) await ev(m => {
+    const cc = globalThis.cc, F = cc.Texture2D.Filter
+    cc.assetManager.assets.forEach(a => { if (a instanceof cc.Texture2D && /synty_atlas/.test(a.nativeUrl || a._nativeUrl || a.name || '')) a.setMipFilter(F[m.toUpperCase()]) })
+  }, atlasMip)
 }
 async function enter(id) {
   await ev(() => { globalThis.__chailou.state.unlockAll = true })

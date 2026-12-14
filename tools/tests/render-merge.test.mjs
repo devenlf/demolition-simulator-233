@@ -141,7 +141,10 @@ assert.equal(R.linToSrgb(-1), 0)
   const u = R.lookUniforms(R.LOOK_NIGHT)
   assert.ok(u.lampParams[0] > 0 && u.envParams[0] === 0.48, '夜班：头灯开、环境 0.48')
   assert.equal(R.lookUniforms(R.LOOK_DAY).lampParams[0], 0)
-  assert.equal(R.QUALITY.low.lit, false); assert.equal(R.QUALITY.mid.shadowMapSize * 2, R.QUALITY.high.shadowMapSize)
+  // 三档都是逐像素 PBR，低画质只关阴影（原版 Prefs.ApplyQuality 低 = 关阴影；port/quality）
+  for (const q of ['low', 'mid', 'high']) assert.equal(R.QUALITY[q].lit, true, `${q}：逐像素 PBR`)
+  assert.equal(R.QUALITY.low.shadows, false); assert.equal(R.QUALITY.mid.shadows, true); assert.equal(R.QUALITY.high.shadows, true)
+  assert.equal(R.QUALITY.mid.shadowMapSize * 2, R.QUALITY.high.shadowMapSize)
 }
 
 // ---------------------------------------------------------------- 发光件光晕（port/glowbloom）：画质分档、原版亮部、合成近似、哪些 Mat.Glow 进
