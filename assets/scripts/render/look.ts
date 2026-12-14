@@ -391,6 +391,116 @@ function shPacked(): number[] {
   return u
 }
 
+// ---------------------------------------------------------------- 高 / 中画质的环境高光（port/metalenv2）
+
+/**
+ * 原版环境图 DaySpecularHDR_QualityLow（64² 立方体、7 级 mip，原版手机上唯一的一张）各级 mip 的参数化拟合，chailou.effect envSpec 用。
+ * 原版 PBRLitSolid（运行时 shadercache_metal.pak 解出来的 Metal 源码）：反射向量 2 sat(N·V) N − V、选级 mip = 6 r (1.7 − 0.7 r)、
+ * 采样 × RGBM 6 × u_EnvTextureIntensity.y × 1/(a²+1) × Fresnel。图本身不进包，只放拟合出的参数（tools/lookcal/envspec-fit.mjs，
+ * 误差在「× 0.72 × F0 0.8 / 0.15 × 曝光 0.75 → ACES → sRGB」的屏幕色里算，mip 0.5–6 按游戏里金属粗糙度加权）。
+ *   天 = mix(skyH, skyZ, y^ps)、地 = mix(gndH, gndN, (−y)^pg)，按第 m 级的地平线半宽 / 偏移 smoothstep 混，再按 k 趋同到 avg；
+ *   加 lobes 个球面高斯（envmap 坐标的方位 / 仰角，λ 锐度、rgb 峰值），和第 m 级的糊 λb 卷积。
+ * mips[i] = [λb, 地平线半宽, 地平线偏移, 趋同 k]（第 i 级，级间线性插值）。数值是线性 HDR、乘环境高光强度（ambientIntensity × envSpecScale）前。
+ */
+export interface EnvSpecFit {
+  /** 天的地平线色按方位：常数、cosφ、sinφ、cos2φ、sin2φ（方位是原版环境坐标：0 = +z、90 = +x） */
+  skyH: [RGB, RGB, RGB, RGB, RGB]
+  /** 地的地平线色按方位：常数、cosφ、sinφ */
+  gndH: [RGB, RGB, RGB]
+  skyZ: RGB; gndN: RGB; avg: RGB; ps: number; pg: number
+  mips: [number, number, number, number][]
+  lobes: { yaw: number; el: number; lam: number; rgb: RGB }[]
+}
+
+// ENV_SPEC 开始（tools/lookcal/envspec-fit.mjs 拟合、tools/lookcal/envspec-ts.mjs 写进来，别手改）
+export const ENV_SPEC: EnvSpecFit = {
+  // 拟合误差：屏幕色（0–1）均方根 0.0300（tools/lookcal/envspec-fit.mjs）
+  skyH: [[0.83, 1.182, 1.567], [0.033, 0.035, 0.016], [0.8, 1.12, 1.419], [-0.337, -0.283, -0.071], [-0.188, -0.305, -0.388]],
+  gndH: [[0.507, 0.393, 0.188], [0.209, 0.159, 0.086], [-0.074, -0.035, -0.002]],
+  skyZ: [0, 0, 0.195], gndN: [0.108, 0.078, 0.023], avg: [0.433, 0.385, 0.29], ps: 1.635, pg: 1.006,
+  mips: [[171.45, 0.037, 0.061, 0], [42.18, 0.127, 0.046, 0], [17.75, 0.604, 0.069, 0.062], [9.27, 0.746, 0.015, 0.176], [4.35, 0.845, -0.113, 0.454], [3.05, 0.997, -0.215, 0.528], [2.34, 1, -0.3, 0.631]],
+  lobes: [
+    { yaw: 106.6, el: 20.4, lam: 12.09, rgb: [3.142, 3.28, 2.467] },
+    { yaw: 229.4, el: 42.9, lam: 13.18, rgb: [1.57, 1.942, 2.054] },
+    { yaw: 189.2, el: 9, lam: 50.06, rgb: [1.49, 1.475, 0.675] },
+    { yaw: 18, el: 48.2, lam: 45.26, rgb: [0.855, 0.97, 0.727] },
+    { yaw: 294.1, el: 33.9, lam: 20.01, rgb: [1.009, 1.299, 1.615] },
+    { yaw: 86.3, el: 81.5, lam: 46.57, rgb: [1.166, 2.013, 2.6] },
+  ],
+}
+// ENV_SPEC 结束
+
+/** shader 里最多几个亮区（chailou.effect envSgA0–5 / envSgC0–5） */
+export const ENV_SG_MAX = 6
+
+/** envmap 坐标（= shEvalUrho 坐标：原版左手系、转过环境角）的方位 / 仰角 → Cocos 世界方向（shUniforms 里那个变换 T 的逆，T 是对称正交的，逆 = 自己） */
+export function envDirToWorld(yawDeg: number, elDeg: number, angleDeg = DAYTIME_ENV_ANGLE): RGB {
+  const y = yawDeg * Math.PI / 180, e = elDeg * Math.PI / 180
+  const v = [Math.sin(y) * Math.cos(e), Math.sin(e), Math.cos(y) * Math.cos(e)]
+  const a = angleDeg * Math.PI / 180, S = Math.sin(a), C = Math.cos(a)
+  return [C * v[0] - S * v[2], v[1], -S * v[0] - C * v[2]]
+}
+
+/** 原版选级：mip = 6 r (1.7 − 0.7 r)，夹 0–6 */
+export function envMipOf(rough: number): number {
+  return Math.min(6, Math.max(0, 6 * rough * (1.7 - 0.7 * rough)))
+}
+
+/** envSpec 的 uniform（名字 → vec4），同 chailou.effect 的打包 */
+export function envSpecUniforms(f: EnvSpecFit = ENV_SPEC, angleDeg = DAYTIME_ENV_ANGLE): Record<string, [number, number, number, number]> {
+  const a = angleDeg * Math.PI / 180
+  const w4 = (c: RGB, w = 0): [number, number, number, number] => [c[0], c[1], c[2], w]
+  const u: Record<string, [number, number, number, number]> = {
+    envSkyH0: w4(f.skyH[0], f.ps), envSkyH1: w4(f.skyH[1], f.pg), envSkyH2: w4(f.skyH[2]), envSkyH3: w4(f.skyH[3]), envSkyH4: w4(f.skyH[4]),
+    envGndH0: w4(f.gndH[0], Math.cos(a)), envGndH1: w4(f.gndH[1], Math.sin(a)), envGndH2: w4(f.gndH[2]),
+    envSkyZ: w4(f.skyZ), envGndN: w4(f.gndN), envAvg: w4(f.avg),
+  }
+  for (let i = 0; i < 7; i++) u['envMip' + i] = [...f.mips[i]] as [number, number, number, number]
+  for (let i = 0; i < ENV_SG_MAX; i++) {
+    const l = f.lobes[i]
+    if (!l) { u['envSgA' + i] = [0, 1, 0, 10]; u['envSgC' + i] = [0, 0, 0, 0]; continue }
+    const d = envDirToWorld(l.yaw, l.el, angleDeg)
+    u['envSgA' + i] = [d[0], d[1], d[2], l.lam]
+    u['envSgC' + i] = [l.rgb[0], l.rgb[1], l.rgb[2], 0]
+  }
+  return u
+}
+
+/** 同 chailou.effect envSpec（R：Cocos 世界反射方向，单位向量）→ 线性 HDR（乘环境高光强度前）；测试、校色工具用 */
+export function envSpecEval(R: readonly number[], rough: number, f: EnvSpecFit = ENV_SPEC, angleDeg = DAYTIME_ENV_ANGLE): RGB {
+  const m = envMipOf(rough)
+  const t = [0, 0, 0, 0]
+  for (let i = 0; i < 7; i++) {
+    const w = i === 0 ? Math.min(1, Math.max(0, 1 - m)) : i === 6 ? Math.min(1, Math.max(0, m - 5)) : Math.min(1, Math.max(0, 1 - Math.abs(m - i)))
+    for (let k = 0; k < 4; k++) t[k] += f.mips[i][k] * w
+  }
+  const a = angleDeg * Math.PI / 180, S = Math.sin(a), C = Math.cos(a)
+  let cx = -S * R[0] - C * R[2], sx = C * R[0] - S * R[2]
+  const hl = Math.max(1e-3, Math.hypot(cx, sx)); cx /= hl; sx /= hl
+  const hb = [cx, sx, cx * cx - sx * sx, 2 * cx * sx]
+  const y = R[1]
+  const ys = Math.pow(Math.max(y, 0), f.ps), yg = Math.pow(Math.max(-y, 0), f.pg)
+  let h = Math.min(1, Math.max(0, (y - t[2] + t[1]) / (2 * t[1])))
+  h = h * h * (3 - 2 * h)
+  const out: RGB = [0, 0, 0]
+  for (let c = 0; c < 3; c++) {
+    const hs = f.skyH[0][c] + f.skyH[1][c] * hb[0] + f.skyH[2][c] * hb[1] + f.skyH[3][c] * hb[2] + f.skyH[4][c] * hb[3]
+    const hg = f.gndH[0][c] + f.gndH[1][c] * hb[0] + f.gndH[2][c] * hb[1]
+    const sky = hs + (f.skyZ[c] - hs) * ys
+    const gnd = hg + (f.gndN[c] - hg) * yg
+    const b = gnd + (sky - gnd) * h
+    out[c] = b + (f.avg[c] - b) * t[3]
+  }
+  for (const l of f.lobes.slice(0, ENV_SG_MAX)) {
+    const d = envDirToWorld(l.yaw, l.el, angleDeg)
+    const lp = l.lam * t[0] / (l.lam + t[0])
+    const g = (lp / l.lam) * Math.exp(lp * (R[0] * d[0] + R[1] * d[1] + R[2] * d[2] - 1))
+    for (let c = 0; c < 3; c++) out[c] += l.rgb[c] * g
+  }
+  for (let c = 0; c < 3; c++) out[c] = Math.min(6, Math.max(0, out[c]))
+  return out
+}
+
 /** 环境图亮区方向（Cocos 世界坐标，单位向量）：原版坐标 yaw / 仰角 → (sin yaw cos el, sin el, cos yaw cos el) → z 取反 */
 export function envLobeDir(l: Look): RGB {
   const y = l.envLobe.yaw * Math.PI / 180, e = l.envLobe.elev * Math.PI / 180
@@ -421,6 +531,7 @@ export function lookUniforms(l: Look): Record<string, [number, number, number, n
     envGround: [l.envGround.color[0], l.envGround.color[1], l.envGround.color[2], l.envGround.width],
     // 发光件 pass（chailou.effect glow 入口）：阈值、亮部写缓冲的系数、半透明发光件估的背景
     glowParams: [GLOW.threshold, GLOW.store, GLOW.bgRef, 0],
+    ...envSpecUniforms(),
   }
   const names = ['shRA', 'shRB', 'shRC', 'shGA', 'shGB', 'shGC', 'shBA', 'shBB', 'shBC']
   names.forEach((n, i) => { u[n] = [sh[i * 4], sh[i * 4 + 1], sh[i * 4 + 2], sh[i * 4 + 3]] })
