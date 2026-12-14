@@ -171,19 +171,98 @@ export class HudState {
     }
   }
 
-  /** ≈ Hud.Toast(text, color, dur)：默认 1.8 秒 */
-  showToast(text: string, kind: ToastKind | UiColor = 'white', dur = 1.8) {
-    this.checkTip('toast', text)
+  /**
+   * 弹窗开没开（≈ 原版 Hud anyModal：合同书 / 验收单 / 超时救援 + RegisterModal 的各面板、整备、爬塔四张卡）、
+   * 提示条要不要整个压掉（≈ anyToastBlocked：原版只有 TowerCards.IsOpen 注册了）。集成层接上；node 测试不接 = 都没开
+   */
+  isModal: () => boolean = () => false
+  isToastBlocked: () => boolean = () => false
+  /** 提示条自己的计时（≈ 原版 toastT_；界面层另按 toast.dur 计时显示，这里只为原版 1.0.30 弹窗延后那套判断） */
+  private toastT = 0
+  private toastText = ''
+  /** 原版 1.0.30（ac0ffdf）adUI_.toastPending / toastDeferActive / toastFromModal */
+  private toastPending: { text: string; color: ToastKind | UiColor; dur: number } | null = null
+  private toastDeferActive: { text: string; color: ToastKind | UiColor; dur: number } | null = null
+  private toastFromModal = false
+
+  private emitToast(text: string, color: ToastKind | UiColor, dur: number) {
     this.toastSeq++
-    this.toast = { seq: this.toastSeq, text, color: kind, dur }
-    this.log.push({ text, kind, t: this.clock })
-    if (this.log.length > 200) this.log.splice(0, this.log.length - 200)
+    this.toast = { seq: this.toastSeq, text, color, dur }
+    this.toastText = text
+    this.toastT = dur
   }
 
-  /** ≈ Hud.ClearToast：马上收起提示条（爬塔通关 / 失败卡弹出时，原版 2bf27d7） */
-  clearToast() {
+  private hideToast() {
     this.toastSeq++
     this.toast = { seq: this.toastSeq, text: '', dur: 0 }
+    this.toastText = ''
+    this.toastT = 0
+  }
+
+  /**
+   * ≈ Hud.Toast(text, color, dur, opts)：默认 1.8 秒。原版 1.0.30：提示条被压（爬塔卡片开着）就收起；
+   * opts.deferOnModal（爬塔进层提示）碰上弹窗开着先挂起，弹窗关了再出
+   */
+  showToast(text: string, kind: ToastKind | UiColor = 'white', dur = 1.8, opts?: { deferOnModal?: boolean }) {
+    this.checkTip('toast', text)
+    this.log.push({ text, kind, t: this.clock })
+    if (this.log.length > 200) this.log.splice(0, this.log.length - 200)
+    const deferOnModal = !!(opts && opts.deferOnModal === true)
+    const modalNow = this.isModal()
+    if (this.isToastBlocked()) {
+      this.clearToast()
+      return
+    }
+    if (deferOnModal && modalNow) {
+      this.toastPending = { text, color: kind, dur }
+      this.toastDeferActive = null
+      this.toastFromModal = false
+      this.hideToast()
+      return
+    }
+    this.toastPending = null
+    this.toastFromModal = modalNow
+    this.toastDeferActive = deferOnModal ? { text, color: kind, dur } : null
+    this.emitToast(text, kind, dur)
+  }
+
+  /** ≈ Hud.ClearToast：马上收起提示条，挂起的也丢掉（弹全屏结算 / 失败卡、切层、退塔前，原版 1.0.30） */
+  clearToast() {
+    this.toastPending = null
+    this.toastDeferActive = null
+    this.toastFromModal = false
+    this.hideToast()
+  }
+
+  /** 原版 1.0.30 Hud.ToastText：提示条正显示着的字（没显示 = null；测试读） */
+  visibleToast(): string | null {
+    return this.toastT > 0 && this.toastText !== '' ? this.toastText : null
+  }
+
+  /**
+   * ≈ 原版 1.0.30 syncToastForModal（Hud.NotifyModal 和每帧 Hud.Update 都调）：
+   * 压着 → 收起；弹窗开着时，不是弹窗里发的提示条收起（进层提示把剩下的时长挂起）；弹窗都关了、提示条空着 → 把挂起的那条放出来
+   */
+  syncToastForModal() {
+    if (this.isToastBlocked()) {
+      // 原版每帧调 ClearToast（只是重复置零）；这里已经空着就不再发收起事件
+      if (this.toastT > 0 || this.toastPending || this.toastDeferActive) this.clearToast()
+      return
+    }
+    if (this.isModal()) {
+      if (this.toastT > 0 && !this.toastFromModal) {
+        const a = this.toastDeferActive
+        if (a) this.toastPending = { text: a.text, color: a.color, dur: this.toastT }
+        this.toastDeferActive = null
+        this.hideToast()
+      }
+    } else if (this.toastPending && this.toastT <= 0) {
+      const p = this.toastPending
+      this.toastPending = null
+      this.toastFromModal = false
+      this.toastDeferActive = { text: p.text, color: p.color, dur: p.dur }
+      this.emitToast(p.text, p.color, p.dur || 1.8)
+    }
   }
 
   /** ≈ Hud.Notice(text, dur)：默认 5 秒；text 空 = 收起 */
@@ -340,8 +419,20 @@ export class HudState {
   activeFloats(): string[] { return this.floats.filter(f => f.active).map(f => f.text) }
 
   /** 每帧推进计时（realDt） */
-  update(dt: number) {
+  /** holdToast = 爬塔「搬运中…」挂着（界面层这时不换、不计时提示条，见 DomUi），提示条计时跟着停 */
+  update(dt: number, holdToast = false) {
     this.clock += dt
+    // 提示条（≈ 原版 1.0.30 Hud.Update：先 syncToastForModal 再计时）
+    this.syncToastForModal()
+    if (this.toastT > 0 && !holdToast) {
+      this.toastT -= dt
+      if (this.toastT <= 0) {
+        this.toastT = 0
+        this.toastText = ''
+        this.toastDeferActive = null
+        this.toastFromModal = false
+      }
+    }
     if (this.fadeT > 0) this.fadeT = Math.max(0, this.fadeT - dt)
     if (this.flashT > 0) this.flashT = Math.max(0, this.flashT - dt)
     if (this.flash.t > 0) this.flash.t = Math.max(0, this.flash.t - dt)

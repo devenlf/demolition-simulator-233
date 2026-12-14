@@ -169,7 +169,7 @@ let cb_: Record<string, any> = {}
 // TowerSave 判断「工具在不在」用 State.ToolDef（爬塔时会加载武器注册表，没进塔时只偷看）
 TowerSave.setToolRegistered((id) => env.toolDef(id) != null)
 
-function toast(text: string, kind: ToastKind, sec: number) { hooks.toast(text, kind, sec) }
+function toast(text: string, kind: ToastKind, sec: number, opts?: { deferOnModal?: boolean }) { hooks.toast(text, kind, sec, opts) }
 
 function updateRunWeapon(id: any) {
   if (typeof id !== 'string' || id === '') return
@@ -244,18 +244,19 @@ function emitFloorStartAndToast(n: number, meta: TowerFloorDef, hpMul: number, o
     weaken: hpMul < TowerTune.hardness(n),
     overdrive: odStarted ?? 'none',
   })
-  // 开场提示（全部 ≤ 10 字）
+  // 开场提示（全部 ≤ 10 字；原版 1.0.30：整备 / 超武 / 卡片等弹窗开着时延后到关了再出）
+  const D = { deferOnModal: true }
   const weakenPct = floor((1.0 - TowerTune.weakenMul(fails, n)) * 100 + 0.5)
   const affText = TowerTune.formatAffixesShort(currentAffixDefs_)
-  if (odStarted === 'frenzy') toast('狂暴30秒！', 'gold', 2.5)
-  else if (odStarted === 'trial' && overdriveTrialWeapon_) toast('试用' + shortName(overdriveTrialWeapon_), 'gold', 2.5)
-  else if (weakenPct > 0) toast(`墙体疲软-${weakenPct}%`, 'good', 2.6)
-  else if (meta.kind === 'gold_rush') toast('黄金屋·金币×2', 'gold', 2.4)
-  else if (meta.kind === 'fragile') toast('极脆层·一碰就碎', 'gold', 2.4)
-  else if (affText !== '') toast(affText, 'white', 2.4)
+  if (odStarted === 'frenzy') toast('狂暴30秒！', 'gold', 2.5, D)
+  else if (odStarted === 'trial' && overdriveTrialWeapon_) toast('试用' + shortName(overdriveTrialWeapon_), 'gold', 2.5, D)
+  else if (weakenPct > 0) toast(`墙体疲软-${weakenPct}%`, 'good', 2.6, D)
+  else if (meta.kind === 'gold_rush') toast('黄金屋·金币×2', 'gold', 2.4, D)
+  else if (meta.kind === 'fragile') toast('极脆层·一碰就碎', 'gold', 2.4, D)
+  else if (affText !== '') toast(affText, 'white', 2.4, D)
   else {
     const tag = meta.kind === 'boss' ? '首领' : (meta.kind === 'elite' ? '精英' : '开拆')
-    toast(`第${n}层·${tag}`, 'gold', 2.2)
+    toast(`第${n}层·${tag}`, 'gold', 2.2, D)
   }
 }
 
@@ -1160,6 +1161,7 @@ export const Tower = {
   /** 真正加载并开始打第 N 层 */
   startFloor(floorOverride?: number | null, opts?: any): void {
     opts = opts || {}
+    env.clearToast() // 原版 1.0.30
     if (pendingLoad_) {
       pendingLoad_ = null
       env.setLoading(false)
@@ -1638,6 +1640,7 @@ export const Tower = {
   /** 退塔回首页（恢复合同 State 快照） */
   exit(): void {
     if (!active_) return
+    env.clearToast() // 原版 1.0.30
     if (cb_.onBeforeExit) cb_.onBeforeExit()
     settleUnfinishedRun(null)
     active_ = false
@@ -1673,6 +1676,7 @@ export const Tower = {
     pendingLoad_ = null
     pendingFloorStart_ = null
     transit_ = null
+    env.clearToast() // 原版 1.0.30
     env.setLoading(false)
     if (active_) {
       settleUnfinishedRun(null)

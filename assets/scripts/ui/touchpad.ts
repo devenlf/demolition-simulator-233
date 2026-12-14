@@ -425,6 +425,11 @@ export class TouchPad {
     this.loop = on
   }
 
+  /** 清空在按触摸与虚拟按键（≈ TouchPad.ResetInput，原版 1.0.30 同图切层时用） */
+  resetInput() {
+    this.resetTouches()
+  }
+
   /** 本帧累计的视角转动（设计单位；乘 Config.Player.touchSens × 灵敏度 = 度） */
   consumeLook(): [number, number] {
     const r: [number, number] = [this.lookDX, this.lookDY]

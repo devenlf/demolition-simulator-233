@@ -5,6 +5,7 @@
 > **已同步到原版 `4b7df89`**（2026-12-11 夜；对拍基线 `tools/parity/maker-pin.json`，数据版本 `game/data/source.ts`）。
 > **已同步到原版 `2bf27d7`（合同模式部分）**（自测 1.0.27，2026-12-13，port/sync127；对拍基线 / 数据都改到 2bf27d7；无限爬塔另一路在做，见第 4 节）。
 > **已同步到原版 `1c2e7b6`（1.0.29）**（origin/main = Maker 上的 1.0.29，2026-12-14，port/sync129；合同模式 + 爬塔都跟了；对拍基线 `maker-pin.json` / `tower-pin.json` 都改到 1c2e7b6，见第 4 节）。
+> **已同步到原版 `1a36961`（1.0.30）**（origin/main = Maker 上的 1.0.30，2026-12-14，port/sync130；合同模式 + 爬塔；对拍基线 `maker-pin.json` / `tower-pin.json` 都改到 1a36961，见第 4 节）。
 > 范围：**80 单全部做完再上线**（用户 2026-12-11 定）+ 新手训练场。
 > 工程骨架抄自 `../../大海捞针/233`（Boot / minidom / Ads / Analytics / build 工具链），游戏代码全部重写。
 
@@ -71,6 +72,23 @@ assets/scripts/
 | P7 | 爬塔「拆遍全城」（原版 1.0.23 起，基线 2bf27d7 → 1c2e7b6）：方案 `docs/port/TOWER-PLAN.md`，按原版 M1 → M5 分阶段 | M0（数据 + 纯逻辑 + Wall 字段 + 方案）完成（port/tower）；M1 骨架完成（port/tower-m1）：首页进塔、1–20 层、整备 / 四张卡 / 顶栏 / 右上方块 / 搬运中、7 个广告位、塔存档 / 钱包、爬塔最高层成绩；**M2 武器与升级完成（port/tower-m2）**：破城巨锤 .glb 模型 / 三段 / 无冷却 / 点按缓冲 / 冲击波 / 震裂区 / 打击特效、TowerFx、Lv1–30 与 9 技能接进手感、三把档位、技能键 / 攻击键倒计时、超武入口和面板、爬塔称号 13 个；**M3 区段与规则完成（port/tower-m3）**：21–40 层大地块、41–80 层整图（同区段不重载、光柱 / 直达下一栋、过图不计时）、Boss 四规则、词缀、黄金屋 / 极脆层、三选一换一批、结构疲软、夜间层；**M5 前半完成（port/tower-m5）**：81–120 层全城加固 + 4 个 Boss、121 层起无限层（循环 81–120、耐久 ×2.5^圈、存档只留两圈）整局打通，T06–T09 按真实楼层、成绩页写圈数，8 个 tower_* 埋点核对，node 全流程测试 1–240 层 + 真拆压测，整图分画质性能；**M4a 超武框架 + 5 把单发超武完成（port/tower-m4a）**：Wall 只读支撑分析器、分帧塌落队列（每帧 3000 格 / 配额来源 / Boss 60%）、ctx 公共接口、出错停用、爬塔塌落改分帧，链锤 / 集束枪 / 链枷 / 轨道炮 / 打桩机能解锁 / 装备 / 试用；**M4b 双模清屏超武完成（port/tower-m4b），M4 完成、9 把超级武器齐了**：黑洞 / 空袭 / 龙卷风 / 核爆（普攻 + 大招、持续体、Lv10 / 20 / 30、Boss 60%、.glb 模型）、碎渣球形吸附、解锁 / 试用 / Boss 卡 / 超武面板 9 把打通；**同步原版 1c2e7b6（1.0.29，port/sync129）**：M3 词缀互斥 / lot 空壳预算、M4a / M4b 大体素尺度缩放 / 地震桩动态锚点 / ctx.HpScale / TargetCellInfo、大招冷却跨层保留 + m:ss、M5tune 数值全部跟上；M5 后半（原版再改时出包前再同步、真机性能、提交预览）待做 |
 ## 4. 进度记录
 
+- 2026-12-14（port/sync130，从 master 0a2cfb6）：**同步到原版 `1a36961`（origin/main = Maker 1.0.30），合同模式 + 爬塔**（原版 1c2e7b6..1a36961：10 个代码文件，其余是 Dev 测试 / 探针 / 设计报告）。
+  逐文件处理：
+  · Data/TowerTune.lua（9b803ae / 5552bc6）：数值重导——慢楼型限时倍率按 cs^0.5 收回（cooling / highrise / hotel3 → 1.00、supertall 3.30 → 1.15、assembly 2.0 → 1.35、
+    assembly_elite 4.1 → 2.2、新增 link2 1.25）、集束枪 dmgMul 0.45 → 0.40；tower-tune 404 层对拍一致（TuneHash 2fe3b19a58a0c550）。合同数据除 source 外没变。
+  · Wall.lua（4d66ad1 / 3f29302）：towerMode 标记，**爬塔大格子血量 cs^0.5**（合同仍 cs²）。原版其余改动（LOSS_BY_CS「按需懒查」、fallbackMat）修的是原版自己的
+    进程级缓存命中旧材质（hall 屋顶 span = 80 拿到 brick 衰减）——233 本来就没照搬那个缓存（第 6 节），按调色板逐材质现算，结果和原版新行为一致，不用改。
+  · District.lua（3f29302 / 5197fbd）：架空 / 悬空 DAG——hostAt 只挂地面或更低的楼；爬塔冻结宿主记 frozenAttachMeta；开局锚点按完好蓝图锁定；
+    onActivate 唤醒脱挂 / 带破损的楼自动排进塔塌落队列（main.lua 第 4583 行）。roof-float / level-site-tower 对拍照旧一致。
+  · main.lua + Arsenal/cluster_gun.lua + railgun.lua（f04a5db / 6aeb039）：爬塔大体素（0.5 / 1 米格）的半径与贯穿保底——towerVoxelScale / radialVoxelCell 接金币工具、
+    火箭（破甲 ×min(2.8, cs)、Lv20 子爆偏移 / 特效半径）、蓝焰（半径 ×、伤害 ×min(2.4, …)）、脉冲（第二束偏移 min(1.2, 0.42cs)、贯穿长度 / 半径）、巨锤冲击波 /
+    震裂区特效半径；集束枪装弹 0.90 秒、每帧最多 6 颗、粘弹重力下落重附；轨道炮俯射地坪偏折、空庭院跳过、横切站位预规划；syncTowerFloorEquip
+    切层 / 同图换层统一同步装备、复位连发与触摸输入（TouchPad.ResetInput）。
+  · Hud.lua + Tower.lua + TowerPanel.lua（ac0ffdf / 1a36961）：**进层提示遇弹窗延后**——main/hud-state.ts 照搬 syncToastForModal / toastPending / toastDeferActive /
+    toastFromModal：弹窗开着时，不是弹窗里发的提示条收起；爬塔进层提示（deferOnModal）把剩下的时长挂起、弹窗都关了再补出；爬塔四张卡开着提示条整个压掉
+    （≈ RegisterToastBlocker(TowerCards.IsOpen)）；Tower.startFloor / exit / onStop、整备「开始第 N 层」「回首页」先 ClearToast（挂起的一起丢）。
+    233 的「搬运中…」遮罩挂着时提示条计时跟界面一起停。新测试 tools/tests/game-tower-toast.test.mjs 照原版 tower_m2_test.lua 第 120–128 秒逐条核。
+  · 测试：game-tower-m2 的脉冲强化直调跟上 towerPulseEvo 新参数（原始半径、格子倍数）。
 - 2026-12-14（port/sync129，从 master 14a6264）：**同步到原版 `1c2e7b6`（origin/main = Maker 1.0.29），合同模式 + 爬塔**（原版这段 2bf27d7..1c2e7b6 共 16 个代码提交 + 4 个 Maker 同步提交）。
   对拍基线 maker-pin / tower-pin 都改到 1c2e7b6；数据从快照导（`MAKER_REV=1c2e7b6 lua tools/export-lua.lua .cache/maker-1c2e7b6 …`——`npm run export-lua` 读的是原版**工作区**，那边在 feat/tower 上还有没进 origin/main 的 WIP，不能用；
   `npm run export-tower 1c2e7b6` 本来就走快照）：合同数据表除 source 外一个字节没变（这段没改 Config / Levels / RunTune / Income / Synty），爬塔只有 tower-tune 变了（tower-floors / buffs / weapons / arsenal 没变）。

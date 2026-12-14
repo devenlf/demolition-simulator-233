@@ -127,6 +127,18 @@ function rotateYawDir(d: { x: number; y: number; z: number }, deg: number): [num
 }
 
 /** 爬塔里吃「防爆」词缀的爆炸类武器（≈ main.lua 第 993–995 行 EXPLOSIVE_TOOLS） */
+/** 爬塔大体素（w.cell > 0.25m）公共打击半径保底缩放；0.25m 楼体与合同模式严格返回原值（原版 1.0.30 f04a5db towerVoxelScale） */
+function towerVoxelScale(towerOn: boolean, wall: Wall | null | undefined, baseR: number,
+  minCells?: number, rate?: number, maxScale?: number): [number, number, number] {
+  const cell = (wall && wall.cell) || 0.25
+  if (!towerOn || !wall || wall.protected || cell <= 0.251 || !baseR || baseR <= 0) {
+    return [baseR, 1.0, cell]
+  }
+  const cs = cell / 0.25
+  const scale = min(maxScale ?? 2.5, 1.0 + (rate ?? 0.55) * (cs - 1.0))
+  return [max(baseR * scale, (minCells ?? 1.65) * cell), cs, cell]
+}
+
 const EXPLOSIVE_TOOLS: Record<string, boolean> = { ad_rocket: true, ad_airstrike: true, ad_nuke: true, ad_cluster: true, ad_blackhole: true }
 
 function v(x: number, y: number, z: number): Vec3 { return { x, y, z } }
@@ -360,8 +372,11 @@ export class MainGame {
   /** 规则层的副作用出口（hooks.ts）接到 HUD / 音效 / 埋点 / 镜头 */
   private installHooks() {
     this.hud.onLongTip = msg => this.log(msg)
+    // 原版 1.0.30 Hud：弹窗开着时收起 / 挂起提示条；爬塔四张卡开着提示条整个压掉（TowerCards RegisterToastBlocker）
+    this.hud.isModal = () => this.isModal()
+    this.hud.isToastBlocked = () => TowerCards.isOpen()
     setHooks({
-      toast: (text, kind, sec) => this.hud.showToast(text, kind, sec),
+      toast: (text, kind, sec, opts) => this.hud.showToast(text, kind, sec, opts),
       float: (pos, text, kind, size) => {
         const p = pos ?? this.aheadPos(2.0)
         this.hud.float(p, text, kind, size)
@@ -541,11 +556,11 @@ export class MainGame {
     this.district.init(this.districtHost(), this.walls as unknown as DistrictWall[])
     // 大地块的楼变成格子楼：合同主楼先摆家具（分帧，跑在按栋激活的后台任务里），再摆开箱（箱子避开家具）≈ 原版 4b7df89 main.lua
     const self = this
-    this.district.onActivate = function* (s, w) {
+    this.district.onActivate = function* (s, w, restored) {
       const wall = w as unknown as Wall
       // 原版 2bf27d7 第 4374–4392 行：爬塔里楼一激活就按本层设墙系数（本层地块的才打折 / 加血 / 极脆，整图里别的地块不折现、保留楼只保本层的），
       // 绘制距离 / 投影按是不是本层；不是本层的不摆家具、不摆箱子
-      if (Tower.active() && !self.towerActivate(s, wall)) return
+      if (Tower.active() && !self.towerActivate(s, wall, restored)) return
       try {
         const n = yield* furnishSlotSteps(s as any, wall as any, new Synty.YieldBatch())
         if (n > 0) self.log(`[Interior] 大地块 ${s.label || wall.skin?.name || s.model} 摆了 ${n} 件室内道具`)
@@ -1273,9 +1288,29 @@ export class MainGame {
     return bestT === null ? null : { t: bestT, normal: bestN }
   }
 
+  /** ≈ GameDebug.lastHit / lastRadial（1.0.30 f04a5db / 6aeb039 大体素缩放调试记录） */
+  lastHit: { id: string; towerOn: boolean; cell: number; cs: number; rawR: number; effR: number; inset: number; pierceLen?: number; pierceR?: number } | null = null
+  lastRadial: { id: string | null; towerOn: boolean; rawR: number; maxEffR: number; gone: number } | null = null
+
+  /** ≈ radialVoxelCell（原版 1.0.30 f04a5db）：爆心附近非保护活楼的最大格径 */
+  private radialVoxelCell(pos: V3T, searchR?: number): [number, number] {
+    let best = 0.25
+    const sr = max(1.0, searchR ?? 2.0)
+    const px = pos[0], py = pos[1], pz = pos[2]
+    for (const w of this.walls) {
+      if (w && !w.protected && (w.solid || 0) > 0 && w.cell && w.cell > best) {
+        const [wx0, wy0, wz0, wx1, wy1, wz1] = w.bounds()
+        if (px + sr >= wx0 && px - sr <= wx1 && py + sr >= wy0 && py - sr <= wy1 && pz + sr >= wz0 && pz - sr <= wz1) {
+          best = w.cell
+        }
+      }
+    }
+    return [best, max(1.0, best / 0.25)]
+  }
+
   /**
-   * 范围爆破伤害（火箭弹 / 奇点坍缩弹 / 巨锤冲击波 / 震裂区共享）≈ applyRadialDemolish（原版 2bf27d7 第 998–1060 行）。
-   * 爬塔（tool 给了时）：爆炸类武器吃「防爆」词缀 ×0.6；每栋按爆心所在格算承重减伤 / 降档。
+   * 范围爆破伤害（火箭弹 / 奇点坍缩弹 / 巨锤冲击波 / 震裂区共享）≈ applyRadialDemolish（原版 1a36961 第 1044–1105 行）。
+   * 爬塔（tool 给了时）：爆炸类武器吃「防爆」词缀 ×0.6；按目标楼格径放宽打击半径（ad_rocket 另按 cs 补破甲）；每栋按爆心所在格算承重减伤 / 降档。
    * 爬塔把要结算的楼丢进超武分帧队列（ars_.queueTowerSettle，M4a 起），合同照旧 pendingSettle（下一拍结算）。
    */
   applyRadialDemolish(pos: V3T, normal: V3T, radius: number, damage: number, power: number, isUltimate: boolean, tool?: ToolDef | null) {
@@ -1283,13 +1318,26 @@ export class MainGame {
     const inTransit = towerOn && Tower.inTransit()
     const isExp = !tool || (tool as any).mode === 'rocket' || (tool as any).explosive === true || EXPLOSIVE_TOOLS[tool.id] === true
     const effDmg = damage * ((towerOn && isExp) ? Tower.explosiveMul() : 1.0)
-    this.district.wake(pos[0], pos[2], radius + 4.0)
-    let totalGone = 0
     const r0 = radius || 1.0
+    const wakeR = (towerOn ? r0 * 2.2 : r0) + 4.0
+    this.district.wake(pos[0], pos[2], wakeR)
+    let totalGone = 0
+    const isLargeBlast = r0 > 3.0
+    let maxWallR = r0
     for (const w of this.walls.slice()) {
       if (inTransit && !this.isCurrentTowerPlotWall(w)) continue // 原版 2bf27d7 第 1007 行
       let dmg = effDmg, pw = power
-      if (tool && towerOn && !w.protected && w.overlapsAABB(pos[0] - r0, pos[1] - r0, pos[2] - r0, pos[0] + r0, pos[1] + r0, pos[2] + r0)) {
+      const isRocketCoarse = towerOn && !!tool && tool.id === 'ad_rocket' && !w.protected && (w.cell || 0.25) > 0.251
+      let wR: number, wCs: number
+      if (isRocketCoarse) {
+        [wR, wCs] = towerVoxelScale(towerOn, w, r0, 2.0, 0.72, 2.5)
+        // 大体素墙体自带 cs^0.5 耐久放大且无 hitX 中心补偿，慢速单发火箭按 cs 补偿破甲，避免一炮留一圈残血格
+        dmg = dmg * min(2.8, wCs)
+      } else {
+        [wR] = towerVoxelScale(towerOn, w, r0, 1.75, isLargeBlast ? 0.30 : 0.45, isLargeBlast ? 1.8 : 2.2)
+      }
+      if (wR > maxWallR) maxWallR = wR
+      if (tool && towerOn && !w.protected && w.overlapsAABB(pos[0] - wR, pos[1] - wR, pos[2] - wR, pos[0] + wR, pos[1] + wR, pos[2] + wR)) {
         const ix = min(max(floor((pos[0] - w.ox) / w.cell), 0), w.nx - 1)
         const iy = min(max(floor((pos[1] - w.oy) / w.cell), 0), w.ny - 1)
         const iz = min(max(floor((pos[2] - w.oz) / w.cell), 0), w.nz - 1)
@@ -1297,7 +1345,7 @@ export class MainGame {
         dmg = dmg * loadMul
         pw = pw - pDrop
       }
-      const r = w.applyDamage(pos[0], pos[1], pos[2], radius, dmg, pw, null, null, null, null)
+      const r = w.applyDamage(pos[0], pos[1], pos[2], wR, dmg, pw, null, null, null, null)
       this.finishTransitIfTargetHit(w, r.destroyed.length, r.damaged)
       if (r.destroyed.length > 0) {
         totalGone += r.destroyed.length
@@ -1310,6 +1358,7 @@ export class MainGame {
       }
     }
     propsDamageSphere(pos[0], pos[1], pos[2], radius * 1.6, isUltimate ? 60 : 35, 6)
+    this.lastRadial = { id: tool ? tool.id : null, towerOn, rawR: r0, maxEffR: maxWallR, gone: totalGone }
     if (towerOn && totalGone > 0) this.arsenal.recordCellsUsed(totalGone) // 第 1036 行：算进每帧 3000 格预算
     if (State.trialTool && State.tool === State.trialTool) {
       Crates.noteTrialCells(totalGone)
@@ -1441,10 +1490,13 @@ export class MainGame {
           (pos, nrm) => {
             this.applyRadialDemolish(pos, nrm, rocketR, rocketDmg, pow, false, tool)
             if (towerOn && lv >= 20) {
+              const [, subCs] = this.radialVoxelCell(pos, rocketR)
+              const subOff = subCs > 1.01 ? (1.4 * min(2.0, 1.0 + 0.35 * (subCs - 1.0))) : 1.4
+              const subFxR = subCs > 1.01 ? (rocketR * 0.45 * min(2.0, 1.0 + 0.45 * (subCs - 1.0))) : (rocketR * 0.45)
               for (let k = 1; k <= 3; k++) {
                 const theta = (k - 1) * (Math.PI * 2 / 3)
-                const sub: V3T = [pos[0] + cos(theta) * 1.4, pos[1] + 0.15, pos[2] + sin(theta) * 1.4]
-                TowerFx.spawnSubExplosion(v(sub[0], sub[1], sub[2]), rocketR * 0.45)
+                const sub: V3T = [pos[0] + cos(theta) * subOff, pos[1] + 0.15, pos[2] + sin(theta) * subOff]
+                TowerFx.spawnSubExplosion(v(sub[0], sub[1], sub[2]), subFxR)
                 this.applyRadialDemolish(sub, [0, 1, 0], rocketR * 0.55, rocketDmg * 0.42, pow, false, tool)
               }
             }
@@ -1523,10 +1575,22 @@ export class MainGame {
     const t = hit.t, nx = hit.nx, ny = hit.ny, nz = hit.nz
     const px = eye.x + dir.x * t, py = eye.y + dir.y * t, pz = eye.z + dir.z * t
     if (!this.payUpkeep(tool, v(px, py, pz))) return
-    const cx = px - nx * 0.06, cy = py - ny * 0.06, cz = pz - nz * 0.06
     const chargeK = tool.charge ? charge : 0
-    const radius = tool.radius * (1 + ((tool.chargeRadiusMul ?? 1) - 1) * chargeK) * boostRadius
+    const rawRadius = tool.radius * (1 + ((tool.chargeRadiusMul ?? 1) - 1) * chargeK) * boostRadius
+    const isPlasmaCoarse = towerOn && tool.id === 'ad_plasma' && !wall.protected && (wall.cell || 0.25) > 0.251
+    let radius: number, hitCs: number
+    if (isPlasmaCoarse) {
+      [radius, hitCs] = towerVoxelScale(towerOn, wall, rawRadius, 2.0, 1.15, 2.8)
+    } else {
+      [radius, hitCs] = towerVoxelScale(towerOn, wall, rawRadius, 1.65, 0.55, 2.5)
+    }
+    const hitInset = 0.06 * hitCs
+    this.lastHit = { id: tool.id, towerOn, cell: wall.cell || 0.25, cs: hitCs, rawR: rawRadius, effR: radius, inset: hitInset }
+    const cx = px - nx * hitInset, cy = py - ny * hitInset, cz = pz - nz * hitInset
     let damage = tool.damage * State.damageMul() * (1 + ((tool.chargeDamageMul ?? 1) - 1) * chargeK) * boostDmg * Buffs.damageMul() * critMul
+    if (isPlasmaCoarse) {
+      damage = damage * min(2.4, 1.0 + 0.60 * (hitCs - 1.0))
+    }
     // 承重层：上面压着几层就硬几倍，基础工具压得多还要降档；重型机械无视降档直接破承重
     const storeys = this.loadStoreys(wall, hit.x, hit.y, hit.z)
     const [loadMul, powerDrop] = this.loadPenalty(storeys, tool)
@@ -1573,9 +1637,9 @@ export class MainGame {
     // 5m 超载蓝焰：扫射同时顺带强吸附近碎渣
     if (tool.id === 'ad_pulse') {
       this.adWeaponFx.pulseFlash([px + nx * 0.08, py + ny * 0.08, pz + nz * 0.08])
-      if (towerOn) this.towerPulseEvo(tool, wall, px, py, pz, nx, ny, nz, radius, damage, loadMul, toolPow, powerDrop, power01, valueMul, boostRange, boostRadius, nDestroyed)
+      if (towerOn) this.towerPulseEvo(tool, wall, px, py, pz, nx, ny, nz, radius, rawRadius, hitCs, damage, loadMul, toolPow, powerDrop, power01, valueMul, boostRange, boostRadius, nDestroyed)
     } else if (tool.id === 'tower_hammer') {
-      this.towerHammerImpact(tool, px, py, pz, nx, ny, nz, radius, damage, chargeK, isCrit, matKey, toolPow, boostRadius)
+      this.towerHammerImpact(tool, wall, px, py, pz, nx, ny, nz, radius, damage, chargeK, isCrit, matKey, toolPow, boostRadius)
     } else if (tool.autoSuck) {
       Debris.pullCone(eye.x, eye.y, eye.z, dir.x, dir.y, dir.z, 26.0, 5.2, 30.0, 32, () => this.canSuck())
     }
@@ -1662,7 +1726,7 @@ export class MainGame {
    * 爬塔里每 3 锤（Lv20 起每 2 锤）一圈落地冲击波（蓄满必出并重新数），冲击波伤害按「轻点一锤」× 1.15 × 段位冲击倍率；
    * 蓄力 ≥0.90 再加顿帧和塌方声；Lv30 冲击波 / 蓄满时落地留 3 秒震裂区，每 0.5 秒一跳（伤害 × 0.45）。
    */
-  private towerHammerImpact(tool: ToolDef, px: number, py: number, pz: number, nx: number, ny: number, nz: number,
+  private towerHammerImpact(tool: ToolDef, wall: Wall, px: number, py: number, pz: number, nx: number, ny: number, nz: number,
     radius: number, damage: number, chargeK: number, isCrit: boolean, matKey: string, toolPow: number, boostRadius: number) {
     const R = this.random
     const fullCharge = chargeK >= 0.85
@@ -1680,11 +1744,12 @@ export class MainGame {
       Tower.resetHammerHits()
     }
     const shockR = ((tool as any).shockBaseR ?? 2.0) * boostRadius * (evo ? evo.shockRadiusMul : 1.0)
+    const [shockFxR] = towerVoxelScale(true, wall, shockR, 1.75, 0.45, 2.2)
     const shockMul = TowerTune.tune(tool.id, Tower.effectiveStarterStage()).shockMul
     if (shocked) {
       // 冲击波伤害固定按「轻点一锤」算（蓄满只保证出冲击波，不再叠蓄力倍率）
       const tapDamage = damage / (1 + ((tool.chargeDamageMul ?? 1) - 1) * chargeK)
-      TowerFx.spawnShockwave(v(px, py, pz), shockR, v(nx, ny, nz))
+      TowerFx.spawnShockwave(v(px, py, pz), shockFxR, v(nx, ny, nz))
       this.applyRadialDemolish([px, py, pz], [nx, ny, nz], shockR, tapDamage * 1.15 * shockMul, toolPow, false, tool)
       this.hitstop = max(this.hitstop, 0.045)
       this.player.addTrauma(0.36)
@@ -1696,20 +1761,21 @@ export class MainGame {
       this.sfx('collapse_big', { gain: 0.85, minGap: 0.05 })
     }
     if (evo && evo.hasQuakeZone && (shocked || chargeK >= 0.90)) {
-      const qPow = toolPow, qDmg = damage * 0.45 * shockMul
+      const qPow = toolPow, qDmg = damage * 0.45 * shockMul, qRawR = shockR
       this.hammerQuakes++
-      TowerFx.spawnQuakeZone(v(px, py, pz), shockR, evo.quakeSec ?? 3.0, evo.quakeInterval ?? 0.5,
-        (qx: number, qy: number, qz: number, qr: number) => this.applyRadialDemolish([qx, qy, qz], [0, 1, 0], qr, qDmg, qPow, false, tool))
+      TowerFx.spawnQuakeZone(v(px, py, pz), shockFxR, evo.quakeSec ?? 3.0, evo.quakeInterval ?? 0.5,
+        (qx: number, qy: number, qz: number) => this.applyRadialDemolish([qx, qy, qz], [0, 1, 0], qRawR, qDmg, qPow, false, tool))
     }
   }
 
   /**
-   * 超频脉冲破壁钻爬塔强化 ≈ main.lua 第 2904–2960 行（原版 2bf27d7）：
-   * Lv10 右侧 0.42 米再打一束（伤害 × 0.65、半径 × 0.85，按那一束自己的承重算）；Lv20 穿透 0.55 米再打一下（× 0.85、半径 × 0.6）；
+   * 超频脉冲破壁钻爬塔强化 ≈ main.lua 第 3085–3150 行（原版 1.0.30 f04a5db）：
+   * Lv10 右侧 0.42×hitCs 米（封顶 1.2m）再打一束（伤害 × 0.65、半径按该墙缩放 × 0.85）；
+   * Lv20 穿透 0.55×hitCs 米再打一下（× 0.85、半径大体素保底 1.35×cell）；
    * Lv30 打碎东西时命中点再来一道电弧 + 1.6 米范围爆（× 0.45）。原版这几下不开保险箱、不算保留楼误伤，照搬。
    */
   private towerPulseEvo(tool: ToolDef, wall: Wall, px: number, py: number, pz: number, nx: number, ny: number, nz: number,
-    radius: number, damage: number, loadMul: number, toolPow: number, powerDrop: number, power01: number, valueMul: number,
+    radius: number, rawRadius: number, hitCs: number, damage: number, loadMul: number, toolPow: number, powerDrop: number, power01: number, valueMul: number,
     boostRange: number, boostRadius: number, nDestroyed: number) {
     const R = this.random
     const eye = this.eye(), dir = this.aimDir()
@@ -1719,7 +1785,8 @@ export class MainGame {
       let rx = dir.z, rz = -dir.x
       const rl = sqrt(rx * rx + rz * rz)
       if (rl < 0.01) { rx = 1; rz = 0 } else { rx /= rl; rz /= rl }
-      const o2 = v(eye.x + rx * 0.42, eye.y, eye.z + rz * 0.42)
+      const parOff = hitCs > 1.01 ? min(1.20, 0.42 * hitCs) : 0.42
+      const o2 = v(eye.x + rx * parOff, eye.y, eye.z + rz * parOff)
       let bestW2: Wall | null = null, bestT2 = Infinity
       let h2: { x: number; y: number; z: number; nx: number; ny: number; nz: number } | null = null
       for (const w of this.walls) {
@@ -1730,7 +1797,9 @@ export class MainGame {
         const p2x = o2.x + dir.x * bestT2, p2y = o2.y + dir.y * bestT2, p2z = o2.z + dir.z * bestT2
         this.adWeaponFx.pulseFlash([p2x + h2.nx * 0.08, p2y + h2.ny * 0.08, p2z + h2.nz * 0.08])
         const [lm2, pd2] = this.loadPenalty(this.loadStoreys(bestW2, h2.x, h2.y, h2.z), tool)
-        const r2 = bestW2.applyDamage(p2x - h2.nx * 0.06, p2y - h2.ny * 0.06, p2z - h2.nz * 0.06, radius * 0.85,
+        const [effR2, cs2] = towerVoxelScale(true, bestW2, rawRadius, 1.65, 0.55, 2.5)
+        const inset2 = 0.06 * cs2
+        const r2 = bestW2.applyDamage(p2x - h2.nx * inset2, p2y - h2.ny * inset2, p2z - h2.nz * inset2, effR2 * 0.85,
           damage * 0.65 * lm2 / max(0.01, loadMul), toolPow - pd2, h2.x, h2.y, h2.z, tool.bonus)
         this.finishTransitIfTargetHit(bestW2, r2.destroyed.length, r2.damaged)
         if (r2.destroyed.length > 0) {
@@ -1741,11 +1810,17 @@ export class MainGame {
       }
     }
     if (plv >= 20) {
-      const po = v(px + dir.x * 0.28, py + dir.y * 0.28, pz + dir.z * 0.28)
-      const h = wall.raycast(po, dir, 0.55)
+      const po = v(px + dir.x * (0.28 * hitCs), py + dir.y * (0.28 * hitCs), pz + dir.z * (0.28 * hitCs))
+      const h = wall.raycast(po, dir, 0.55 * hitCs)
       if (h) {
-        const k = h.t + 0.06
-        const r3 = wall.applyDamage(po.x + dir.x * k, po.y + dir.y * k, po.z + dir.z * k, radius * 0.6, damage * 0.85, toolPow - powerDrop, h.x, h.y, h.z, tool.bonus)
+        const pInset = 0.06 * hitCs
+        const k = h.t + pInset
+        const pierceR = hitCs > 1.01 ? max(radius * 0.6, 1.35 * wall.cell) : (rawRadius * 0.6)
+        if (this.lastHit) {
+          this.lastHit.pierceLen = 0.55 * hitCs
+          this.lastHit.pierceR = pierceR
+        }
+        const r3 = wall.applyDamage(po.x + dir.x * k, po.y + dir.y * k, po.z + dir.z * k, pierceR, damage * 0.85, toolPow - powerDrop, h.x, h.y, h.z, tool.bonus)
         if (r3.destroyed.length > 0) {
           this.scatter(wall, r3.destroyed, nx, ny, nz, power01, valueMul)
           Flow.noteCells(r3.destroyed.length * wall.vol)
@@ -2646,12 +2721,7 @@ export class MainGame {
       Contract.setup(def.id, main, null)
     }
     Contract.begin()
-    this.prevTool = null
-    const eq = TowerSave.equipped()
-    const eqDef = State.toolDef(eq)
-    State.tool = eq
-    this.tools.equip(eq)
-    this.player.setVehicle(!!(eqDef && eqDef.vehicle))
+    this.syncTowerFloorEquip()
     this.ensureTowerPlayUiVisible()
     this.log(`[Tower] 第 ${def.towerFloor} 层 ${meta ? meta.name : ''}：耐久 ×${hpMul.toFixed(2)}、工期 ${Math.round(def.time)} 秒` +
       (def.level ? `、${opts && opts.wholeWorld ? '整图' : '大地块'} ${this.district.slots().length} 栋` : ''))
@@ -2726,9 +2796,9 @@ export class MainGame {
   }
 
   /**
-   * District.onActivate 的爬塔那段（≈ 原版 2bf27d7 第 4375–4392 行）：返回 false = 不是本层地块的楼（不摆家具、不摆箱子）
+   * District.onActivate 的爬塔那段（≈ 原版 1a36961 main.lua 第 4562–4587 行）：返回 false = 不是本层地块的楼（不摆家具、不摆箱子）
    */
-  private towerActivate(s: DistrictSlot, w: Wall): boolean {
+  private towerActivate(s: DistrictSlot, w: Wall, restored = false): boolean {
     const f = (Contract.def && (Contract.def as any).towerFloor) || Tower.displayFloor()
     const meta = TowerTune.floorMeta(f)
     const isCurPlot = !(s.def && s.def.floorNo && meta.srcNo != null && s.def.floorNo !== meta.srcNo)
@@ -2742,7 +2812,11 @@ export class MainGame {
       w.setTowerFragile(Tower.isFragile(f))
     }
     this.applyTowerWallDistances(w, isCurPlot)
-    return isCurPlot
+    if (!isCurPlot) return false
+    if (w.solid > 0 && ((w.elevated && this.district.hasDetachedAttach(w as unknown as DistrictWall)) || (restored && s.destroyed && s.destroyed.length > 0))) {
+      this.arsenal.queueTowerSettle(w)
+    }
+    return true
   }
 
   /** ≈ Tower.Init CanSwitchPlot：同一张图里有这块地的楼就能不重载换层 */
@@ -2750,8 +2824,19 @@ export class MainGame {
     return srcNo != null && levelSiteLoaded() && this.district.loaded() && this.district.hasPlotSlots(srcNo)
   }
 
+  /** 切入/重开爬塔层时同步 State/Tools/Arsenal 与载具状态（原版 1.0.30 6aeb039 syncTowerFloorEquip） */
+  private syncTowerFloorEquip() {
+    this.prevTool = null
+    const eq = State.tool || TowerSave.equipped()
+    const eqDef = State.toolDef(eq)
+    this.arsenal.syncTool(eq)
+    State.tool = eq
+    this.tools.equip(eq)
+    this.player.setVehicle(!!(eqDef && eqDef.vehicle))
+  }
+
   /**
-   * 整图同区段换层（≈ 原版 2bf27d7 第 4837–4942 行 onSwitchFloor）：不重载大地形和 District，只复原这一块拆过的楼、换叠加层 / 光墙 /
+   * 整图同区段换层（≈ 原版 1a36961 第 5050–5155 行 onSwitchFloor）：不重载大地形和 District，只复原这一块拆过的楼、换叠加层 / 光墙 /
    * 墙系数 / 保留楼；过图（walkTransit）时立指路光柱让玩家走过去（不计时），否则直接传送到这块的出生点
    */
   switchTowerFloor(def: any, hpMul: number, meta: any, swOpts?: any) {
@@ -2833,6 +2918,12 @@ export class MainGame {
     }
     Contract.setup(def.id, null, () => this.district.measurePlot(srcNo, true))
     Contract.begin()
+    if (!(swOpts && swOpts.walkTransit)) {
+      this.forceHeld = false
+      if (this.onLoopOff) this.onLoopOff()
+      if (this.onResetInput) this.onResetInput()
+    }
+    this.syncTowerFloorEquip()
     this.ensureTowerPlayUiVisible()
     this.towerSwitches++
     this.log(`[Tower] 第 ${def.towerFloor} 层 ${meta ? meta.name : ''}：同图换层（${swOpts && swOpts.walkTransit ? '走过去' : '传送'}）`)
@@ -3464,14 +3555,19 @@ export class MainGame {
     const curCdKey = this.skillCdKey(curTool)
     this.ultCd = (curCdKey && this.skillCds.get(curCdKey)) || 0.0
 
-    // 5m 超载蓝焰等离子光束 & 飞行弹道更新（原版 2bf27d7 第 5728–5740 行：爬塔 Lv10 光束 ×1.65 粗、再乘单武器范围调参）
+    // 5m 超载蓝焰等离子光束 & 飞行弹道更新（原版 1a36961 第 5951–5963 行：爬塔 Lv10 光束 ×1.65 粗、乘单武器范围调参、大体素放粗）
     const plasmaActive = !!curTool && curTool.id === 'ad_plasma' && this.tools.isFiring()
     if (plasmaActive) {
       const mzp = this.muzzleWorldPos() ?? this.aheadPos(0.4)
       const bt = this.aimRay(curTool!.range ?? 36.0)
       const endPos = this.aheadPos(bt.wall ? bt.t : (curTool!.range ?? 36.0))
       let wMul = (towerOn && TowerSave.weaponLevel('ad_plasma') >= 10) ? 1.65 : 1.0
-      if (towerOn) wMul = wMul * Tower.toolRadiusTuneMul('ad_plasma')
+      if (towerOn) {
+        wMul = wMul * Tower.toolRadiusTuneMul('ad_plasma')
+        if (bt.wall && !bt.wall.protected && bt.wall.cell && bt.wall.cell > 0.251) {
+          wMul = wMul * min(2.0, 1.0 + 0.35 * (bt.wall.cell / 0.25 - 1.0))
+        }
+      }
       this.adWeaponFx.setPlasmaBeam(true, [mzp.x, mzp.y, mzp.z], [endPos.x, endPos.y, endPos.z], wMul)
     } else {
       this.adWeaponFx.setPlasmaBeam(false, null, null, 1.0)
@@ -3586,13 +3682,15 @@ export class MainGame {
     // 世界标签
     this.updateLabels()
     this.ui.group = State.tool === 'dynamite' && !this.blast.armed() ? `编组 ${this.blast.group}` : null
-    this.hud.update(realDt)
+    this.hud.update(realDt, this.tower ? this.tower.loading() : false)
 
     this.world.sync(realDt)
   }
 
   /** 触控「连续」被主循环关掉时（贴炸药）：Boot 接到 ui.pad */
   onLoopOff: (() => void) | null = null
+  /** 切层清掉在按的触摸输入（原版 1.0.30 6aeb039 TouchPad.ResetInput） */
+  onResetInput: (() => void) | null = null
   /** 编辑按键布局时按 Esc：取消编辑（≈ TouchPad.EndEdit(false)），Boot 接到 ui.pad */
   onPadEditEscape: (() => void) | null = null
 

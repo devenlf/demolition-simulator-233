@@ -69,12 +69,13 @@ export const TOWER_TUNE: any = {
     }
   ],
   "ARCH_TIME_MUL": {
-    "assembly": 2,
-    "assembly_elite": 4.1,
-    "cooling": 1.55,
-    "highrise": 1.3,
-    "hotel3": 1.1,
-    "supertall": 3.3
+    "assembly": 1.35,
+    "assembly_elite": 2.2,
+    "cooling": 1,
+    "highrise": 1,
+    "hotel3": 1,
+    "link2": 1.25,
+    "supertall": 1.15
   },
   "BIG_SITE_CELLS": 184000,
   "BIG_SITE_TIME_MUL": 1.33,
@@ -477,7 +478,7 @@ export const TOWER_TUNE: any = {
     },
     "cluster_gun": {
       "cdMul": 1.05,
-      "dmgMul": 0.45,
+      "dmgMul": 0.4,
       "radiusMul": 0.88,
       "shockMul": 1,
       "ultCdMul": 1,

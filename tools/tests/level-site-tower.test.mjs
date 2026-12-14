@@ -265,6 +265,7 @@ function MockWall.new(_, bp)
     if has then total = total + 1 end
   end
   self.hp, self.cellb, self.total, self.solid = hp, table.concat(cb), total, total
+  self.anchors = {}
   self.vol = (self.cell / 0.25) ^ 3
   self.chunks = {}
   for i = 1, math.ceil(nx / 8) * math.ceil(ny / 8) * math.ceil(nz / 8) do self.chunks[i] = { dirty = true } end

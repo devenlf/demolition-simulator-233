@@ -22,22 +22,7 @@ local Buildings = require('Game.Buildings')
 local Levels = require('Data/Levels')
 local LevelSite = require('Game.LevelSite')
 local scene = NewNode('scene')
--- 原版问题（PLAN 第 6 节）：Wall.lua 的 LOSS_BY_CS 按格子尺寸缓存「材质 → 横向衰减」，表在这个尺寸第一次求支撑时按当时 Config.Materials 建好，
--- 之后才注册的城市包材质（Synty.RegisterMaterials 按楼注册）求支撑时查不到、一律按砖算——同一栋楼的结果随前面建过哪栋楼变。
--- 原版 feat/tower 3f29302（WIP，还没进 origin/main）已改成按需补查，和 233 的每栋楼自己的 palLoss 一样。这里每栋楼前清空这张表（= 每栋都像本进程第一栋）
-do
-  local function upval(f, name)
-    for i = 1, 200 do
-      local n, v = debug.getupvalue(f, i)
-      if not n then return nil end
-      if n == name then return v end
-    end
-  end
-  local core = upval(Wall.SolveSupport, 'solveSupportCore')
-  local ltf = upval(core, 'lossTableFor')
-  LOSS_BY_CS_ = upval(ltf, 'LOSS_BY_CS')
-  assert(type(LOSS_BY_CS_) == 'table', '原版 Wall.lua 改了：找不到 LOSS_BY_CS')
-end
+-- 原版 1a36961（3f29302 / 5197fbd）已将 LOSS_BY_CS 改为按需懒查（与 233 的每栋楼 palLoss 一致），不再需要每栋前手工清缓存
 
 -- roof_float_test.lua probe（逐行照抄，只把 print 换成返回一行摘要）
 local function probe(w, tag)
@@ -104,7 +89,6 @@ end
 
 local out = {}
 for k, job in ipairs(jobs) do
-  for cs in pairs(LOSS_BY_CS_) do LOSS_BY_CS_[cs] = nil end
   local w
   if job.kind == "site" then
     -- Site.Load → stabilize（Site.lua 第 64–79 行）

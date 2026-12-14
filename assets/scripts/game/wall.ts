@@ -57,6 +57,8 @@ export interface WallDef {
   protected?: boolean
   /** 格子边长（米，默认 CONFIG.CELL = 0.25；大楼 0.5 / 1） */
   cell?: number
+  /** 爬塔模式标记：仅爬塔启用 cs^0.5 血量（原版 1.0.30 Wall.lua 4d66ad1）；合同保持 cs^2 */
+  towerMode?: boolean
   /**
    * 填格子：按顺序调 set。函数上可以挂一个分帧版 steps（同样顺序调 set，每扫一段 yield 一次；Wall.build 分帧建时用它）。
    * 换掉 build 时 steps 跟着没了，不会用错。
@@ -276,7 +278,9 @@ export class Wall {
   cell: number
   /** 边长 / 0.25 */
   cs: number
-  /** 血量倍率（截面 cs²） */
+  /** 爬塔模式标记：仅爬塔启用 cs^0.5 血量，合同保持 cs^2（原版 1a36961 Wall.lua） */
+  towerMode: boolean
+  /** 血量倍率（合同截面 cs²；爬塔大格子 cs^0.5） */
   hpMul: number
   /** 碎渣倍率（体积 cs³） */
   vol: number
@@ -360,10 +364,11 @@ export class Wall {
     this.seed = def.seed ?? 7
     this.contract = !!def.contract
     this.protected = !!def.protected
-    // 格子边长：城市包楼 0.25；大楼 0.5 / 1（M2）。cs = 边长 / 0.25；血量按截面 cs²，碎渣按体积 cs³
+    // 格子边长：城市包楼 0.25；大楼 0.5 / 1（M2）。cs = 边长 / 0.25；爬塔大格子按 cs^0.5，合同保持 cs^2；碎渣按体积 cs³
     this.cell = def.cell ?? C
     this.cs = this.cell / C
-    this.hpMul = this.cs * this.cs
+    this.towerMode = def.towerMode === true
+    this.hpMul = this.towerMode ? Math.sqrt(this.cs) : (this.cs * this.cs)
     this.vol = this.cs * this.cs * this.cs
     this.incomeMul = undefined
     this.towerHpMul = def.towerHpMul ?? 1.0
@@ -535,6 +540,7 @@ export class Wall {
       this.palNt[k] = def.tones.length
       this.palAlpha[k] = def.alpha ? 1 : 0
     }
+    this._towerLoss = null
   }
 
   // ---------------------------------------------------------------- 查表

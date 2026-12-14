@@ -42,6 +42,9 @@ local V = getmetatable(Vector3(0, 0, 0))
 function V:CrossProduct(b)
     return Vector3(self.y * b.z - self.z * b.y, self.z * b.x - self.x * b.z, self.x * b.y - self.y * b.x)
 end
+function V:LengthSquared()
+    return self.x * self.x + self.y * self.y + self.z * self.z
+end
 
 ---------------------------------------------------------------- 假 CustomGeometry
 local GeomMT = { __index = {} }

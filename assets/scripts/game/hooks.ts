@@ -9,8 +9,8 @@ export type ToastKind = 'gold' | 'good' | 'warn' | 'white'
 export interface Vec3 { x: number; y: number; z: number }
 
 export interface GameHooks {
-  /** 底部提示条（≈ Hud.Toast(text, color, 秒)） */
-  toast(text: string, kind: ToastKind, sec: number): void
+  /** 底部提示条（≈ Hud.Toast(text, color, 秒, opts)）；opts.deferOnModal = 弹窗开着先挂起、关了再出（原版 1.0.30 爬塔进层提示） */
+  toast(text: string, kind: ToastKind, sec: number, opts?: { deferOnModal?: boolean }): void
   /** 世界里的飘字（≈ Hud.Float(pos, text, color, 字号)）；pos 为空 = 准星前方 2 米（原版 Player.EyePos() + AimDir() * 2） */
   float(pos: Vec3 | null, text: string, kind: ToastKind, size: number): void
   /** 左上金币跳一下（≈ Hud.PulseCoins） */

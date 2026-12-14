@@ -297,11 +297,13 @@ export class TowerGlue {
         Tower.watchOverdrive('trial', () => { this.prepRev++ })
         break
       case 'start':
-        // ≈ startBtn：TowerPanel.Close(); Tower.RequestStartFloor(nil, { deferLoad = true })
+        // ≈ startBtn：Hud.ClearToast()（1.0.30）; TowerPanel.Close(); Tower.RequestStartFloor(nil, { deferLoad = true })
+        g.hud.clearToast()
         this.closePanel()
         Tower.requestStartFloor(null, { deferLoad: true })
         break
       case 'home':
+        g.hud.clearToast() // 原版 1.0.30
         this.closePanel()
         Tower.exit()
         break

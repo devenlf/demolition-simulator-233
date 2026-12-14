@@ -1,8 +1,9 @@
-// #5 集束爆破枪 cluster_gun（50 层 Boss 解锁）≈ 原版 1c2e7b6 scripts/Game/Arsenal/cluster_gun.lua（310 行，行号指它；e8fc2ac 起大体素楼按格径放大爆炸 / 连爆半径）。
-// 粘性炸弹贴墙 1 秒后起爆，相邻 2 米内连环引爆，弹匣 6、打空装弹 1.2 秒（免耗材）；Lv10 弹匣 10、Lv20 引信 0.5 秒、Lv30 连爆范围 ×1.5。
-// 场上最多 20 颗（多了先炸最老的），每帧最多炸 3 颗；粘弹模型挂在 ctx.Fx.Root()（233：ArsenalFxRoot 的 ModelNode）。
+// #5 集束爆破枪 cluster_gun（50 层 Boss 解锁）≈ 原版 1a36961 scripts/Game/Arsenal/cluster_gun.lua（6aeb039 起装弹 0.90s、每帧最多炸 6 颗、粘弹悬空重力下落重附、空爆点跳向最近实心格、大体素无衰减）。
+// 粘性炸弹贴墙 1 秒后起爆，相邻 2 米内连环引爆，弹匣 6、打空装弹 0.9 秒（免耗材）；Lv10 弹匣 10、Lv20 引信 0.5 秒、Lv30 连爆范围 ×1.5。
+// 场上最多 20 颗（多了先炸最老的），每帧最多炸 6 颗；粘弹模型挂在 ctx.Fx.Root()（233：ArsenalFxRoot 的 ModelNode）。
 // 原版粘弹发光核 Mat.Glow(1.00, 0.22, 0.01, 1.55) 把发光倍率当透明度传了（PLAN 第 6 节）：233 按不透明自发光（fx-root opaqueMatGlow）。
 import type { ArsenalWeapon } from '../tower-arsenal'
+import type { Wall } from '../../wall'
 import { ModelNode, node, part } from '../../art/meshkit'
 import { color } from '../../art/mat-spec'
 import { ArsenalCtx, V3, along, critFactor, targetCellInfo, v } from './util'
@@ -12,7 +13,7 @@ const max = Math.max, min = Math.min, sin = Math.sin
 
 /** 第 46–47 行 */
 const MAX_BOMBS = 20
-const RELOAD_SEC = 1.20
+const RELOAD_SEC = 0.90
 
 interface StickyBomb {
   node: ModelNode | null
@@ -26,6 +27,13 @@ interface StickyBomb {
   chainRadius: number
   power: number
   chained: boolean
+  cs: number
+  anchorWall: Wall | null
+  anchorIx: number | null
+  anchorIy: number | null
+  anchorIz: number | null
+  floorBaseY: number
+  vy: number
 }
 
 export function installClusterGun(W: ArsenalWeapon): void {
@@ -70,11 +78,35 @@ export function installClusterGun(W: ArsenalWeapon): void {
     }
     detonateCount++
     if (b.chained) chainDetonations++
-    const p = b.pos
+    let p = b.pos
     ctx.Fx.SpawnBurst(p, b.radius * 0.85, glow(), 0.20)
     ctx.Fx.SpawnRing(v(p.x, max(0.12, p.y), p.z), b.radius * 0.95, glow(), 0.22)
     ctx.Fx.SpawnDebrisBurst(p, 5, 'concrete', true, 6.2)
-    ctx.Damage(p.x, p.y, p.z, b.radius, b.dmg, b.power, { isExplosion: true, maxCells: 180, deferSettle: true, hitX: p.x, hitY: p.y, hitZ: p.z })
+    const gone = ctx.Damage(p.x, p.y, p.z, b.radius, b.dmg, b.power, {
+      isExplosion: true,
+      noFalloff: (b.cs && b.cs > 1.01) || undefined,
+      maxCells: 180,
+      deferSettle: true,
+      hitX: p.x, hitY: p.y, hitZ: p.z,
+    })
+    // 若首爆点已被先前集束弹轰空或塌净（gone==0），跳转最近残余实心结构起爆，避免集束连炸浪费在空弹坑中
+    if (gone === 0 && ctx.FindSolidCells) {
+      const hopR = max(b.radius * 1.85, 4.5)
+      const near = ctx.FindSolidCells(p.x, p.y, p.z, hopR, 1, 0.1)
+      if (near && near.length > 0 && near[0].pos) {
+        const np = near[0].pos
+        ctx.Fx.SpawnBeam(p, np, 0.045, glow(), 0.14)
+        ctx.Fx.SpawnBurst(np, b.radius * 0.75, glow(), 0.18)
+        p = np
+        ctx.Damage(np.x, np.y, np.z, b.radius, b.dmg, b.power, {
+          isExplosion: true,
+          noFalloff: (b.cs && b.cs > 1.01) || undefined,
+          maxCells: 180,
+          deferSettle: true,
+          hitX: np.x, hitY: np.y, hitZ: np.z,
+        })
+      }
+    }
     ctx.Settle(null, 2600)
     ctx.Shake(0.26)
     ctx.Hitstop(0.03)
@@ -127,8 +159,15 @@ export function installClusterGun(W: ArsenalWeapon): void {
     const range = W.tool.range * (b.range ?? 1.0)
     const [critMul] = critFactor(ctx)
     const dmg = W.tool.damage * (b.dmg ?? 1.0) * critMul
-    const hit = ctx.Raycast(ctx.origin, ctx.dir, range)
-    const hp = hit ? v(hit.x, hit.y, hit.z) : along(ctx.origin, ctx.dir, min(16.0, range))
+    let hit = ctx.Raycast(ctx.origin, ctx.dir, range)
+    let hp = hit ? v(hit.x, hit.y, hit.z) : along(ctx.origin, ctx.dir, min(16.0, range))
+    if (!hit && ctx.FindSolidCells) {
+      const near = ctx.FindSolidCells(hp.x, hp.y, hp.z, 2.0, 1, 0.1)
+      if (near && near.length > 0 && near[0].pos) {
+        hp = near[0].pos
+        hit = { t: 0, wall: near[0].wall, ix: near[0].ix, iy: near[0].iy, iz: near[0].iz, x: hp.x, y: hp.y, z: hp.z, nx: 0, ny: 1, nz: 0 }
+      }
+    }
     const [targetCell, cs] = targetCellInfo(ctx, hit, hp, 2.5)
     const rScaleGrid = cs > 1.01 ? min(2.4, 1.0 + 0.5 * (cs - 1.0)) : 1.0
     const radius = cs > 1.01 ? max(W.tool.radius * rMul * rScaleGrid, 2.0 * targetCell) : (W.tool.radius * rMul)
@@ -149,10 +188,19 @@ export function installClusterGun(W: ArsenalWeapon): void {
       const oldest = bombs.shift()!
       detonateBomb(oldest, ctx)
     }
+    const anchorWall = (hit && hit.wall && !hit.wall.protected) ? hit.wall : null
+    const floorBaseY = (anchorWall ? (anchorWall.oy ?? 0.0) : 0.0) + max(0.15, targetCell * 0.45)
     const bn = createBombNode(ctx, hp)
     bombs.push({
       node: bn, root: bn ? ctx.Fx.Root() : null, pos: hp, timer: fuse, maxFuse: fuse, dmg, radius, chainRadius: chainR,
       power: b.power ?? W.tool.power, chained: false,
+      cs,
+      anchorWall,
+      anchorIx: anchorWall ? (hit!.ix ?? null) : null,
+      anchorIy: anchorWall ? (hit!.iy ?? null) : null,
+      anchorIz: anchorWall ? (hit!.iz ?? null) : null,
+      floorBaseY,
+      vy: 0.0,
     })
   }
 
@@ -172,13 +220,44 @@ export function installClusterGun(W: ArsenalWeapon): void {
     while (i < bombs.length) {
       const b = bombs[i]
       b.timer -= dt
+      // 若所附着的墙格在引信倒计时期间已被拆毁或塌落，粘弹随重力落到下方楼板/残墙上再重附着，避免高空炸空气
+      if (!b.chained && b.timer > 0.0) {
+        if (b.anchorWall) {
+          const w = b.anchorWall
+          const liveWalls = ctx.Walls ? ctx.Walls() : null
+          const inWorld = !liveWalls || liveWalls.indexOf(w) >= 0
+          const intact = inWorld && (w.solid || 0) > 0
+            && b.anchorIx != null && b.anchorIy != null && b.anchorIz != null
+            && w.isSolid(b.anchorIx, b.anchorIy, b.anchorIz)
+          if (!intact) b.anchorWall = null
+        }
+        if (!b.anchorWall && b.pos.y > b.floorBaseY + 0.05 && ctx.Raycast) {
+          b.vy = (b.vy || 0.0) - 24.0 * dt
+          const stepDown = max(0.25, -b.vy * dt)
+          const downHit = ctx.Raycast(v(b.pos.x, b.pos.y + 0.05, b.pos.z), v(0, -1, 0), stepDown + 0.15)
+          if (downHit && downHit.wall && !downHit.wall.protected) {
+            b.pos = v(downHit.x, downHit.y, downHit.z)
+            b.anchorWall = downHit.wall
+            b.anchorIx = downHit.ix ?? null
+            b.anchorIy = downHit.iy ?? null
+            b.anchorIz = downHit.iz ?? null
+            b.vy = 0.0
+          } else {
+            b.pos = v(b.pos.x, max(b.floorBaseY, b.pos.y - stepDown), b.pos.z)
+          }
+          if (b.node) {
+            b.node.position = [b.pos.x, b.pos.y, b.pos.z]
+            moved = true
+          }
+        }
+      }
       if (b.node) {
         const prog = 1.0 - max(0.0, b.timer / max(0.05, b.maxFuse))
         const pulse = 1.0 + sin(prog * 22.0) * (0.12 + 0.15 * prog)
         b.node.scale = [pulse, pulse, pulse]
         moved = true
       }
-      if (b.timer <= 0 && popped < 3) {
+      if (b.timer <= 0 && popped < 6) {
         bombs.splice(i, 1)
         popped++
         detonateBomb(b, ctx)
