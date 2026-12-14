@@ -122,7 +122,7 @@ assets/scripts/
     lookcal 那 78 个区域只有 03 手里羊角锤的 7 个区域差了 ±0.5（待机晃动的相位，两次构建截的不是同一帧），合同模式没有发光件、光晕整段跳过，01 整张只差 53 个像素（界面）。
     冲击环那两帧开 / 停光晕只差锤头那一小圈（轻点那帧界面提示动画一直在变，扣掉以后两者都是 3.85）。11 起爆火球：合同模式没有发光件，光晕不跑；火球的半透明 Mat.Glow 不进（render-merge 测试）。
   · 新武器：9 把超级武器（含 M4b 黑洞 / 空袭 / 龙卷风 / 核爆）的 glow 槽都走 opaqueGlow + glowChannel，合批成自发光通道那份，ModelView 自动登记成发光件（render-merge 新测试逐把建模型验证；
-    截图里核爆弹手上的黄色发光带有光晕）。
+    核爆弹待机那张开 − 停光晕：glow 槽周围亮 1 级以上约 3 万像素、最多 +21 级；链锤 1.7 万像素、+19 级）。
   · WebGL1：`run.mjs --webgl1`（关掉 WebGL2，Cocos 报 16405「不支持 WebGL2」后退回 WebGL1）高画质能跑，带半浮点扩展走 RGBA16F，光晕和 WebGL2 一样（开 − 停光晕亮 1 级以上 45375 / 44866 像素）；
     强制 RGBA8（`--rgba8`）中画质也正常（RGBA8 和半浮点亮 1 级以上的像素 44606 / 44866，第 0 级不再另开一张以后截断不明显）。没有半浮点扩展的老设备走 RGBA8，没有退成不开的情况。
   · 性能见 7.1 节末尾（port/glowbloom）。工具：glowbloom-shots（--levelpx / --rgba8 / --gain、状态行打印格式和各级尺寸）、glowcal（线扩散 + 按锤头对齐的强度）、sheet --set glowbloom（加超武三行）、
@@ -1010,7 +1010,7 @@ assets/scripts/
 
 - 没有发光件：光晕整段跳过（configCamera 只把登记的几个渲染器过一遍视锥），绘制次数一样、没有多的 pass，开 / 关的差是测量噪声（这一行「开」比「关」还快）。
 - 有发光件：多 10 次绘制（发光件 pass 里重画手持模型 + 3 次降采样 + 3 次累加 + 1 次合成），每帧 + gl.finish 多 0.15–0.4 ms、引擎 JS 多 0–0.4 ms（每个 pass 渲染图的 JS 开销）。
-  上一个 Agent 按 1/4 画布起、9 个 pass 的版本量的是 +0.1–0.4 ms，同一个量级。
+  上一个 Agent 按 1/4 画布起、9 个 pass、RGBA8 的版本量的是 +0.1–0.45 ms，同一个量级。
 - 显存：常驻 RGBA16F 发光件图 1.5 MB + 深度 0.7 MB + 三级小图 0.5 MB ≈ 2.7 MB（RGBA8 时 ≈ 1.8 MB）；低画质从开机就不建。
 - `--webgl1`（Cocos 退回 WebGL1）高画质照样走 RGBA16F（Mac 的 WebGL1 有 OES_texture_half_float + _linear + EXT_color_buffer_half_float），画面和 WebGL2 一样；强制 RGBA8 也正常。
 - 手机上要主会话真机看：带宽小的低端机上 1/2 画布的 RGBA16F 发光件 pass + 全屏合成那一次的开销，Android WebView 80 / iOS 15 有没有半浮点扩展。

@@ -1,7 +1,7 @@
 // 发光件光晕截图（port/glowbloom；run.mjs 外壳，画面和手机一样 2400×1080：--size 800x360@3）。对照 资料/手机实录-原版/adb/08_tower_*.png。
 //   node tools/browser/run.mjs tools/browser/glowbloom-shots.mjs --gpu --size 800x360@3 --port 18550 --out .cache/glowbloom/shots/high
 //        [--dir 构建目录] [--quality high|mid|low] [--only t1,t9,glow,charge,metal,arsenal] [--arsenal chain_hammer,nuke]
-//        [--cal '{"pose":"t1"|"t9","pulse":[…],"gain":[…]}'] [--levelpx 8（以前按 1/4 画布起的核，对比用）] [--gain 0.3]
+//        [--cal '{"pose":"t1"|"t9","pulse":[…],"gain":[…]}'] [--levelpx 8（以前按 1/4 画布起的核，对比用）] [--rgba8（缓冲一律 RGBA8）] [--gain 0.3]
 // 镜头（手持模型挂在镜头上，和手机逐像素同一个位置；机位同 fxcolor-shots）：
 //   08_tower_1   出生点开局，待机呼吸 pulse ≈ 1.10 冻结（手机的相位不知道）
 //   08_tower_9   仰视天空（yaw 出生朝向 + 30、pitch -55），pulse ≈ 1.10
