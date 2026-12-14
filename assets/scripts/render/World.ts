@@ -17,7 +17,7 @@
 //      晃动 / 碎片移动 → placeModel(h, pos, quat)，碎片 → placeSynty({ …, piece })；换单 removeGroup('props')。
 //   6. 手持工具：addModel(viewModelRoot, 'camera')，每帧 poseViewModel 之后 updateModel(h, root)。
 //   7. 特效：每帧 drawFx('vacuum', fx.all()) / drawFx('adfx', [...])；最后 sync(dt)。
-import { BufferAsset, Camera, Color, DirectionalLight, Mesh, MeshRenderer, Node, Scene, Vec3, director, game, renderer, rendering } from 'cc'
+import { BufferAsset, Camera, Color, DirectionalLight, Mesh, MeshRenderer, Node, Scene, Vec3, director, game, gfx, renderer, rendering } from 'cc'
 import type { Wall, ChunkMesh } from '../game/wall'
 import type { CollapseSystem } from '../game/collapse'
 import type { DebrisSystem } from '../game/debris'
@@ -503,10 +503,16 @@ export class World implements GameWorld {
     if (setGlowWeaponMetal(on)) refreshRenderers(this.root)
   }
 
-  /** 光晕统计（性能面板 / 测试）：开没开、缓冲格式、画过 / 跳过的帧、上一帧亮着的发光件、登记了几个 */
+  /** 光晕统计（性能面板 / 测试）：开没开、缓冲格式（RGBA16F / RGBA8）、发光件图和各级尺寸、画过 / 跳过的帧、上一帧亮着的发光件、登记了几个 */
   glowStats() {
     const p = this.post.pass
-    return { enabled: p.enabled && !!p.material, format: p.format === 0 ? '' : String(p.format), frames: p.frames, skipped: p.skipped, visible: p.visible, emitters: glowEmitterCount() }
+    const format = p.format === gfx.Format.RGBA16F ? 'RGBA16F' : p.format === gfx.Format.RGBA8 ? 'RGBA8' : String(p.format)
+    return { enabled: p.enabled && !!p.material, format, ...p.sizes(), frames: p.frames, skipped: p.skipped, visible: p.visible, emitters: glowEmitterCount() }
+  }
+
+  /** （校色 / 对比用）改了 GLOW.levelPx 以后重建光晕缓冲 */
+  glowResize() {
+    try { rendering?.forceResizeAllWindows() } catch { /* 管线还没起来 */ }
   }
 
   /** 叠加 / 半透明近似的系数（look.ts BLEND；校色工具临时改了以后 applyLook(look) 生效） */

@@ -1,9 +1,10 @@
 // 发光件光晕（port/glowbloom，render/post.ts 挂进 Cocos Builtin 管线）：不做全屏泛光，只让发光件进原版 BloomHDR（Legacy）的那一套：
 //   发光件 pass（chailou.effect 入口 glow，1/2 分辨率）：rgb = 亮部 HDR × max(L - 阈值, 0)/L × store，a = 底下这一点出屏的亮度 →
-//   0 降到 1/4（2×2 平均）→ 1 逐级 2× 降采样到 1/32（4 点平均）→ 2 从小往大「低一级 ±0.643 纹素 4 点平均」加到本级（原版 COMBINE）→
+//   0 降到第 0 级（4 点平均；3 倍屏上第 0 级就是发光件图本身，没有这一步）→ 1 逐级 2× 降采样共 4 级（4 点平均）→
+//   2 从小往大「低一级 ±0.643 纹素 4 点平均」加到本级（原版 COMBINE；加到发光件图上时混合方式保住 a）→
 //   3 合成：前向已经直接画在屏幕上（RGBA8，ACES + sRGB 过），不能读回来，用硬件 screen 混合 out = dst + s × (1 - dst)，
 //     s 按发光件 pass 记下的亮度 d 算到「亮度 d 的地方正好 = 原版 ACES(场景 + 泛光 × 权重)」（look.ts glowScreen，逐通道误差见那里的注释）。
-// 缓冲是 RGBA16F（设备支持渲染 + 线性过滤时）或 RGBA8（亮部 × store，4 以内不截断）。
+// 缓冲是 RGBA16F（WebGL2 / 带半浮点扩展的 WebGL1，post.ts halfFloatTargets）或 RGBA8（亮部 × store，4 以内不截断）。
 CCEffect %{
   techniques:
   - passes:

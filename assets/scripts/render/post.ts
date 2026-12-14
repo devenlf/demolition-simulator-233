@@ -6,10 +6,13 @@
 //   · 有：前向画完以后再加
 //       1. 发光件 pass（1/2 分辨率，chailou.effect 的 chailou-glow 相位）：只画带这个相位的材质——发光件（自发光通道 / 够亮的半透明 Mat.Glow）
 //          写原版亮部 HDR × max(L-1, 0)/L，手持模型别的零件只写深度（挡住锤身后面的发光件）；a 记这一点出屏的亮度（没画到的地方填天色亮度）；
-//       2. 1/2 → 1/4 → … → 1/32 降采样、从小往大「低一级 ±0.643 纹素 4 点平均 + 本级」（原版 BloomHDR Legacy 的四级）；
+//       2. 四级 2× 降采样、从小往大「低一级 ±0.643 纹素 4 点平均 + 本级」（原版 BloomHDR Legacy 的四级）。第 0 级按屏幕物理像素定
+//          （原版原生分辨率渲染，1/4 屏幕起到 1/32；GLOW.levelPx）：3 倍屏手机上 233 画布只有屏幕一半，第 0 级就是发光件图本身（1/2 画布），
+//          以前按画布 1/4 起，光晕比手机宽一倍、近处弱（PLAN 第 4 节 port/glowbloom 的线扩散对照）；
 //       3. 合成：screen 混合画回屏幕，系数按 1 里记的亮度算到和原版 ACES(场景 + 泛光 × 权重) 一致（look.ts glowScreen）。
-//     一共 9 个 pass（1 个画场景物体、7 个小图、1 个全屏合成）。缓冲 RGBA16F（能渲染 + 线性过滤时）或 RGBA8（WebGL1 没有半浮点扩展时）。
-import { EffectAsset, Material, MeshRenderer, Vec4, geometry, gfx, renderer, rendering } from 'cc'
+//     3 倍屏一共 8 个 pass（1 个画场景物体、3 个降采样、3 个累加、1 个全屏合成；第 0 级另开一张时 9 个）。
+//     缓冲 RGBA16F（能渲染 + 线性过滤时，WebGL2 / 带半浮点扩展的 WebGL1）或 RGBA8（都没有时：亮部 × store，暗处一级 ≈ 1–1.5 个屏幕色阶，尾巴会断成一圈）。
+import { EffectAsset, Material, MeshRenderer, Vec4, game, geometry, gfx, renderer, rendering } from 'cc'
 import { GLOW } from './look'
 import type { GlowChannel } from '../game/art/mat-spec'
 
@@ -48,6 +51,29 @@ export function glowEmitterCount(): number { return emitters.size }
 // ---------------------------------------------------------------- 管线 pass
 
 const clearBlack = new gfx.Color(0, 0, 0, 0)
+
+/**
+ * 光晕缓冲能不能用 RGBA16F（能当渲染目标、能线性过滤）。Cocos 3.8.8 的 WebGL2 设备只在有 OES_texture_half_float_linear 时才给半浮点标
+ * LINEAR_FILTER，可这个扩展 WebGL2 里不暴露（半浮点线性过滤是 WebGL2 自带的），getFormatFeatures 永远说不行 → 以前一直退回 RGBA8；
+ * 反过来它不看 EXT_color_buffer_float 就标了能渲染。所以 WebGL2 直接看 EXT_color_buffer_float / EXT_color_buffer_half_float，
+ * WebGL1 照 Cocos 的标记（OES_texture_half_float + _linear + EXT_color_buffer_half_float）。
+ */
+function halfFloatTargets(dev: gfx.Device): boolean {
+  if (!GLOW.halfFloat) return false
+  if (dev.gfxAPI === gfx.API.WEBGL2) {
+    const gl = (dev as unknown as { gl?: WebGL2RenderingContext }).gl
+    try { return !!gl && !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float')) } catch { return false }
+  }
+  const need = gfx.FormatFeatureBit.RENDER_TARGET | gfx.FormatFeatureBit.SAMPLED_TEXTURE | gfx.FormatFeatureBit.LINEAR_FILTER
+  return (dev.getFormatFeatures(gfx.Format.RGBA16F) & need) === need
+}
+
+/** 屏幕物理像素宽（画布 CSS 宽 × 设备像素比；Cocos 的 screen.windowSize 按封顶 2 的像素比算，3 倍屏上不对） */
+function physicalWidth(): number {
+  const c = game.canvas as HTMLCanvasElement | null
+  const dpr = typeof window !== 'undefined' && window.devicePixelRatio > 0 ? window.devicePixelRatio : 1
+  return c && c.clientWidth > 0 ? Math.round(c.clientWidth * dpr) : 0
+}
 
 /** Builtin 管线的设置（字段照 builtin-pipeline-types.ts makePipelineSettings；Builtin 只读这些） */
 function makeSettings(pass: GlowPass): any {
@@ -90,6 +116,8 @@ export class GlowPass implements rendering.PipelinePassBuilder {
   private names: string[] = []
   private widths: number[] = []
   private heights: number[] = []
+  /** 第 0 级就是发光件图本身（3 倍屏手机：画布是屏幕的一半） */
+  private l0IsSrc = false
 
   getConfigOrder(): number { return 0 }
   /** 在前向（100）之后、Builtin 色调映射（300）和界面（1000）之前 */
@@ -107,29 +135,37 @@ export class GlowPass implements rendering.PipelinePassBuilder {
   windowResize(ppl: rendering.BasicPipeline, _pplConfigs: any, cameraConfigs: any, window: renderer.RenderWindow): void {
     if (!this.enabled) return
     const id = window.renderWindowId
-    const dev = ppl.device
-    const need = gfx.FormatFeatureBit.RENDER_TARGET | gfx.FormatFeatureBit.SAMPLED_TEXTURE | gfx.FormatFeatureBit.LINEAR_FILTER
-    this.format = (dev.getFormatFeatures(gfx.Format.RGBA16F) & need) === need ? gfx.Format.RGBA16F : gfx.Format.RGBA8
+    this.format = halfFloatTargets(ppl.device) ? gfx.Format.RGBA16F : gfx.Format.RGBA8
     this.winId = id
-    this.srcW = Math.max(1, Math.floor(cameraConfigs.width / 2))
-    this.srcH = Math.max(1, Math.floor(cameraConfigs.height / 2))
+    const W = Math.max(1, cameraConfigs.width), H = Math.max(1, cameraConfigs.height)
+    this.srcW = Math.max(1, Math.floor(W / 2))
+    this.srcH = Math.max(1, Math.floor(H / 2))
     this.srcName = `ChGlowSrc${id}`
     this.depthName = `ChGlowDepth${id}`
     // 常驻（PERSISTENT）：默认 MANAGED 的缓冲，渲染图觉得「这一帧没用到」就在帧末删掉、下一帧重建（深度缓冲清了不存，正好被当成没用到），
-    // 每帧重建贴图 + 帧缓冲（gl.checkFramebufferStatus 同步等 GPU）在 Mac 上就要 0.8 ms。常驻的几张一共 ≈ 1.5–2.7 MB（RGBA8 / 半浮点）
+    // 每帧重建贴图 + 帧缓冲（gl.checkFramebufferStatus 同步等 GPU）在 Mac 上就要 0.8 ms
     const keep = rendering.ResourceResidency.PERSISTENT
     ppl.addRenderTarget(this.srcName, this.format, this.srcW, this.srcH, keep)
     ppl.addDepthStencil(this.depthName, gfx.Format.DEPTH_STENCIL, this.srcW, this.srcH, keep)
+    // 第 0 级按屏幕物理像素定：原版手机按原生分辨率渲染、泛光 1/4 起，一个纹素 = GLOW.levelPx 个物理像素。233 手机上画布最多 1.5 倍设备像素
+    // （Boot.fitScreen），3 倍屏上画布只有屏幕的一半 → 第 0 级 = 发光件图本身（1/2 画布），不另开一张，直接往它的 rgb 上累加（a 不动）；
+    // 画布 = 屏幕（1 倍屏电脑）时第 0 级 = 1/4 画布；2 倍屏手机 1/3 画布
+    const phys = Math.max(W, physicalWidth())
+    const l0 = Math.min(this.srcW, Math.max(1, Math.round(phys / Math.max(1, GLOW.levelPx))))
+    this.l0IsSrc = l0 >= this.srcW
     this.names.length = this.widths.length = this.heights.length = 0
-    let w = this.srcW, h = this.srcH
+    let w = this.l0IsSrc ? this.srcW : l0
+    let h = this.l0IsSrc ? this.srcH : Math.max(1, Math.round(this.srcH * l0 / this.srcW))
     for (let i = 0; i < 4; i++) {
-      w = Math.max(1, Math.floor(w / 2))
-      h = Math.max(1, Math.floor(h / 2))
-      const name = `ChGlow${id}_${i}`
+      if (i > 0) { w = Math.max(1, Math.floor(w / 2)); h = Math.max(1, Math.floor(h / 2)) }
+      const name = i === 0 && this.l0IsSrc ? this.srcName : `ChGlow${id}_${i}`
       this.names.push(name); this.widths.push(w); this.heights.push(h)
-      ppl.addRenderTarget(name, this.format, w, h, keep)
+      if (name !== this.srcName) ppl.addRenderTarget(name, this.format, w, h, keep)
     }
   }
+
+  /** 统计 / 测试：缓冲格式、发光件图和各级的尺寸 */
+  sizes() { return { src: [this.srcW, this.srcH], levels: this.widths.map((w, i) => [w, this.heights[i]]), l0IsSrc: this.l0IsSrc } }
 
   setup(ppl: rendering.BasicPipeline, pplConfigs: any, cameraConfigs: any, camera: renderer.scene.Camera, context: any,
     prev?: rendering.BasicRenderPassBuilder): rendering.BasicRenderPassBuilder | undefined {
@@ -154,13 +190,15 @@ export class GlowPass implements rendering.PipelinePassBuilder {
     pass.addQueue(QH.OPAQUE, 'chailou-glow').addScene(camera, SF.OPAQUE, light)
     pass.addQueue(QH.BLEND, 'chailou-glow').addScene(camera, SF.BLEND, light)
 
-    // 2. 1/2 → 1/4
-    pass = ppl.addRenderPass(this.widths[0], this.heights[0], 'chailou-glow-down0')
-    pass.addRenderTarget(this.names[0], LoadOp.CLEAR, StoreOp.STORE, clearBlack)
-    pass.addTexture(this.srcName, 'srcTex')
-    P.set(0, 0, 1 / this.srcW, 1 / this.srcH)
-    pass.setVec4('glowParams', P)
-    pass.addQueue(QH.OPAQUE).addFullscreenQuad(mat, 0)
+    // 2. 发光件图 → 第 0 级（第 0 级就是发光件图本身时没有这一步）
+    if (!this.l0IsSrc) {
+      pass = ppl.addRenderPass(this.widths[0], this.heights[0], 'chailou-glow-down0')
+      pass.addRenderTarget(this.names[0], LoadOp.CLEAR, StoreOp.STORE, clearBlack)
+      pass.addTexture(this.srcName, 'srcTex')
+      P.set(0, 0, 1 / this.srcW, 1 / this.srcH)
+      pass.setVec4('glowParams', P)
+      pass.addQueue(QH.OPAQUE).addFullscreenQuad(mat, 0)
+    }
     // 3. 逐级降采样
     for (let i = 1; i < LEVELS; i++) {
       pass = ppl.addRenderPass(this.widths[i], this.heights[i], 'chailou-glow-down')
@@ -170,7 +208,7 @@ export class GlowPass implements rendering.PipelinePassBuilder {
       pass.setVec4('glowParams', P)
       pass.addQueue(QH.OPAQUE).addFullscreenQuad(mat, 1)
     }
-    // 4. 从小往大：本级 += 低一级的模糊
+    // 4. 从小往大：本级 += 低一级的模糊（第 0 级是发光件图时只加到 rgb，混合方式保住 a）
     for (let i = LEVELS - 2; i >= 0; i--) {
       pass = ppl.addRenderPass(this.widths[i], this.heights[i], 'chailou-glow-up')
       pass.addRenderTarget(this.names[i], LoadOp.LOAD, StoreOp.STORE)
