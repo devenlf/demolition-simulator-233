@@ -115,8 +115,11 @@ export class GlowPass implements rendering.PipelinePassBuilder {
     this.srcH = Math.max(1, Math.floor(cameraConfigs.height / 2))
     this.srcName = `ChGlowSrc${id}`
     this.depthName = `ChGlowDepth${id}`
-    ppl.addRenderTarget(this.srcName, this.format, this.srcW, this.srcH)
-    ppl.addDepthStencil(this.depthName, gfx.Format.DEPTH_STENCIL, this.srcW, this.srcH)
+    // 常驻（PERSISTENT）：默认 MANAGED 的缓冲，渲染图觉得「这一帧没用到」就在帧末删掉、下一帧重建（深度缓冲清了不存，正好被当成没用到），
+    // 每帧重建贴图 + 帧缓冲（gl.checkFramebufferStatus 同步等 GPU）在 Mac 上就要 0.8 ms。常驻的几张一共 ≈ 1.5–2.7 MB（RGBA8 / 半浮点）
+    const keep = rendering.ResourceResidency.PERSISTENT
+    ppl.addRenderTarget(this.srcName, this.format, this.srcW, this.srcH, keep)
+    ppl.addDepthStencil(this.depthName, gfx.Format.DEPTH_STENCIL, this.srcW, this.srcH, keep)
     this.names.length = this.widths.length = this.heights.length = 0
     let w = this.srcW, h = this.srcH
     for (let i = 0; i < 4; i++) {
@@ -124,7 +127,7 @@ export class GlowPass implements rendering.PipelinePassBuilder {
       h = Math.max(1, Math.floor(h / 2))
       const name = `ChGlow${id}_${i}`
       this.names.push(name); this.widths.push(w); this.heights.push(h)
-      ppl.addRenderTarget(name, this.format, w, h)
+      ppl.addRenderTarget(name, this.format, w, h, keep)
     }
   }
 
