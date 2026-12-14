@@ -1,5 +1,5 @@
-// 超级武器框架纯逻辑对拍（原版 2bf27d7）：
-//   · ArsenalFrame ↔ main.lua 的 ars_（直接把原版 main.lua 第 1062–1392 行和 ctx.BeginQuota 第 2075–2098 行抠出来在 lua 里跑）：
+// 超级武器框架纯逻辑对拍（原版 1c2e7b6，tools/parity/tower-pin.json）：
+//   · ArsenalFrame ↔ main.lua 的 ars_（直接把原版 main.lua 的 ars_ 表 … cdKey 和 ctx.BeginQuota 函数体按标记抠出来在 lua 里跑）：
 //     每帧 3000 格预算（beginFrame / recordCellsUsed / remainingCellBudget 含上限与配额）、配额句柄（开 / 用 / 作废 / 按模块作废）、
 //     蓝焰炮爬塔冷却键；
 //   · ArsenalShared ↔ Game/Arsenal/_shared.lua（真模块）：Boss 层大招 60% 配额（同一波共用、主楼换了重开、持有者计数释放 / 转交 / 按模块清）、
@@ -16,9 +16,14 @@ const M = await load(['assets/scripts/game/tower/arsenal-frame', 'assets/scripts
 const { ArsenalFrame, ArsenalShared, parseSettleRet, TowerArsenal } = M
 
 // 原版 main.lua 片段
+// 按标记找行（原版 main.lua 每次同步行号都会挪；1c2e7b6 是第 1067–1397 行、第 2140–2163 行）
 const mainLines = readFileSync(join(TOWER_MAKER, 'scripts/main.lua'), 'utf8').split('\n')
-const arsChunk = mainLines.slice(1061, 1392).join('\n')       // 第 1062–1392 行（ars_ 表 … cdKey）
-const beginQuotaBody = mainLines.slice(2074, 2098).join("\n")  // 第 2075–2098 行（BeginQuota 的函数体，到 return q）
+const findLine = (pred, from = 0) => { for (let i = from; i < mainLines.length; i++) if (pred(mainLines[i])) return i; throw new Error('main.lua 找不到片段') }
+const arsStart = findLine(l => l === 'ars_ = {')
+const arsEnd = findLine(l => l === 'end', findLine(l => l.startsWith('function ars_.cdKey'), arsStart))
+const arsChunk = mainLines.slice(arsStart, arsEnd + 1).join('\n')       // ars_ 表 … cdKey
+const bqStart = findLine(l => l.includes('local cap = max(0, floor(totalCap or 0))'))
+const beginQuotaBody = mainLines.slice(bqStart, findLine(l => l.trim() === 'return q', bqStart) + 1).join('\n')  // BeginQuota 的函数体，到 return q
 assert.ok(arsChunk.startsWith('ars_ = {') && arsChunk.includes('function ars_.cdKey'), 'main.lua 行号变了：先核对 ars_ 片段')
 assert.ok(beginQuotaBody.includes('local cap = max(0, floor(totalCap or 0))') && beginQuotaBody.trim().endsWith('return q'), 'main.lua 行号变了：先核对 BeginQuota')
 
@@ -245,13 +250,17 @@ t = ArsenalFrame.tryUltimate(plasma, true, () => 7)
 assert.deepEqual([t.ok, t.text], [false, '充能中，还剩5秒'])
 ArsenalFrame.tickCooldowns(100, true, 'tower:ad_plasma')   // 弹窗 / 加载 / 广告：冻结
 assert.equal(ArsenalFrame.skillCd('tower:ad_plasma'), 4.5)
-ArsenalFrame.commitUltimate('nuke', 30)
-ArsenalFrame.clear(true, id => id === 'nuke', { tool: plasma, key: 'ad_plasma', towerActive: false })   // 退塔：只清爬塔 / 超级武器
-assert.equal(ArsenalFrame.skillCd('tower:ad_plasma'), 0)
-assert.equal(ArsenalFrame.skillCd('nuke'), 0)
+ArsenalFrame.commitUltimate('nuke', 96)
+t = ArsenalFrame.tryUltimate(nuke, true, () => 96)        // 原版 1c2e7b6：一分钟以上「冷却中 m:ss」
+assert.deepEqual([t.ok, t.text], [false, '冷却中 1:36'])
+ArsenalFrame.clear(true, id => id === 'nuke', { tool: plasma, key: 'ad_plasma', towerActive: false })   // 退塔 / 换层：原版 1c2e7b6 起大招冷却都留着
+assert.equal(ArsenalFrame.skillCd('tower:ad_plasma'), 4.5)
+assert.equal(ArsenalFrame.skillCd('nuke'), 96)
 assert.equal(ArsenalFrame.skillCd('ad_plasma'), 7.5)
 assert.equal(ArsenalFrame.ultCd, 7.5)
-assert.deepEqual(ArsenalFrame.skillStatus(nuke, true, () => 22), { name: '核爆', icon: undefined, cd: 0, cdMax: 22 })
+ArsenalFrame.clear(true, id => id === 'nuke', { tool: nuke, key: 'nuke', towerActive: true })   // 进塔拿着核爆：ultCd 读核爆那份
+assert.equal(ArsenalFrame.ultCd, 96)
+assert.deepEqual(ArsenalFrame.skillStatus(nuke, true, () => 96), { name: '核爆', icon: undefined, cd: 96, cdMax: 96 })
 ArsenalFrame.clear(false, () => false)
 assert.equal(ArsenalFrame.skillCd('ad_plasma'), 0)
 

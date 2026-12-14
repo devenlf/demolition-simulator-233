@@ -780,7 +780,10 @@ export class TouchPad {
       ctx.strokeStyle = `rgba(255,214,120,${(0.95 * a).toFixed(3)})`
       ctx.lineWidth = 5 * S
       ctx.stroke()
-      this.label(`${Math.ceil(cd)}s`, x, y - r * 0.12, r * 0.58, a, [255, 224, 130])
+      // 原版 1c2e7b6（f0f143e）TouchPad formatSkillCdLabel：一分钟以上写 m:ss、字号 0.44（不到一分钟 0.58）
+      const sec = Math.max(1, Math.ceil(cd))
+      const minFmt = sec >= 60
+      this.label(minFmt ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}` : `${sec}s`, x, y - r * 0.12, r * (minFmt ? 0.44 : 0.58), a, [255, 224, 130])
     }
     this.label(s.name || '技能', x, y + r * 0.56, r * 0.34, a)
   }

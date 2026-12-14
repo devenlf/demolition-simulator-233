@@ -146,7 +146,11 @@ export const ArsenalFrame = {
   tryUltimate(tool: any, towerActive: boolean, towerSkillCooldown?: ((tool: any) => number) | null): { ok: boolean; key: string | null; wait: number; cd: number; text?: string } {
     const key = ArsenalFrame.cdKey(tool, towerActive)
     const cur = ArsenalFrame.skillCd(key)
-    if (cur > 0) return { ok: false, key, wait: cur, cd: 0, text: `充能中，还剩${Math.ceil(cur)}秒` }
+    if (cur > 0) {
+      // 原版 1c2e7b6（f0f143e）：一分钟以上「冷却中 m:ss」
+      const c = Math.ceil(cur)
+      return { ok: false, key, wait: cur, cd: 0, text: c >= 60 ? `冷却中 ${Math.floor(c / 60)}:${String(c % 60).padStart(2, '0')}` : `充能中，还剩${c}秒` }
+    }
     const cd = towerActive && towerSkillCooldown ? towerSkillCooldown(tool) : (tool.skill?.cd ?? tool.ultimateCd ?? 10.0)
     return { ok: true, key, wait: 0, cd }
   },
@@ -157,7 +161,7 @@ export const ArsenalFrame = {
     ArsenalFrame.ultCd = cd
   },
 
-  /** 每帧扣冷却（爬塔冷却冻结时不扣）；curKey = 当前手上武器的冷却键 ≈ main.lua 第 5663–5669 行 */
+  /** 每帧扣冷却（frozen = 冻结时不扣；原版 1c2e7b6 只有爬塔里暂停菜单 / 看视频时冻结）；curKey = 当前手上武器的冷却键 ≈ main.lua 第 5779–5788 行 */
   tickCooldowns(realDt: number, frozen: boolean, curKey: string | null): void {
     if (!frozen) {
       for (const [sid, scd] of Array.from(skillCds_)) {
@@ -170,10 +174,10 @@ export const ArsenalFrame = {
   },
 
   /**
-   * 清理（≈ ars_.clear 的冷却部分）：onlyTower = 只清爬塔 / 超级武器的冷却（蓝焰炮爬塔键 + 注册表武器），合同模式的照旧；
-   * isArsenal(id) = 是不是超级武器（原版 State.ToolDef(id).arsenal）
+   * 清理（≈ ars_.clear 的冷却部分）：onlyTower（换层 / 进出塔 / 接单）原版 1c2e7b6（f0f143e）起大招冷却全部保留（爬塔和合同的都跨层 / 退塔保留），
+   * 只按当前手上武器的键重读 ultCd；不带 onlyTower 才全清。_isArsenal 是 2bf27d7 时按「是不是超级武器」清用的，留着接口
    */
-  clear(onlyTower: boolean, isArsenal: (id: string) => boolean, cur?: { tool: any; key: string | null; towerActive: boolean } | null): void {
+  clear(onlyTower: boolean, _isArsenal: (id: string) => boolean, cur?: { tool: any; key: string | null; towerActive: boolean } | null): void {
     ArsenalFrame.frameCellsUsed = 0
     ArsenalFrame.frameSolveUsed = 0
     ArsenalFrame.maxSlicedCells = 0
@@ -181,13 +185,8 @@ export const ArsenalFrame = {
     ArsenalFrame.lastBossQuota = null
     modQuotas_.clear()
     if (onlyTower) {
-      for (const sid of Array.from(skillCds_.keys())) {
-        if (sid === 'tower:ad_plasma') skillCds_.delete(sid)
-        else if (isArsenal(sid)) skillCds_.delete(sid)
-      }
       const ckey = cur ? cur.key : null
-      if (ckey && skillCds_.has(ckey) && !(cur && cur.tool && cur.tool.arsenal) && !(cur && cur.towerActive)) ArsenalFrame.ultCd = skillCds_.get(ckey)!
-      else ArsenalFrame.ultCd = 0.0
+      ArsenalFrame.ultCd = (ckey ? skillCds_.get(ckey) : undefined) || 0.0
       return
     }
     skillCds_ = new Map()
