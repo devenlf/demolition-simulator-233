@@ -102,6 +102,11 @@ export class GrinderSystem {
   setVisible(on: boolean) {
     this.visible = on
     for (const s of this.sites_) this.world.setVisible(s.handle, on)
+    // 藏起来时停掉空转音效（Grinder.lua 第 260 行）
+    if (!on && this.loop_) {
+      try { this.loop_.stop(0.1) } catch { /* 停不了也不影响 */ }
+      this.loop_ = null
+    }
   }
 
   /** 第 i 台（0 基）的占地 [minx, minz, maxx, maxz] ≈ Grinder.SiteFootprint */
@@ -181,6 +186,7 @@ export class GrinderSystem {
 
   /** ≈ Grinder.Update(dt, rate 每秒处理块数, priceMul) */
   update(dt: number, rate: number, priceMul: number) {
+    if (!this.visible) return // 藏着（爬塔）不处理、不响（Grinder.lua 第 360 行）
     const R = this.random
     const working = this.queue > 0
     if (working) {

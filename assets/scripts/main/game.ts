@@ -1701,7 +1701,9 @@ export class MainGame {
       if (tool.id === 'fist') this.sfx('body_hit', { gain: 0.5 })
       if (tool.vehicle) this.sfx('rubble_fall', { gain: 0.6, minGap: 0.2 })
       this.player.addTrauma(tool.shake * (1 + chargeK * 1.2) + min(nDestroyed, 10) * 0.008)
-      this.hitstop = max(this.hitstop, tool.hitstop * (1 + chargeK * 0.9))
+      let hs = tool.hitstop * (1 + chargeK * 0.9)
+      if (tool.id === 'tower_hammer') hs = min(0.06, max(0.03, 0.03 + chargeK * 0.03)) // main.lua 第 3259 行
+      this.hitstop = max(this.hitstop, hs)
       this.player.kickPitchBy(0.6 + chargeK * 2.0)
       if (chargeK > 0.6 || tool.vehicle) this.player.kickFov(4 + chargeK * 3)
     }
@@ -2544,6 +2546,7 @@ export class MainGame {
   /** 爬塔藏起街边清运设施 ≈ main.lua 第 3771 行 setTowerStreetHidden：粉碎机（含黄线）不显示、不挡人；退塔放回来 */
   setTowerStreetHidden(hide: boolean) {
     this.grinder.setVisible(!hide)
+    this.world.setGroupVisible?.('grinder_line', !hide) // ≈ Street.SetTowerMode：粉碎机旁黄线跟着藏
     this.player.removeBoxes('grinder_site')
     if (!hide) {
       const fp = this.grinder.footprint()
@@ -3610,26 +3613,28 @@ export class MainGame {
       () => this.canSuck(), (value, mat, cells) => this.onCollect(value, mat, cells), muzzlePos)
     if (!State.bagFull()) this.bagFullWarned = false
 
-    // 倒料
-    const inRange = this.grinder.inRange(this.player.x, this.player.z)
-    if (inRange && State.bag.count > 0) {
-      this.depositAcc += realDt * CFG.Grinder.depositRate
-      const hop = this.grinder.hopperPos()
-      const R = this.random
-      while (this.depositAcc >= 1.0 && State.bag.count > 0) {
-        this.depositAcc -= 1.0
-        const [value, mat, cells] = State.takeFromBag()
-        const e2 = this.eye(), a2 = this.aimDir()
-        Debris.spawnFlyer(e2.x + a2.x * 0.7, e2.y - 0.75, e2.z + a2.z * 0.7,
-          v(hop.x + (R() - 0.5) * 0.8, hop.y, hop.z + (R() - 0.5) * 0.6), mat, 1 + floor(R() * 3),
-          () => this.grinder.feed(value, cells))
+    // 倒料（爬塔模式下跳过粉碎机，main.lua 第 5986 行）
+    const inRange = !Tower.active() && this.grinder.inRange(this.player.x, this.player.z)
+    if (!Tower.active()) {
+      if (inRange && State.bag.count > 0) {
+        this.depositAcc += realDt * CFG.Grinder.depositRate
+        const hop = this.grinder.hopperPos()
+        const R = this.random
+        while (this.depositAcc >= 1.0 && State.bag.count > 0) {
+          this.depositAcc -= 1.0
+          const [value, mat, cells] = State.takeFromBag()
+          const e2 = this.eye(), a2 = this.aimDir()
+          Debris.spawnFlyer(e2.x + a2.x * 0.7, e2.y - 0.75, e2.z + a2.z * 0.7,
+            v(hop.x + (R() - 0.5) * 0.8, hop.y, hop.z + (R() - 0.5) * 0.6), mat, 1 + floor(R() * 3),
+            () => this.grinder.feed(value, cells))
+        }
+        this.sfx('rubble_fall', { gain: 0.25, minGap: 0.35 })
+      } else {
+        this.depositAcc = 0.0
       }
-      this.sfx('rubble_fall', { gain: 0.25, minGap: 0.35 })
-    } else {
-      this.depositAcc = 0.0
+      this.grinder.critScale = Buffs.critMul() // 暴击卡：暴击率 ×2
+      this.grinder.update(realDt, State.grinderRate(), State.grinderPriceMul() * Buffs.priceMul()) // 双倍碎渣：售价 ×2
     }
-    this.grinder.critScale = Buffs.critMul() // 暴击卡：暴击率 ×2
-    this.grinder.update(realDt, State.grinderRate(), State.grinderPriceMul() * Buffs.priceMul()) // 双倍碎渣：售价 ×2
 
     // 自由拆：拆平后重盖
     const main = this.site.main
