@@ -61,7 +61,7 @@ export class ShopPanel {
 
   constructor(parent: HTMLElement, private readonly cb: UiCallbacks) {
     this.p = panel({ name: 'shop', title: '工具棚', icon: 'ui_upgrade', width: '96%', maxWidth: 1060, height: '96%', maxHeight: 600, onClose: () => cb.onPopupClose('shop') }, parent)
-    this.tabs = tabs([{ key: 'tools', text: '本段工具' }, { key: 'up', text: '通用升级' }], k => this.showTab(k as 'tools' | 'up'), { fontPt: 14, minWidth: 64 })
+    this.tabs = tabs([{ key: 'tools', text: '本段工具' }, { key: 'up', text: '通用升级' }], k => { this.showTab(k as 'tools' | 'up'); if (this.cb.onShopTab) this.cb.onShopTab(k as 'tools' | 'up') }, { fontPt: 14, minWidth: 64 })
     headerRight(this.p, this.tabs.root)
     const segItems = []
     for (let i = 0; i < 7; i++) segItems.push({ key: 'seg' + i, text: '' })

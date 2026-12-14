@@ -372,6 +372,12 @@ export class MainGame {
   /** 规则层的副作用出口（hooks.ts）接到 HUD / 音效 / 埋点 / 镜头 */
   private installHooks() {
     this.hud.onLongTip = msg => this.log(msg)
+    // 买到就换上，换在购买提示之前（原版 afterBarBuy / onShopTool 的顺序）；「金币不够」弹窗先关（原版 ShortPanel.Close 在 onBought / onFree / onAfford 之前）
+    Flow.onBarBought = id => {
+      if (this.popups.isOpen('short')) this.popups.close('short')
+      this.afterBarBuyEquip(id)
+    }
+    Flow.onShopBought = id => this.equip(id)
     // 原版 1.0.30 Hud：弹窗开着时收起 / 挂起提示条；爬塔四张卡开着提示条整个压掉（TowerCards RegisterToastBlocker）
     this.hud.isModal = () => this.isModal()
     this.hud.isToastBlocked = () => TowerCards.isOpen()
@@ -2021,10 +2027,7 @@ export class MainGame {
   /** 工具栏点没买的工具 / 按它的数字键：钱够直接买下并换上，钱不够弹「金币不够」≈ tryBuyFromBar */
   tryBuyFromBar(id: string): boolean {
     const r = Flow.tryBuyFromBar(id)
-    if (r === 'bought') {
-      this.afterBarBuyEquip(id)
-      return true
-    }
+    if (r === 'bought') return true // 换上在 Flow.afterBarBuy 里（onBarBought）
     // short = 金币不够；freeOffer = 这件能看视频直接拥有（原版 7dfc5a9：先弹「获取工具」，看视频还是花钱玩家自己选）
     if (r === 'short' || r === 'freeOffer') this.openShort(id)
     return false
@@ -3290,7 +3293,8 @@ export class MainGame {
       if (this.ui.padEditing) { this.ui.padEditing = false; if (this.onPadEditEscape) this.onPadEditEscape() }
       else if (top === 'pause') this.closePopup(top)
       else if (Tower.active() && this.tower.escape()) { /* 爬塔整备 / 卡片（原版 HandleKeys 第 4211–4214 行） */ }
-      else if (top && top !== 'home') this.closePopup(top)
+      // 原版 HandleKeys 第 4395–4417 行：验收单 / 超时救援（和首页）按 Esc 不响应——超时救援不能一按就违约，验收单不能关掉丢了出口
+      else if (top && top !== 'home' && top !== 'result' && top !== 'overtime') this.closePopup(top)
       else if (!top && !modal) this.openPause()
     }
   }
@@ -3467,21 +3471,25 @@ export class MainGame {
     }
 
     // 出手（「连续」开着时自动出手：蓄力工具蓄满就松一下）
+    // 原版 2bf27d7：爬塔「搬运中…」遮罩期间也冻结出手
+    const actionBlocked = modal || (towerOn && this.tower.loading())
     const curTool = this.tools.current() as ToolDef | null
     let loopHeld = false
-    if (input.loopOn && curTool) {
+    // 原版第 5789 行：有弹窗 / 遮罩时「连续」不动（贴炸药也不在弹窗开着时关连续、不提示）
+    if (!actionBlocked && input.loopOn && curTool) {
       if (curTool.mode === 'place') {
         input.loopOn = false
         if (this.onLoopOff) this.onLoopOff()
         this.hud.showToast('贴炸药时关连续', WHITE, 1.6)
       } else if (curTool.charge) {
         loopHeld = !(this.tools.isCharging() && this.tools.chargeLevel() >= 1)
+      } else if ((curTool as any).hold) {
+        // 原版第 5795 行：按住型（链枷）出完一下松开、再按，不然一直停在按住姿势
+        loopHeld = !this.tools.isHolding()
       } else {
         loopHeld = true
       }
     }
-    // 原版 2bf27d7：爬塔「搬运中…」遮罩期间也冻结出手
-    const actionBlocked = modal || (towerOn && this.tower.loading())
     const held = !actionBlocked && !this.player.stunned() && (input.fire || loopHeld || this.forceHeld)
     // 原版 2bf27d7 第 5584 行：弹窗 / 加载遮罩 / 砸晕期间丢掉还没补出的点按缓冲（免得关掉后自己挥一下）
     if (actionBlocked || this.player.stunned()) this.tools.clearTapBuffer()
@@ -3664,7 +3672,8 @@ export class MainGame {
       this.saveResume()
       if (Tower.active()) TowerSave.save()
     }
-    if (fr.event && Contract.def) this.event('contract_timeout', { contract: Contract.def.id })
+    // 只有超时才报（达标那一帧 fr.event = 'reached'，以前也报成了超时）
+    if ((fr.event === 'offerOvertime' || fr.event === 'settleTimeout') && Contract.def) this.event('contract_timeout', { contract: Contract.def.id })
     if (fr.event === 'offerOvertime') this.showOvertime()
     else if (fr.event === 'settleTimeout') this.settleContract('timeout')
     this.announce(fr.achievements, fr.titles)
