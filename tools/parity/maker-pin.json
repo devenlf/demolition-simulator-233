@@ -1,1 +1,1 @@
-{ "commit": "1c2e7b6", "note": "对拍基线：game/data 由这个版本导出（2026-12-14 port/sync129 从 2bf27d7 同步到 origin/main 1c2e7b6 = Maker 1.0.29：合同模式跟 4f66ffd 房顶悬空（开局钉子只保连着真支撑的那一片）、5217c69 粉碎机挡人框（233 已有）、f0f143e 大招冷却跨层保留；数据表除 source 外没变。爬塔基线 tower-pin.json 同一个提交。2bf27d7 = 自测 1.0.27）" }
+{ "commit": "1a36961", "note": "对拍基线：game/data 由这个版本导出（2026-12-14 port/sync130 从 1c2e7b6 同步到 origin/main 1a36961 = Maker 1.0.30：合同+爬塔共用 Wall 按需支撑懒查、爬塔 cs^0.5 血量、架空 DAG 与冻结宿主追踪、大体素武器与同图切层装备同步、弹窗隐藏延后进层提示、TowerTune 1.0.30 收口；合同数据表除 source 外没变。爬塔基线 tower-pin.json 同一个提交）" }
