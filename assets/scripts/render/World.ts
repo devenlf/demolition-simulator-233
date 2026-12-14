@@ -208,7 +208,7 @@ export class World implements GameWorld {
     if (key === this.appliedKey) return
     this.appliedKey = key
     const t = QUALITY[this.quality] || QUALITY.high
-    if (setRenderMode(t.lit)) refreshRenderers(this.root)
+    if (setRenderMode(t.lit, t.shadows ? Math.max(1, t.shadowDistance) : 0)) refreshRenderers(this.root)
     const scene = director.getScene() as Scene | null
     const sh = scene?.globals?.shadows
     if (sh) {

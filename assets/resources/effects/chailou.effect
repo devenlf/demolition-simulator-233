@@ -9,12 +9,12 @@
 // 自发光色 uniform emisColor（线性 HDR，已乘倍数）：受光 / 发光的顶点都再加上它。共享材质恒 0；要逐通道自发光色、每帧变亮度的
 //   （破城巨锤 glow 槽、爬塔超级武器的 glow 槽：原版每帧改 MatEmissiveColor）单独一个材质（render/meshes.ts getMaterial 的 glow 通道），
 //   顶点格式不变，颜色 / 亮度不量化。
-// 两条路（define CHAILOU_LIT），参数是同一张表（render/look.ts），低画质是高画质的逐顶点简化版：
-//   0 低画质：顶点着色器里算 SH 环境漫反射 + 太阳 N·L/π + 按法线取的环境反射（不随视角、无阴影、无 GGX 高光），
+// 两条路（define CHAILOU_LIT），参数是同一张表（render/look.ts）。三档画质现在都走 1（低画质只关阴影，同原版）；0 是以前低画质用的逐顶点简化版，留着不用：
+//   0 旧低画质：顶点着色器里算 SH 环境漫反射 + 太阳 N·L/π + 按法线取的环境反射（不随视角、无阴影、无 GGX 高光），
 //     片元只乘贴图（sRGB 三次多项式近似解码）、头灯（乘法近似）、雾，最后 ACES + sRGB；不走离屏、没有光晕。
-//   1 高 / 中画质：逐像素 PBR（照原版 PBRLitSolid：SH 环境漫反射、SH 近似环境高光、GGX 太阳高光、阴影、头灯、自发光），
+//   1 高 / 中 / 低画质：逐像素 PBR（照原版 PBRLitSolid：SH 环境漫反射、SH 近似环境高光、GGX 太阳高光、阴影、头灯、自发光），
 //     雾混在线性 HDR 里，最后 ACES + sRGB 写进 RGBA8（不做全屏泛光；发光件的光晕另画一张亮部图，见技术 3 / 4）。
-// 技术：0 不透明（带投影 pass）、1 半透明、2 叠加（原版 NoTextureAdd：纯叠加、雾色换黑）、
+// 技术：0 不透明（带投影 pass）、1 半透明（也带投影 pass：原版 VoxelPBRAlpha / Mat.Alpha 都有 shadow pass，玻璃整块投影；投不投看渲染器的开关）、2 叠加（原版 NoTextureAdd：纯叠加、雾色换黑）、
 //   3 不透明 + 发光件 pass、4 半透明 + 发光件 pass（port/glowbloom 发光件光晕，render/post.ts）：多一个 phase chailou-glow 的 pass（入口 glow），
 //   只在画面里有发光件的帧画进 1/2 分辨率的亮部图：rgb = 原版亮部 HDR × max(L-阈值, 0)/L × store（CHAILOU_GLOW_SRC 的才有，别的只占深度），
 //   a = 这一点出屏的亮度（合成时按它算 screen 系数）。用 3 的：带自发光通道的材质（巨锤 / 超武 glow 槽）、手持模型的不透明零件（只占深度，挡住锤身后的发光件）；
@@ -64,6 +64,7 @@ CCEffect %{
         envGround:      { value: [0.25, 0.19, 0.085, 0.8] }
         emisColor:      { value: [0, 0, 0, 0] }
         glowParams:     { value: [1, 0.25, 0.3, 0] }
+        shadowFade:     { value: [1000, 0, 0, 0] }
     - &shadow-caster
       vert: shadow-caster-vs:vert
       frag: shadow-caster-fs:frag
@@ -87,6 +88,7 @@ CCEffect %{
           blendSrcAlpha: one
           blendDstAlpha: one_minus_src_alpha
       properties: *props
+    - *shadow-caster
   - name: add
     passes:
     - vert: world-vs:vert
@@ -149,6 +151,7 @@ CCProgram shared-ubo %{
     vec4 envGround;     // rgb: 环境高光里地平线以下的地面色（乘环境高光强度前）、w: 从 R.y = 0.4 × 粗糙度往下多宽混过去（look.ts envGround）
     vec4 emisColor;     // rgb: 这个材质的自发光色（线性 HDR，已乘倍数；共享材质 0，见文件头）
     vec4 glowParams;    // 发光件 pass（look.ts GLOW）：x 阈值、y 亮部写缓冲的系数、z 半透明发光件估的背景（线性 HDR）
+    vec4 shadowFade;    // 阴影远处淡出（原版 CSM Fade Start 0.8）：x 开始淡出的视深（米）、y 1 / 淡出宽度（render/meshes.ts setRenderMode）
   };
 
   #define CH_INV_PI 0.318309886
@@ -403,6 +406,9 @@ CCProgram world-fs %{
             #if CC_DIR_LIGHT_SHADOW_TYPE == CC_DIR_LIGHT_SHADOW_UNIFORM
               shadow = CCShadowFactorBase(CC_SHADOW_POSITION, N, bias);
             #endif
+            // 远处淡出：原版 Urho cShadowDepthFade（视深从阴影距离 × 0.8 到阴影距离线性变亮），Cocos CSM 到距离直接硬切
+            float viewDepth = -(cc_matView * vec4(v_worldPos, 1.0)).z;
+            shadow = min(shadow + max((viewDepth - shadowFade.x) * shadowFade.y, 0.0), 1.0);
           }
         #endif
         color += directLight(N, V, sunDir.xyz, NV, a, diffColor, F0) * sunColor.rgb * mix(sunColor.w, 1.0, shadow);

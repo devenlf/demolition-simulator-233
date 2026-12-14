@@ -710,7 +710,7 @@ export class SettingsPanel {
     // 画面
     const pg = page('graphics')
     this.quality = tabs([{ key: 'low', text: '低' }, { key: 'mid', text: '中' }, { key: 'high', text: '高' }], k => this.cb.onSetting('quality', k), { fontPt: 14, minWidth: 70, height: 40 }, row(pg, '画质'))
-    note(pg, '低：关阴影，最省电；中：阴影精度减半；高：默认画面。')
+    note(pg, '低：关阴影，最省电；中：阴影精度减半，远处不画阴影；高：默认画面。')
     this.fps = tabs([{ key: '30', text: '30' }, { key: '60', text: '60' }], k => this.cb.onSetting('fps', Number(k)), { fontPt: 14, minWidth: 70, height: 40 }, row(pg, '帧率上限'))
     const r3 = row(pg, '视角灵敏度')
     const r3c = div('row gx10 grow', r3)

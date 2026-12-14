@@ -1,6 +1,6 @@
 // 渲染层的网格与材质工具（Cocos 部分）：
 //   - 材质：全部用自己的 effect（resources/effects/chailou.effect），按（混合方式、有没有贴图、双面）缓存，整个游戏一共几个材质；
-//     画质决定 define：低画质 CHAILOU_LIT=0（顶点着色器里算烘焙公式），高 / 中 CHAILOU_LIT=1（逐像素 PBR + 阴影）。
+//     画质决定 define：三档都是 CHAILOU_LIT=1（逐像素 PBR；低画质只关阴影，同原版）；CHAILOU_LIT=0 是以前低画质的逐顶点简化版，留着不用。
 //     换画质 / 换昼夜只改 define 和参数（look.ts），不重建网格。effect 读到之前先用 builtin-unlit 顶着（只有加载页那一下）。
 //   - 网格：合批结果（merge.ts 的 MergedGeo：Float32 位置 + RGBA8 底色 / 法线 / 材质 + 可选 uv + 16 位索引）建 Cocos 网格；
 //     DynamicMeshSlot 是频繁重建的网格槽（格子墙分块、碎渣、特效），容量不够自动换大的。
@@ -53,11 +53,16 @@ export function onRenderResReady(f: () => void) { readyHooks_.push(f) }
 // ---------------------------------------------------------------- 画质 / 光照状态（所有共享材质一起换）
 
 export interface RenderMode {
-  /** 逐像素 PBR（高 / 中）；false = 低画质烘焙公式 */
+  /** 逐像素 PBR（三档都是）；false = 旧的低画质逐顶点简化版（留着不用） */
   lit: boolean
+  /** 阴影画多远（米，视深；0 = 不开阴影）：shader 里从 × 0.8 开始淡出（原版 CSM Fade Start 0.8） */
+  shadowDistance: number
 }
 
-let mode_: RenderMode = { lit: false }
+/** 原版 CSM Fade Start（Urho Light.shadowCascade fadeStart 默认 0.8） */
+export const SHADOW_FADE_START = 0.8
+
+let mode_: RenderMode = { lit: false, shadowDistance: 0 }
 let look_: Look = LOOK_DAY
 
 export function renderMode(): RenderMode { return mode_ }
@@ -193,6 +198,8 @@ function applyLookTo(e: MatEntry) {
     m.setProperty(k, v4.set(a[0], a[1], a[2], a[3]))
   }
   if (e.simple && e.texture) m.setProperty('mainTexture', e.texture)
+  const sd = mode_.shadowDistance
+  m.setProperty('shadowFade', sd > 0 ? v4.set(sd * SHADOW_FADE_START, 1 / Math.max(1e-3, sd * (1 - SHADOW_FADE_START)), 0, 0) : v4.set(1e6, 0, 0, 0))
   if (e.glow) {
     const c = e.glow
     e.emis = [c.rgb[0] * c.mult, c.rgb[1] * c.mult, c.rgb[2] * c.mult]
@@ -204,10 +211,14 @@ function applyLookTo(e: MatEntry) {
  * 换画质（低 ↔ 高 / 中）：所有共享材质换 define 重编；同一画质只改参数。返回变没变。
  * 重编会换掉材质里的 pass，已经挂着这个材质的 MeshRenderer 不会自己知道：调用方要接着 refreshRenderers(场景根)。
  */
-export function setRenderMode(lit: boolean): boolean {
+export function setRenderMode(lit: boolean, shadowDistance = 0): boolean {
   const changed = mode_.lit !== lit
-  mode_ = { lit }
-  if (!changed) return false
+  const fadeChanged = mode_.shadowDistance !== shadowDistance
+  mode_ = { lit, shadowDistance }
+  if (!changed) {
+    if (fadeChanged) for (const [, e] of mats_) applyLookTo(e)
+    return false
+  }
   for (const [, e] of mats_) if (e.custom) rebuildEntry(e)
   return true
 }

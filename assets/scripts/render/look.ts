@@ -153,7 +153,7 @@ export function cloneLook(l: Look): Look {
 export type QualityName = 'low' | 'mid' | 'high'
 
 export interface QualityTier {
-  /** 逐像素 PBR（false = 低画质烘焙公式，不受光材质 + 顶点着色器里算光） */
+  /** 逐像素 PBR（三档都是 true：原版低画质只关阴影；false = 旧的逐顶点简化版，chailou.effect CHAILOU_LIT=0，留着不用） */
   lit: boolean
   shadows: boolean
   /**
@@ -185,8 +185,8 @@ export const QUALITY: Record<QualityName, QualityTier> = {
   high: { lit: true, shadows: true, shadowMapSize: 1024, cascades: 2, shadowDistance: 42, shadowOccluderRange: 40, cascadeLambda: 0.75, pcf: 1, glow: true },
   // 中：阴影图减半（同原版）；另外只用 1 级、画 30 米（2 级时大地块的格子楼要在两级阴影图里各画一遍）；发光件光晕开
   mid: { lit: true, shadows: true, shadowMapSize: 512, cascades: 1, shadowDistance: 30, shadowOccluderRange: 30, cascadeLambda: 0.75, pcf: 1, glow: true },
-  // 低：逐顶点光照、无阴影、无光晕
-  low: { lit: false, shadows: false, shadowMapSize: 512, cascades: 1, shadowDistance: 0, shadowOccluderRange: 0, cascadeLambda: 0.75, pcf: 0, glow: false },
+  // 低：同高画质的逐像素 PBR，只关阴影（原版 Prefs.ApplyQuality 低 = 关阴影，手机上和高只差阴影）；不开光晕（用户 2026-12-14 定）
+  low: { lit: true, shadows: false, shadowMapSize: 512, cascades: 1, shadowDistance: 0, shadowOccluderRange: 0, cascadeLambda: 0.75, pcf: 0, glow: false },
 }
 
 /**
