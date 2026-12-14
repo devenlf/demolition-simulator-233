@@ -112,6 +112,25 @@ export function slotMaterial(matKey: string, tone: number, cracked: boolean): Ma
   return color(c[0] * k, c[1] * k, c[2] * k, def.roughness, metalOf(matKey))
 }
 
+/**
+ * ≈ Wall.lua slotStyle：格子墙网格的顶点样式（原版格子墙走 VoxelPBR，粗糙度 / 金属度写在顶点 uv 里）。
+ * 和 slotMaterial（碎渣 / 塌落块用的 Mat.Alpha / Mat.Color）只差半透明：粗糙度 = def.roughness ?? 0.1（玻璃 0.1，Mat.Alpha 是 1），金属度 0。
+ */
+export function slotStyleMaterial(matKey: string, tone: number, cracked: boolean): MatSpec {
+  const def = matDef(matKey)
+  if (!(def.alpha !== undefined && def.alpha < 1)) return slotMaterial(matKey, tone, cracked)
+  const c = def.tones[tone - 1] || def.tones[0]
+  const k = cracked ? CONFIG.CRACK_DARKEN : 1.0
+  const r = c[0] * k, g = c[1] * k, b = c[2] * k, rough = def.roughness ?? 0.1
+  const key = `v${f(r, 3)}_${f(g, 3)}_${f(b, 3)}_${f(def.alpha, 3)}_${f(rough, 2)}`
+  let m = cache_.get(key)
+  if (!m) {
+    m = { key, kind: 'alpha', r, g, b, a: def.alpha, roughness: rough, metallic: 0, spec: 0.1, emissive: null }
+    cache_.set(key, m)
+  }
+  return m
+}
+
 /** 粉尘逐渐变淡的 5 档透明度（原版 Debris.lua 第 60 行 DUST_STEPS） */
 export const DUST_STEPS = [0.34, 0.26, 0.18, 0.11, 0.05]
 
