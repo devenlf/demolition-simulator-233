@@ -1,6 +1,7 @@
 // 发光件光晕截图（port/glowbloom；run.mjs 外壳，画面和手机一样 2400×1080：--size 800x360@3）。对照 资料/手机实录-原版/adb/08_tower_*.png。
 //   node tools/browser/run.mjs tools/browser/glowbloom-shots.mjs --gpu --size 800x360@3 --port 18550 --out .cache/glowbloom/shots/high
-//        [--dir 构建目录] [--quality high|mid|low] [--only t1,t9,glow,charge,metal,arsenal] [--cal '{"pulse":[…],"gain":[…]}']
+//        [--dir 构建目录] [--quality high|mid|low] [--only t1,t9,glow,charge,metal,arsenal] [--arsenal chain_hammer,nuke]
+//        [--cal '{"pose":"t1"|"t9","pulse":[…],"gain":[…]}'] [--levelpx 8（以前按 1/4 画布起的核，对比用）] [--gain 0.3]
 // 镜头（手持模型挂在镜头上，和手机逐像素同一个位置；机位同 fxcolor-shots）：
 //   08_tower_1   出生点开局，待机呼吸 pulse ≈ 1.10 冻结（手机的相位不知道）
 //   08_tower_9   仰视天空（yaw 出生朝向 + 30、pitch -55），pulse ≈ 1.10
@@ -25,13 +26,22 @@ export default async function (t) {
   await t.wait(400)
   const hasGlow = await t.ev(() => typeof globalThis.__chailou.world.glowStats === 'function')
   console.log('画质', quality, '· 新构建（有光晕）', hasGlow)
+  // --levelpx 8：第 0 级按 1/8 屏幕（= 以前按 1/4 画布起的核，A/B 对比用）；--rgba8：缓冲一律 RGBA8（测降级）；--gain：临时换总强度
+  if (hasGlow && (t.opt('levelpx', '') || t.flag('rgba8'))) {
+    await t.ev((px, rgba8) => { const w = globalThis.__chailou.world; if (px) w.glow.levelPx = px; if (rgba8) w.glow.halfFloat = false; w.glowResize() },
+      Number(t.opt('levelpx', '0')), t.flag('rgba8'))
+    await t.wait(300)
+  }
+  if (hasGlow && t.opt('gain', '')) await t.ev(g => { globalThis.__chailou.world.glow.gain = g }, Number(t.opt('gain', '0.3')))
 
   const freeze = on => t.ev(on => { globalThis.__chailou.game.frozen = on }, on)
   const untilRaf = (cond, timeout, arg) => t.page.waitForFunction(cond, { timeout, polling: 'raf' }, arg)
   const st = () => t.ev(() => {
     const c = globalThis.__chailou, g = c.game, w = c.world, s = w.stats()
     const gs = w.glowStats ? w.glowStats() : null
-    return `pulse ${g.tools.glowPulse().toFixed(3)} · 绘制 ${s.drawCalls}` + (gs ? ` · 光晕 ${gs.enabled ? '开' : '关'} 格式 ${gs.format} 画 ${gs.frames} 跳 ${gs.skipped} 亮着 ${gs.visible} 登记 ${gs.emitters}` : '')
+    return `pulse ${g.tools.glowPulse().toFixed(3)} · 绘制 ${s.drawCalls}` + (gs ? ` · 光晕 ${gs.enabled ? '开' : '关'} 格式 ${gs.format}` +
+      (gs.levels && gs.levels.length ? ` 发光件图 ${gs.src.join('×')} 第0级 ${gs.levels[0].join('×')}${gs.l0IsSrc ? '（=发光件图）' : ''}` : '') +
+      ` 画 ${gs.frames} 跳 ${gs.skipped} 亮着 ${gs.visible} 登记 ${gs.emitters}` : '')
   })
   const shot = async (name, note = '') => { await t.shot(name); console.log('截图', name.padEnd(24), '|', await st(), note) }
   /** 冻结着的这一帧：正常 + 停掉光晕各一张 */

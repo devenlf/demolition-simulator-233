@@ -186,6 +186,26 @@ assert.equal(R.linToSrgb(-1), 0)
   report.push(`发光件光晕：合成近似（screen，系数按底下亮度）在暗钢 / 天 / 马路 / 红墙上 ≤ 5 级（金色蓝通道 ≤ 9 级）；半透明 Mat.Glow 只有震裂区圆盘进光晕`)
 }
 
+// ---------------------------------------------------------------- 发光件光晕：9 把超级武器（含 M4b 四把）的 glow 槽都自动是发光件
+// （Body_Glow 合批出带自发光通道的那份 → ModelView 给它单独渲染器并 addGlowEmitter；M4b 的特效全是 NoTextureAdd 叠加，不进光晕，见上）
+{
+  const { readWeaponGlb } = await import('./_glb.mjs')
+  const A = await load(['assets/scripts/render/model-geo', 'assets/scripts/game/tower/tower-arsenal', 'assets/scripts/game/tower/arsenal/index',
+    'assets/scripts/game/tower/arsenal/view', 'assets/scripts/game/art/tower-weapon-model', 'assets/scripts/game/art/index'])
+  const P = A.palette()
+  const ids = Object.keys(A.WEAPON_GLB).filter(id => id !== 'tower_hammer')
+  assert.equal(ids.length, 9)
+  for (const id of ids) {
+    const W = A.TowerArsenal.get(id)
+    const data = readWeaponGlb(`assets/resources/weapons/${A.WEAPON_GLB[id]}.glb`, id)
+    const m = W.viewSpec ? A.buildArsenalMeshView(W.viewSpec, A.node('vm'), P, data) : W.BuildView(A.node('vm'), P, data)
+    const g = m.children.find(c => c.name === 'Body_Glow')
+    const geos = g && g.mesh ? A.builtMeshGeos(g.mesh) : []
+    assert.ok(geos.length > 0 && geos.every(x => x.blend === 'opaque' && x.glow && x.glow.key === id + '.glow'), `${id}：glow 槽合批成自发光通道那份（发光件）`)
+  }
+  report.push(`发光件光晕：9 把超级武器（M4a 5 把 + M4b 黑洞 / 空袭 / 龙卷风 / 核爆）的 glow 槽都合批成自发光通道（自动进光晕）`)
+}
+
 // ---------------------------------------------------------------- 分份：一份 ≤ 65535 顶点
 {
   const set = new R.BuilderSet()
