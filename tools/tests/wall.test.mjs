@@ -1,4 +1,4 @@
-// wall.ts 对拍原版 Wall.lua：同一栋楼（程序生成的 box 蓝图 / 城市包外壳楼 / 片区 / 变体）、同一串操作，
+// wall.ts 对拍原版 Wall.lua（maker-pin，1c2e7b6 起含 resolveAnchors：开局钉子只保连着真支撑的那一片）：同一栋楼（程序生成的 box 蓝图 / 城市包外壳楼 / 片区 / 变体）、同一串操作，
 // 逐步比：射线命中（t、格子、法线）、伤害（destroyed 格子集合、damaged、blocked、命中材质）、每次伤害后 SolveSupport
 // 掉下来的格子集合、剩余实心格、Progress、DestroyBox 打断支撑后的塌落集合、AnchorLoose 钉住的格子、跨楼支撑（elevated + attach）、
 // TakeAbove / LayerStats / LoadAbove / TopBelow / OverlapsAABB / IsSolidAt / CrumbleAll / Fill，
