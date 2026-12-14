@@ -100,7 +100,7 @@ export default async function (t) {
   await shot('04_f90_boss_win', '（对照 m5_03_f90_win：「第 90 层 通关！」Boss 送免费升级、「解锁空袭信标」「Boss奖励×2」、免费升级、去第 91 层）')
   await t.cb('onTowerCard', 'winWeapon')
   await t.wait(400)
-  await shot('05_f90_unlock_blocked', '（m5_04 原版是解锁后的卡；233 的空袭信标 M4 才移植：拦下、局内提示「暂未实装」、不拉视频）')
+  await shot('05_f90_unlocked', '（对照 m5_04：看完视频空袭信标到手（爬塔 M4b 起已移植；M5 前半时这里拦「暂未实装」））')
   await t.cb('onTowerCard', 'winDouble')
   await t.wait(1500)
   await shot('05b_f90_double', '（看视频 Boss 奖励×2：累计金币翻倍、按钮收起、卡内「奖励已翻倍！」）')

@@ -1,0 +1,163 @@
+{
+  "ver": "2.3.14",
+  "importer": "gltf",
+  "imported": true,
+  "uuid": "10a49c48-b2a0-4c57-909f-731a8bad6cc7",
+  "files": [],
+  "subMetas": {
+    "cbcd6": {
+      "importer": "gltf-mesh",
+      "uuid": "10a49c48-b2a0-4c57-909f-731a8bad6cc7@cbcd6",
+      "displayName": "",
+      "id": "cbcd6",
+      "name": "Body.mesh",
+      "userData": {
+        "gltfIndex": 0,
+        "triangleCount": 852
+      },
+      "ver": "1.1.1",
+      "imported": true,
+      "files": [
+        ".bin",
+        ".json"
+      ],
+      "subMetas": {}
+    },
+    "91ccd": {
+      "importer": "gltf-mesh",
+      "uuid": "10a49c48-b2a0-4c57-909f-731a8bad6cc7@91ccd",
+      "displayName": "",
+      "id": "91ccd",
+      "name": "Body_Glow.mesh",
+      "userData": {
+        "gltfIndex": 1,
+        "triangleCount": 428
+      },
+      "ver": "1.1.1",
+      "imported": true,
+      "files": [
+        ".bin",
+        ".json"
+      ],
+      "subMetas": {}
+    },
+    "005c6": {
+      "importer": "gltf-material",
+      "uuid": "10a49c48-b2a0-4c57-909f-731a8bad6cc7@005c6",
+      "displayName": "",
+      "id": "005c6",
+      "name": "olive_dark.material",
+      "userData": {
+        "gltfIndex": 0
+      },
+      "ver": "1.0.14",
+      "imported": true,
+      "files": [
+        ".json"
+      ],
+      "subMetas": {}
+    },
+    "5f31f": {
+      "importer": "gltf-material",
+      "uuid": "10a49c48-b2a0-4c57-909f-731a8bad6cc7@5f31f",
+      "displayName": "",
+      "id": "5f31f",
+      "name": "sand.material",
+      "userData": {
+        "gltfIndex": 1
+      },
+      "ver": "1.0.14",
+      "imported": true,
+      "files": [
+        ".json"
+      ],
+      "subMetas": {}
+    },
+    "4f2da": {
+      "importer": "gltf-material",
+      "uuid": "10a49c48-b2a0-4c57-909f-731a8bad6cc7@4f2da",
+      "displayName": "",
+      "id": "4f2da",
+      "name": "steel.material",
+      "userData": {
+        "gltfIndex": 2
+      },
+      "ver": "1.0.14",
+      "imported": true,
+      "files": [
+        ".json"
+      ],
+      "subMetas": {}
+    },
+    "588c9": {
+      "importer": "gltf-material",
+      "uuid": "10a49c48-b2a0-4c57-909f-731a8bad6cc7@588c9",
+      "displayName": "",
+      "id": "588c9",
+      "name": "glow_red.material",
+      "userData": {
+        "gltfIndex": 3
+      },
+      "ver": "1.0.14",
+      "imported": true,
+      "files": [
+        ".json"
+      ],
+      "subMetas": {}
+    },
+    "67eaf": {
+      "importer": "gltf-scene",
+      "uuid": "10a49c48-b2a0-4c57-909f-731a8bad6cc7@67eaf",
+      "displayName": "",
+      "id": "67eaf",
+      "name": "airstrike.prefab",
+      "userData": {
+        "gltfIndex": 0
+      },
+      "ver": "1.0.14",
+      "imported": true,
+      "files": [
+        ".json"
+      ],
+      "subMetas": {}
+    }
+  },
+  "userData": {
+    "imageMetas": [],
+    "lods": {
+      "enable": false,
+      "hasBuiltinLOD": false,
+      "options": [
+        {
+          "screenRatio": 0.25,
+          "faceCount": 1
+        },
+        {
+          "screenRatio": 0.125,
+          "faceCount": 0.25
+        },
+        {
+          "screenRatio": 0.01,
+          "faceCount": 0.1
+        }
+      ]
+    },
+    "assetFinder": {
+      "meshes": [
+        "10a49c48-b2a0-4c57-909f-731a8bad6cc7@cbcd6",
+        "10a49c48-b2a0-4c57-909f-731a8bad6cc7@91ccd"
+      ],
+      "skeletons": [],
+      "textures": [],
+      "materials": [
+        "10a49c48-b2a0-4c57-909f-731a8bad6cc7@005c6",
+        "10a49c48-b2a0-4c57-909f-731a8bad6cc7@5f31f",
+        "10a49c48-b2a0-4c57-909f-731a8bad6cc7@4f2da",
+        "10a49c48-b2a0-4c57-909f-731a8bad6cc7@588c9"
+      ],
+      "scenes": [
+        "10a49c48-b2a0-4c57-909f-731a8bad6cc7@67eaf"
+      ]
+    }
+  }
+}

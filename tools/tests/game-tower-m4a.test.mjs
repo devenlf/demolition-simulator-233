@@ -1,5 +1,5 @@
 // 主循环整局（NullWorld）：爬塔 M4a「超级武器框架 + 5 把单发超武」（原版 2bf27d7，TOWER-PLAN §8 M4 行）：
-//   1. 注册表：9 个模块照常加载，5 把（链锤 / 集束枪 / 链枷 / 轨道炮 / 打桩机）已移植，M4b 四把仍只有数据（界面拦下「暂未实装」）
+//   1. 注册表：9 个模块照常加载，5 把（链锤 / 集束枪 / 链枷 / 轨道炮 / 打桩机）已移植（M4b 四把另见 game-tower-m4b）
 //   2. 解锁只能看视频（tower_weapon）：超武面板「视频解锁」看完 → 永久拥有并装备；关闭 / 失败不发奖不计次；首领层没打通不能看；
 //      Boss 通关卡「解锁<短名>」、失败卡战前助推「试用<武器>」对这 5 把打通；不支持激励视频时按钮 / 字样不出、不拉视频
 //   3. 每把装上真打：第一人称模型（.glb：Body / Body_Glow / 手套 / muzzle，原版调色板，glow 走自发光通道、每帧 colors.glow × 呼吸）、
@@ -88,10 +88,10 @@ T.run(g, 0.3)
     assert.equal(w.tool.power, 6)
     assert.equal(w.tool.loadCap, true)
   }
-  for (const id of ['black_hole', 'airstrike', 'tornado', 'nuke']) assert.ok(!arsenalPorted(id) && !towerSuperPorted(id), `${id} 还没移植（M4b）`)
+  for (const id of ['black_hole', 'airstrike', 'tornado', 'nuke']) assert.ok(arsenalPorted(id) && towerSuperPorted(id), `${id} 已移植（M4b）`)
   assert.equal(W('flail').tool.hold, true, '链枷是按住型')
   assert.equal(W('railgun').tool.charge, 1.2, '轨道炮蓄力 1.2 秒')
-  console.log('  注册表：9 个模块、M4a 5 把已移植 / M4b 4 把只有数据 ✓')
+  console.log('  注册表：9 个模块都已移植（M4a 5 把 + M4b 4 把）✓')
 }
 
 // ---------------------------------------------------------------- 2. 解锁（tower_weapon 看视频）三分支 + 不支持视频
@@ -128,11 +128,6 @@ T.run(g, 0.3)
   const ok = await unlock('chain_hammer', 'ok')
   assert.deepEqual([ok.owned, ok.counted], [true, true], `解锁看完：永久拥有、计次 ${JSON.stringify(ok)}`)
   assert.equal(TowerSave.data.equipped, 'chain_hammer', '看完直接装上')
-  // M4b 那 4 把照旧拦下
-  T.setAd('ok')
-  cb.onTowerSuperAction('watch', 'nuke')
-  await settle()
-  assert.ok(!owned('nuke') && g.hud.log.some(t => t.text === '暂未实装'), 'M4b 未移植的照旧「暂未实装」、不拉视频')
   // 不支持激励视频：看视频按钮不出、字样不出
   const keep = AdService.provider
   AdService.provider = null
@@ -149,7 +144,7 @@ T.run(g, 0.3)
   g.tower.backFromSuper()
   g.tower.prepAction('close')
   T.run(g, 0.1)
-  console.log('  解锁：首领层没打不能看、看完拥有并装上、关闭 / 失败不发奖、M4b 照旧拦下、不支持视频按钮和字样不出 ✓')
+  console.log('  解锁：首领层没打不能看、看完拥有并装上、关闭 / 失败不发奖、不支持视频按钮和字样不出 ✓')
 }
 
 // ---------------------------------------------------------------- 3. Boss 通关卡「解锁<短名>」、失败卡「试用<武器>」
@@ -279,9 +274,14 @@ async function equipAt(id, lv, floor = 7) {
     assert.ok(st.detonations >= 6 && !st.reloading && st.ammo === 6, `1 秒后起爆、连爆、装好弹 ${JSON.stringify({ d: st.detonations, c: st.chainDetonations, ammo: st.ammo })}`)
     assert.ok(g.site.main.solid < s0, '集束枪打碎了墙')
     assert.ok(st.chainDetonations >= 1, '相邻 2 米连环引爆')
-    // 粘弹模型挂在 ArsenalFxRoot（世界模型）
+    // 粘弹模型挂在 ArsenalFxRoot（世界模型）。前面 6 发起爆后原来瞄的那格可能已经没了（分帧塌落按墙钟预算，机器忙时塌得慢、快时塌得多），
+    // 重新找一格还在的外露面再打，不然粘弹会从洞里穿过去、贴不上（全量并行跑测试时偶发失败）
+    T.run(g, 1.0)
+    const c2 = faceWall(5)
     g.tools.resetTowerCooldowns()
-    shoot(c, 0, 0.2)
+    shoot(c2, 0, 0.05)
+    // 前面塌方触发的顿帧 / 慢动作还没过时游戏时间走得慢，粘弹飞到墙上要多等几帧：一小步一小步推进，贴上就停（引信 1 秒，等不到起爆）
+    for (let k = 0; k < 40 && g.arsenal.fxRoot.count() === 0; k++) T.run(g, 0.05, () => aimAt(g, c2.c.x, c2.c.y, c2.c.z))
     assert.equal(g.arsenal.fxRoot.count(), 1, '贴上的粘弹有模型')
     const bomb = g.arsenal.fxRoot.node.children[0]
     const core = bomb.children.find(n => n.name === 'Core')

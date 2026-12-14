@@ -137,18 +137,20 @@ export class HomeLayer {
     card.id = 'home_tut_card'
     card.style.cssText = 'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);' +
       `width:470px;max-width:92%;padding:20px;box-sizing:border-box;align-items:center;background:${C.panelDark};` +
-      `border:2px solid ${C.yellow};border-radius:4px;gap:14px;`
+      `border:2px solid ${C.yellow};border-radius:4px;`
     hazard(8, 10, card)
     const t1 = div('b', card, '第一次来工地？')
     t1.style.cssText = `font-size:${pt(20)};color:${C.yellow};font-weight:700;`
     const t2 = div('', card, '要不要先走一遍新手教程？\n5 分钟学会砸墙、卖渣、买工具，随时能退出。')
     t2.style.cssText = `font-size:${pt(13)};color:${C.text};white-space:pre-line;text-align:center;width:100%;line-height:1.5;`
     const btns = div('row', card)
-    btns.style.gap = '12px'
     button('先不用，直接开工', 'secondary', 'md', () => this.cb.onHomeTutorialAnswer(false), btns).root.id = 'home_tut_no'
     button('开始新手教程', 'primary', 'md', () => this.cb.onHomeTutorialAnswer(true), btns).root.id = 'home_tut_yes'
     const t3 = div('', card, '以后也能点首页左下的「新手教程」进去')
     t3.style.cssText = `font-size:${pt(12)};color:${C.textDim};`
+    // 间距不用 flex gap（Chrome 80 / Android WebView 80 不支持，compat-check 会报）：卡片里每项上边距 14、两个按钮之间 12
+    for (let i = 1; i < card.children.length; i++) (card.children[i] as HTMLElement).style.marginTop = '14px'
+    for (let i = 1; i < btns.children.length; i++) (btns.children[i] as HTMLElement).style.marginLeft = '12px'
     show(ask, false)
     this.tutAsk = ask
   }

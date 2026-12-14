@@ -48,6 +48,14 @@ export interface Particle {
   life: number
   /** 被远程吸渣器卷入时的吸附飞行速度 */
   pullSpeed: number | null
+  /**
+   * 球形吸附（≈ 原版 2bf27d7 p.pullMode = "sphere"：黑洞 / 龙卷风 PullSphere）：被吸向 (ptx, pty, ptz)，不算吸渣数；
+   * 碎块到了爬塔里直接折现（onTowerSpawn），碎屑到了就消失。合同模式从不设
+   */
+  pullMode: 'sphere' | null
+  ptx: number | null
+  pty: number | null
+  ptz: number | null
   /** 倒料飞块落进料斗时的回调 */
   onArrive: (() => void) | null
   // ---- 渲染（≈ 原版 node 的位置 / 旋转 / 缩放 / 材质）
@@ -79,7 +87,7 @@ const FLYER_AXIS = (() => { const l = Math.hypot(0.3, 1, 0.2); return [0.3 / l, 
 function newParticle(model: ParticleModel): Particle {
   return {
     x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, ax: 0, ay: 1, az: 0, angle: 0, spin: 0, size: 0.1, value: 0, cells: 1,
-    mat: 'brick', state: 1, age: 0, life: 1, pullSpeed: null, onArrive: null,
+    mat: 'brick', state: 1, age: 0, life: 1, pullSpeed: null, pullMode: null, ptx: null, pty: null, ptz: null, onArrive: null,
     rx: 0, ry: 0, rz: 0, rAngle: 0, rax: 0, ray: 1, raz: 0, sx: 1, sy: 1, sz: 1,
     spec: slotMaterial('brick', 1, false), model, rock: 0,
   }
@@ -124,6 +132,14 @@ export class DebrisSystem {
     const p = pool.pop()
     if (p) return p
     return newParticle(model)
+  }
+
+  /** ≈ 原版 release(p, pool)（2bf27d7 起放回池时清掉球形吸附 / 吸附速度） */
+  private release(p: Particle, pool: Particle[]): void {
+    p.ptx = null; p.pty = null; p.ptz = null
+    p.pullSpeed = null
+    p.pullMode = null
+    pool.push(p)
   }
 
   private randAxis(p: Particle): void {
@@ -241,7 +257,7 @@ export class DebrisSystem {
   /** 飞溅碎屑（不可收集，短命）≈ Debris.SpawnChip；spark = 火花（发光材质） */
   spawnChip(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, matKey: string, tone: number, spark: boolean): void {
     const R = this.random
-    if (this.chips.length >= CONFIG.Debris.maxChips) this.freeChips.push(this.chips.shift()!)
+    if (this.chips.length >= CONFIG.Debris.maxChips) this.release(this.chips.shift()!, this.freeChips)
     const p = this.acquire(this.freeChips, 'box')
     p.model = 'box'
     p.x = x; p.y = y; p.z = z
@@ -261,7 +277,7 @@ export class DebrisSystem {
   /** 粉尘团 ≈ Debris.SpawnDust（速度不给就随机） */
   spawnDust(x: number, y: number, z: number, size: number, matKey: string, vx?: number | null, vy?: number | null, vz?: number | null): void {
     const R = this.random
-    if (this.dust.length >= CONFIG.Debris.maxDust) this.freeDust.push(this.dust.shift()!)
+    if (this.dust.length >= CONFIG.Debris.maxDust) this.release(this.dust.shift()!, this.freeDust)
     const p = this.acquire(this.freeDust, 'box')
     p.model = 'box'
     p.x = x; p.y = y; p.z = z
@@ -285,7 +301,7 @@ export class DebrisSystem {
   /** 金币粒子：先喷出，再飞向玩家 ≈ Debris.SpawnCoin */
   spawnCoin(x: number, y: number, z: number, vx: number, vy: number, vz: number): void {
     const R = this.random
-    if (this.coins.length >= CONFIG.Debris.maxCoins) this.freeCoins.push(this.coins.shift()!)
+    if (this.coins.length >= CONFIG.Debris.maxCoins) this.release(this.coins.shift()!, this.freeCoins)
     const p = this.acquire(this.freeCoins, 'cylinder')
     p.model = 'cylinder'
     p.x = x; p.y = y; p.z = z
@@ -449,6 +465,60 @@ export class DebrisSystem {
   }
 
   /**
+   * 把球形范围内的碎渣和飞溅碎屑吸向中心点（黑洞 / 龙卷风）≈ 原版 2bf27d7 Debris.PullSphere（第 541–591 行）：
+   * 已在球形吸附的只改目标点 / 速度（在球里才改），新进球的碎块（没在被吸的）转成被吸、速度 × 0.25；碎屑寿命至少再撑 1.2 秒。
+   * 到了中心：碎块在爬塔里直接折现（onTowerSpawn）、合同模式照常收集回调，碎屑消失（见 update）。
+   * 返回 [本次新卷入数, 当前球形吸附中的总数]
+   */
+  pullSphere(cx: number, cy: number, cz: number, radius?: number | null, strength?: number | null): [number, number] {
+    const r = Math.max(0.25, radius ?? 8.0)
+    const r2 = r * r
+    const sp = Math.max(4.0, (typeof strength === 'number' && !isNaN(strength)) ? strength : 24.0)
+    let grabbed = 0
+    let active = 0
+    for (const p of this.pieces) {
+      const rx = p.x - cx, ry = p.y - cy, rz = p.z - cz
+      const inSphere = (rx * rx + ry * ry + rz * rz) <= r2
+      if (p.state === 3 && p.pullMode === 'sphere') {
+        if (inSphere) {
+          p.ptx = cx; p.pty = cy; p.ptz = cz
+          p.pullSpeed = sp
+        }
+        active++
+      } else if (p.state !== 3 && inSphere) {
+        p.state = 3
+        p.life = 0.0
+        p.pullMode = 'sphere'
+        p.ptx = cx; p.pty = cy; p.ptz = cz
+        p.pullSpeed = sp
+        p.vx = p.vx * 0.25; p.vy = p.vy * 0.25; p.vz = p.vz * 0.25
+        grabbed++
+        active++
+      }
+    }
+    for (const p of this.chips) {
+      const rx = p.x - cx, ry = p.y - cy, rz = p.z - cz
+      const inSphere = (rx * rx + ry * ry + rz * rz) <= r2
+      if (p.pullMode === 'sphere') {
+        if (inSphere) {
+          p.ptx = cx; p.pty = cy; p.ptz = cz
+          p.pullSpeed = sp
+          p.life = Math.max(p.life, p.age + 1.2)
+        }
+        active++
+      } else if (inSphere) {
+        p.pullMode = 'sphere'
+        p.ptx = cx; p.pty = cy; p.ptz = cz
+        p.pullSpeed = sp
+        p.life = Math.max(p.life, p.age + 1.2)
+        grabbed++
+        active++
+      }
+    }
+    return [grabbed, active]
+  }
+
+  /**
    * 每帧更新 ≈ Debris.Update。dt 模拟时间；(px, py, pz) 玩家脚底；magnetR 吸附半径；
    * onCollect(value, mat, cells) 碎渣吸到时回调；suckTarget 吸渣器吸口（不给就飞向玩家胸口）。
    */
@@ -467,18 +537,25 @@ export class DebrisSystem {
       p.age += dt
       let removed = false
       if (p.state === 3) {
-        const dx = tx - p.x, dy = ty - p.y, dz = tz - p.z
+        // 原版 2bf27d7：球形吸附（黑洞 / 龙卷风）的目标是漩涡中心、0.65 米算到，不算吸渣数；爬塔里到了直接折现
+        const isSphere = p.pullMode === 'sphere'
+        const goalX = isSphere ? p.ptx! : tx
+        const goalY = isSphere ? p.pty! : ty
+        const goalZ = isSphere ? p.ptz! : tz
+        const arriveD = isSphere ? 0.65 : collectD
+        const dx = goalX - p.x, dy = goalY - p.y, dz = goalZ - p.z
         const d = Math.sqrt(dx * dx + dy * dy + dz * dz)
-        if (d < collectD) {
-          this.suckCount = Math.max(this.suckCount - 1, 0)
+        if (d < arriveD) {
+          if (!isSphere) this.suckCount = Math.max(this.suckCount - 1, 0)
           p.pullSpeed = null
-          onCollect(p.value, p.mat, p.cells)
-          this.freePieces.push(p)
+          if (isSphere && this.onTowerSpawn) this.onTowerSpawn(goalX, goalY, goalZ, p.value, p.mat, p.cells)
+          else onCollect(p.value, p.mat, p.cells)
+          this.release(p, this.freePieces)
           P[i] = P[P.length - 1]
           P.pop()
           removed = true
         } else {
-          // 朝吸口 / 玩家加速，同时把切向速度慢慢收掉，避免绕圈
+          // 朝吸口 / 玩家（球形吸附：漩涡中心）加速，同时把切向速度慢慢收掉，避免绕圈
           p.life += dt
           const maxSp = p.pullSpeed || 16.0
           const k = Math.min(dt * (maxSp > 20 ? 8.5 : 5.0), 0.72)
@@ -526,8 +603,27 @@ export class DebrisSystem {
     while (i < CH.length) {
       const p = CH[i]
       p.age += dt
-      if (p.age >= p.life) {
-        this.freeChips.push(p)
+      if (p.pullMode === 'sphere' && p.ptx != null) {
+        // 原版 2bf27d7：球形吸附的碎屑直奔漩涡中心（0.55 米内或到寿命就消失），缩放不再变
+        const dx = p.ptx - p.x, dy = p.pty! - p.y, dz = p.ptz! - p.z
+        const d = Math.sqrt(dx * dx + dy * dy + dz * dz)
+        if (d < 0.55 || p.age >= p.life) {
+          this.release(p, this.freeChips)
+          CH.splice(i, 1)
+        } else {
+          p.life = Math.max(p.life, p.age + 0.4)
+          const maxSp = p.pullSpeed || 24.0
+          const k = Math.min(dt * 8.0, 0.72)
+          p.vx = p.vx * (1 - k) + (dx / d) * maxSp * k
+          p.vy = p.vy * (1 - k) + (dy / d) * maxSp * k
+          p.vz = p.vz * (1 - k) + (dz / d) * maxSp * k
+          p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt
+          p.angle += p.spin * dt
+          this.place(p)
+          i++
+        }
+      } else if (p.age >= p.life) {
+        this.release(p, this.freeChips)
         CH.splice(i, 1)
       } else {
         this.integrateBallistic(p, dt, false)
@@ -547,7 +643,7 @@ export class DebrisSystem {
       const p = D[i]
       p.age += dt
       if (p.age >= p.life) {
-        this.freeDust.push(p)
+        this.release(p, this.freeDust)
         D.splice(i, 1)
       } else {
         const f = p.age / p.life
@@ -581,7 +677,7 @@ export class DebrisSystem {
         const dx = tx - p.x, dy = ty + 0.4 - p.y, dz = tz - p.z
         const d = Math.sqrt(dx * dx + dy * dy + dz * dz)
         if (d < 0.5) {
-          this.freeCoins.push(p)
+          this.release(p, this.freeCoins)
           CO.splice(i, 1)
         } else {
           const sp = 9 + p.age * 12
@@ -609,7 +705,7 @@ export class DebrisSystem {
       if (f >= 1.0) {
         const cb = p.onArrive
         p.onArrive = null
-        this.freeChips.push(p)
+        this.release(p, this.freeChips)
         F.splice(i, 1)
         if (cb) cb()
       } else {
@@ -620,13 +716,13 @@ export class DebrisSystem {
 
   /** 换场地：清掉所有碎渣、碎屑、烟尘、金币、倒料飞块（已经倒出去的料照样回调进粉碎机）≈ Debris.ClearAll */
   clearAll(): void {
-    for (const p of this.pieces) this.freePieces.push(p)
+    for (const p of this.pieces) this.release(p, this.freePieces)
     this.pieces = []
-    for (const p of this.chips) this.freeChips.push(p)
+    for (const p of this.chips) this.release(p, this.freeChips)
     this.chips = []
-    for (const p of this.dust) this.freeDust.push(p)
+    for (const p of this.dust) this.release(p, this.freeDust)
     this.dust = []
-    for (const p of this.coins) this.freeCoins.push(p)
+    for (const p of this.coins) this.release(p, this.freeCoins)
     this.coins = []
     // 同原版：回调里新倒出的料也在这一轮里处理掉（原版 ipairs 会走到新追加的）
     const fl = this.flyers
@@ -634,7 +730,7 @@ export class DebrisSystem {
       const p = fl[i]
       const cb = p.onArrive
       p.onArrive = null
-      this.freeChips.push(p)
+      this.release(p, this.freeChips)
       if (cb) cb()
     }
     this.flyers = []

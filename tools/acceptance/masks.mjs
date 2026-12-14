@@ -4,7 +4,8 @@
 //   拿它当基准会把正常的蒙层算成「变亮」。
 //   爬塔（原版 2bf27d7）：首页「无限爬塔」、爬塔 HUD（含右上「超武」方块）、整备（武器 / 技能）、超武（超级武器 / 巨锤进阶）、
 //   通关 / 失败 / 巨锤引导 / 三选一卡、搬运中遮罩也一起查；爬塔 M3 加整图层（第 41 / 45 层）的通关卡、三选一卡和右上「直达下一栋」；
-//   爬塔 M5 加第 90 层 Boss 卡、第 120 层通关卡（「已开启无限加固！」）、无限圈第 130 层 Boss 卡和第 121 层 HUD。
+//   爬塔 M5 加第 90 层 Boss 卡、第 120 层通关卡（「已开启无限加固！」）、无限圈第 130 层 Boss 卡和第 121 层 HUD；
+//   爬塔 M4b 加超武面板拉到底（M4b 四把）和手上核爆弹放完大招的 HUD。
 //   同时把最上层弹窗里所有可点的控件（.ia）量一遍：整个在屏幕里、不进 233 安全区（横屏左右 47、底 21）；
 //   出了屏幕但在可滚动的列表里的算「能滚到」，不算裁切。首页 / 局内 HUD 的按钮也查安全区。
 //   node tools/browser/run.mjs tools/acceptance/masks.mjs --gpu --size 844x390@2 --out .cache/acceptance/masks-844x390
@@ -365,6 +366,20 @@ export default async function (t) {
   await t.wait(1200)
   await shot('tower-loop')
   await checkScreen('爬塔无限层 HUD（第 121 层）')
+
+  // 爬塔 M4b：超武面板拉到底（黑洞 / 空袭 / 龙卷风 / 核爆四行「视频解锁」）、手上双模超武放大招时的 HUD（技能键 + 冷却、出手键「投雷」）
+  await check('towerSuperM4b', async () => {
+    await t.ev(() => { const c = globalThis.__chailou; c.towerSave.data.best = 120; c.tower.openPrep(); c.game.tower.openSuper(true) })
+    await t.wait(400)
+    await t.ev(() => { const el = document.getElementById('tower_super_view'); if (el) el.scrollTop = el.scrollHeight })
+  }, async () => { await t.cb('onTowerSuperAction', 'back'); await t.cb('onTowerPrepAction', 'close') })
+  await t.ev(() => { const c = globalThis.__chailou; c.towerOwn('nuke'); c.tower.equipWeapon('nuke') })
+  await until(t, () => { const vm = globalThis.__chailou.game.viewModels.get('nuke'); return vm && !vm.fallback }, 15000).catch(() => {})
+  await faceMain(t)
+  await t.ev(() => { const c = globalThis.__chailou; c.game.skillCds.clear(); c.skill() })
+  await t.wait(1500)
+  await shot('tower-m4b-hud')
+  await checkScreen('爬塔 HUD（手上核爆弹放完大招：技能键冷却、出手键「投雷」）')
 
   await writeFile(join(t.outDir, `${tag}-report.json`), JSON.stringify(report, null, 2))
   console.log(`== ${tag}：${report.popups.length} 个弹窗，${bad ? bad + ' 处有问题' : '全部铺满、按钮完整'}`)
