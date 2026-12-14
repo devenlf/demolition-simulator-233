@@ -10,6 +10,7 @@
 //   <名>_raw_noadd.png    同上但藏掉叠加（相减去掉界面）
 //   <名>_old.png          同一帧换回改前的叠加近似（新构建才有：BLEND.addPow 0.65、addDim 0）
 //   <名>_refl.png         巨锤镜头：受光材质输出世界反射方向（新构建、高 / 中画质；tools/lookcal/envfit.mjs 用）
+//   <名>_g0.png / <名>_g0_noadd.png  同一帧停掉发光件光晕（port/glowbloom 起的构建才有）
 // 巨锤自发光：待机呼吸 1.1 + 0.25·sin(6t)，等到 pulse ≈ 1.10 那一帧冻结（手机截图的相位不知道）；glow42 = 强制 ×4.2（蓄满）的待机姿态。
 // 蓄满砸中的手机参照（手机截图里冲击环被烟尘盖住了）用录像帧：
 //   ffmpeg -ss 2.2 -t 0.5 -i 资料/手机实录-原版/adb/08_tower_第1层_巨锤蓄力两锤.mp4 -vf fps=30 帧_%03d.png，取第 3 帧（2.27 秒）
@@ -58,6 +59,18 @@ export default async function (t) {
       await t.shot(name + '_old')
       await t.ev(() => globalThis.__chailou.world.fxDebug('off'))
       await t.wait(300)
+    }
+    // port/glowbloom：同一帧停掉发光件光晕再截正常 / 藏叠加两张（<名>_g0 / <名>_g0_noadd；raw 两张本来就不带光晕），看光晕对叠加对色有没有影响
+    if (await t.ev(() => typeof globalThis.__chailou.world.glowStats === 'function')) {
+      await t.ev(() => { globalThis.__chailou.world.post.pass.suspended = true })
+      await t.wait(300)
+      await t.shot(name + '_g0')
+      await t.ev(() => { for (const n of globalThis.__chailou.world.fx.node.children) if (n.name.includes('_add')) n.active = false })
+      await t.wait(250)
+      await t.shot(name + '_g0_noadd')
+      await t.ev(() => { for (const n of globalThis.__chailou.world.fx.node.children) if (n.name.includes('_add')) n.active = true })
+      await t.ev(() => { globalThis.__chailou.world.post.pass.suspended = false })
+      await t.wait(250)
     }
   }
   /** 冻结着的这一帧再截一张反射方向（新构建、高 / 中画质；tools/lookcal/envfit.mjs 按原版环境图推算金属面颜色用） */
@@ -124,18 +137,21 @@ export default async function (t) {
     await shotRefl('08_tower_9')
     await freeze(false)
   }
-  // 蓄满的 glow ×4.2 放到待机姿态上看（蓄力时锤头在画面外）：泛光关 → 发光菱形不往外扩
+  // 蓄满的 glow ×4.2 放到待机姿态上看（蓄力时锤头在画面外）。port/glowbloom 起高 / 中画质带发光件光晕：glow42 是正常画面，
+  // glow42_noglow 同一帧停掉光晕（旧构建没有光晕，只截 glow42）
   if (want('glow')) {
     await place(T9.x, T9.z, T9.yaw, T9.pitch)
     await t.ev(() => { const g = globalThis.__chailou.game; g.tools.glowPulse = () => 4.2 })
     await t.wait(800)
     await freeze(true)
-    await shot('glow42', '（glow ×4.2，泛光关）')
-    await t.ev(() => { const w = globalThis.__chailou.world; w.post.configure(true, 0) })
-    await t.wait(600)
-    await shot('glow42_bloom', '（glow ×4.2，手动开泛光）')
-    await t.ev(() => { const w = globalThis.__chailou.world; w.post.configure(false, 0) })
-    await t.wait(400)
+    await shot('glow42', '（glow ×4.2）')
+    if (await t.ev(() => typeof globalThis.__chailou.world.glowStats === 'function')) {
+      await t.ev(() => { globalThis.__chailou.world.post.pass.suspended = true })
+      await t.wait(400)
+      await shot('glow42_noglow', '（glow ×4.2，停掉光晕）')
+      await t.ev(() => { globalThis.__chailou.world.post.pass.suspended = false })
+      await t.wait(300)
+    }
     await freeze(false)
     await t.ev(() => { const g = globalThis.__chailou.game; delete g.tools.glowPulse })
   }
@@ -144,7 +160,7 @@ export default async function (t) {
   const face = (dist = 1.4, pitch = 4, yawOff = 0) => t.ev((dist, pitch, yawOff) => {
     const g = globalThis.__chailou.game, m = g.site.main
     if (!m) return 'no main'
-    g.placeTowerFloorStart(m)
+    g.placeTowerFloorStart(null, null, m)
     const [x0, , z0, x1, , z1] = m.bounds()
     const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2
     const px = g.player.x, pz = g.player.z

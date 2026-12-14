@@ -3,7 +3,7 @@
 // 233 激励视频 SDK 的 CDN 请求在网络层换成本地 Mock（只在本工具里，不进包）；其他外网请求一律拦下并记录（D5：0 个 TapTap 请求）。
 // 百度统计：页面加载前塞一个记录用的 window._hmt 队列（不发真实请求），场景里用 t.hmt() 读出所有上报命令（D4：查隐私字段）。
 //
-//   node tools/browser/run.mjs <场景.mjs> [--size 844x390@3] [--ad complete|cancel|skip|fail|none|slow|late] [--gpu] [--headful]
+//   node tools/browser/run.mjs <场景.mjs> [--size 844x390@3] [--ad complete|cancel|skip|fail|none|slow|late] [--gpu] [--webgl1] [--headful]
 //        [--port 18520] [--dir build/web-mobile] [--out .cache/browser/<场景名>] [--pc]
 //
 // 场景模块：export default async function (t) { … }。t 提供：
@@ -90,8 +90,9 @@ await new Promise(r => server.listen(port, '127.0.0.1', r))
 
 await mkdir(outDir, { recursive: true })
 const profile = join(outDir, 'profile-' + process.pid)
-// --gpu：本机 GPU（ANGLE Metal）量帧率；默认 SwiftShader 软件渲染，只看对错
+// --gpu：本机 GPU（ANGLE Metal）量帧率；默认 SwiftShader 软件渲染，只看对错。--webgl1：关掉 WebGL2（Cocos 退回 WebGL1，查 WebGL1 能不能跑）
 const gl = flag('gpu') ? ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']
+if (flag('webgl1')) gl.push('--disable-webgl2')
 const browser = await puppeteer.launch({
   executablePath: CHROME,
   headless: flag('headful') ? false : 'new',

@@ -172,7 +172,7 @@ export default async function (t) {
     await t.wait(1500)
     await t.ev(() => {
       const g = globalThis.__chailou.game, m = g.site.main
-      g.placeTowerFloorStart(m)
+      g.placeTowerFloorStart(null, null, m)
       const [x0, , z0, x1, , z1] = m.bounds(); const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, px = g.player.x, pz = g.player.z
       g.player.yaw = Math.atan2(cx - px, cz - pz) * 180 / Math.PI; g.player.pitch = 6
       const r = g.aimRay(60); const yr = g.player.yaw * Math.PI / 180, mv = Math.max(0, r.t * Math.cos(6 * Math.PI / 180) - 1.6)
