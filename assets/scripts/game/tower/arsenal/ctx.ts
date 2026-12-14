@@ -1,4 +1,4 @@
-// 超级武器的 ctx 对象 ≈ 原版 2bf27d7 main.lua ars_.ensureCtx（第 2042–2527 行）：建一次、每次出手 / 更新就地改字段（makeCtx 在主循环 main/arsenal-glue.ts）。
+// 超级武器的 ctx 对象 ≈ 原版 2bf27d7 main.lua ars_.ensureCtx（第 2042–2527 行；1c2e7b6 加了 HpScale，第 2117–2171 行）：建一次、每次出手 / 更新就地改字段（makeCtx 在主循环 main/arsenal-glue.ts）。
 // 墙体接口走 ./damage.ts（Damage / DamageBox / Raycast / RaycastAll / FindSolidCells）+ ./settle.ts（Settle / SettleAll），
 // 预算 / 配额走 ../arsenal-frame.ts（BeginQuota），场景反馈（特效 / 音效 / 震屏 / 顿帧 / 提示 / 飘字 / 吸碎渣）由 CtxEnv 注入。
 // 纯逻辑，不 import 'cc'。和原版的差别：Lua 多返回值换成——Damage / DamageBox 返回打碎格数、第二个返回值放 ctx.lastDamageInfo；Settle 返回 [掉了几格, 合计]。
@@ -18,6 +18,8 @@ export interface CtxEnv {
   rollCrit(): [number, boolean]
   /** ≈ Site.main */
   mainWall(): Wall | null
+  /** ≈ ctx.HpScale（1c2e7b6 main.lua ensureCtx：Site.main / District 本层主楼的 hpMul × towerHpMul，爬塔兜底 Tower.HpMul；没有就 1） */
+  hpScale?(): number
   fx: ArsenalFx
   sfx(name: string, opts?: any): void
   shake(intensity: number): void
@@ -60,6 +62,7 @@ export function createArsenalCtx(env: CtxEnv): ArsenalCtx {
     RollCrit: () => (env.state.towerOn ? env.rollCrit() : [1.0, false]),
     Walls: () => env.damage.walls(),
     MainWall: () => env.mainWall(),
+    HpScale: () => (env.hpScale ? env.hpScale() : 1.0),
     IsBoss: () => env.isBoss(),
     BeginQuota: (totalCap: number, modIdOverride?: string | null) => ArsenalFrame.beginQuota(totalCap, modIdOverride),
     Settle: (wallOrList, maxCellsOrOpts) => ArsenalSettle.settle(env.damage.walls(), wallOrList, maxCellsOrOpts),

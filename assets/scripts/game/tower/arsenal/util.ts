@@ -33,6 +33,39 @@ export function perpAxes(dir: V3): [V3, V3] {
   return [right, up]
 }
 
+/**
+ * 命中处 / 作用区域里非保留实体楼的最大格子尺寸（≈ 原版 1c2e7b6 TowerArsenal.TargetCellInfo，e8fc2ac；_shared.lua 的 Shared.TargetCellInfo 先走它）：
+ * [cell, cs = max(1, cell / 0.25), 那栋墙]。0.25 米的楼严格返回 [0.25, 1]；命中的是保留楼时只记墙、格径仍按 0.25。
+ * 再看 ctx.Walls() 里还有实心格、包围盒和 pos 外扩 searchR（≥0.5，默认 1.5）相交、格子更大的楼（后面的覆盖前面的）。
+ */
+export function targetCellInfo(ctx: { Walls?: () => readonly Wall[] } | null | undefined, hit: { wall?: Wall | null } | null | undefined,
+  pos: V3 | null | undefined, searchR?: number | null): [number, number, Wall | null] {
+  let bestCell = 0.25
+  let bestWall: Wall | null = null
+  const hw = hit ? hit.wall : null
+  if (hw && !hw.protected && hw.cell && hw.cell > bestCell) {
+    bestCell = hw.cell
+    bestWall = hw
+  } else if (hw && hw.cell && bestCell <= 0.25) {
+    bestWall = hw
+  }
+  const walls = ctx && ctx.Walls ? ctx.Walls() : null
+  if (walls && pos) {
+    const r = Math.max(0.5, searchR ?? 1.5)
+    const px = pos.x, py = pos.y, pz = pos.z
+    for (const w of walls) {
+      if (w && !w.protected && (w.solid || 0) > 0 && w.cell && w.cell > bestCell) {
+        const [wx0, wy0, wz0, wx1, wy1, wz1] = w.bounds()
+        if (px + r >= wx0 && px - r <= wx1 && py + r >= wy0 && py - r <= wy1 && pz + r >= wz0 && pz - r <= wz1) {
+          bestCell = w.cell
+          bestWall = w
+        }
+      }
+    }
+  }
+  return [bestCell, Math.max(1.0, bestCell / 0.25), bestWall]
+}
+
 /** 本次攻击的暴击系数（≈ TowerArsenal.CritFactor）：[倍率, 是否暴击] */
 export function critFactor(ctx: any): [number, boolean] {
   const b = ctx && ctx.boost
@@ -88,6 +121,8 @@ export interface ArsenalCtx {
   RollCrit(): [number, boolean]
   Walls(): readonly Wall[]
   MainWall(): Wall | null
+  /** 当前目标楼的综合耐久缩放 hpMul × towerHpMul（≈ 1c2e7b6 ctx.HpScale，7956a10；flail / quake_piler 截断上限用） */
+  HpScale(): number
   IsBoss(): boolean
   BeginQuota(totalCap: number, modIdOverride?: string | null): ArsenalQuota
   /** ≈ ctx.Settle → [这次掉了几格, 掉了的 + 还排着的] */

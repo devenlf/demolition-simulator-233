@@ -9,6 +9,7 @@
 //   · PerpAxes 用纯 {x,y,z}（原版 Vector3）。BuildMeshView（模型 + 调色板 + glow 材质）在 game/tower/arsenal/view.ts。
 import { TOWER_ARSENAL } from '../data/tower-arsenal'
 import { ARSENAL_IMPLS } from './arsenal/index'
+import { targetCellInfo } from './arsenal/util'
 
 export type Rgb = [number, number, number]
 export interface Vec3 { x: number; y: number; z: number }
@@ -369,6 +370,9 @@ export const TowerArsenal = {
     }
     return [1.0, false]
   },
+
+  /** 命中 / 作用区域里非保留实体楼的最大格子尺寸 → [cell, cs, 墙]（≈ 1c2e7b6 TargetCellInfo；实现在 arsenal/util.ts，武器模块直接用那份） */
+  targetCellInfo,
 
   /** 测试用：清空注册表回到未加载状态 */
   _resetForTest(): void {
