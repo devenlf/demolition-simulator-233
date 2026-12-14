@@ -1,6 +1,8 @@
 // ≈ 原版 scripts/Data/TowerTune.lua 的公式部分：楼层表查询、耐久 H(N)（区段前 2 层线性爬升 + 精英 ×1.18 / Boss ×1.35 / 黄金屋 ×0.25 +
 // 无限圈 ×2.5^圈数）、结构疲软、预期拆速、收入 / 通关奖 / 限时（拆平 FULL_CLEAR = 0.96 → ClearWorkMul 放宽）、买价 / 升级价、
 // 武器档位与 Lv 加成、单武器调参（含破城巨锤 1/2/3 段）、随机词缀（按层号确定性抽取）。
+// 原版 1c2e7b6（M5tune）：预期拆速分段系数（EXP_RATE_SEG_SCALE / MID / HIGH / LATE）、限时乘慢楼型倍率（ARCH_TIME_MUL）和超大地块倍率（BIG_SITE_*）、
+// 升级价锚点层（costAnchorFloor）、「钢筋加固」与「限时抢工」同层互斥（e2deba7）、TuneHash 加 tl 段。
 // 数值一律来自 game/data/tower-tune.ts / tower-floors.ts（tools/export-tower.lua 从原版导出）；这里只有函数。纯逻辑，不 import 'cc'。
 //
 // 0 基 / 1 基：楼层号 n 两边都是 1 基（第 1 层 = 1）；TOWER_FLOORS 是 0 基数组（第 n 层 = TOWER_FLOORS[n - 1]）。
@@ -45,6 +47,8 @@ export interface WeaponMetaDef {
   short?: string
   shortName?: string
   unlockFloor: number
+  /** 升级价按哪一层的收入算（原版 1c2e7b6；缺省 = 解锁层，至少第 1 层） */
+  costAnchorFloor?: number
   baseRate?: number
   kind: string
   desc?: string
@@ -171,6 +175,12 @@ export const TowerTune = {
     const rbKeys = Object.keys(T.REGION_BUMP).map(Number).sort((a, b) => a - b)
     const rbParts = rbKeys.map(s => `${s}=${fmt4(T.REGION_BUMP[s])}`)
     parts.push(`hg:${fmt4(T.HARD_GROWTH)};rr:${floorFn(T.REGION_RAMP)};inf:${fmt4(T.INF_CYCLE_MUL)};rb:${rbParts.join(',')}`)
+    // 原版 1c2e7b6：限时相关（Boss 倍率、超大地块、分段拆速、慢楼型）
+    const seg = T.EXP_RATE_SEG_SCALE || {}
+    const segParts = Object.keys(seg).map(Number).sort((a, b) => a - b).map(k => `${k}=${fmt4(seg[k])}`)
+    const arch = T.ARCH_TIME_MUL || {}
+    const archParts = Object.keys(arch).sort().map(k => `${k}=${fmt4(arch[k])}`)
+    parts.push(`tl:bm=${fmt4(T.TIME_BOSS_MUL ?? 1.25)};bc=${floorFn(T.BIG_SITE_CELLS ?? 0)};bmul=${fmt4(T.BIG_SITE_TIME_MUL ?? 1.0)};seg=${segParts.join(',')};arch=${archParts.join(',')}`)
     const canon = parts.join('|')
     let h1 = 5381, h2 = 0
     const bytes = new TextEncoder().encode(canon)
@@ -390,7 +400,7 @@ export const TowerTune = {
     return max(1.0 - (T.WEAKEN_MAX_CUT ?? 0.50), 1.0 - cut)
   },
 
-  /** 预期拆速（格/秒；滞后 TIER_LAG 层的上一段超级武器；F1–4 / F5–10 宽松起手） */
+  /** 预期拆速（格/秒；滞后 TIER_LAG 层的上一段超级武器；F1–4 / F5–10 宽松起手；1c2e7b6 起 F11+ 按 10 层一段乘分段系数） */
   expectedRate(n: number): number {
     const ne = loopFloor(n)
     const tier = min(120, 10 * floorFn(max(0, ne - 1) / 10)) - T.TIER_LAG
@@ -402,7 +412,13 @@ export const TowerTune = {
       base = T.EXP_RATE_F10
     } else {
       base = 0.0
-      scale = T.EXP_RATE_LATE_SCALE
+      // 原版 1c2e7b6：段号 floor((ne - 1) / 10) 有单独系数就用，否则 ≤30 层 MID、≤90 层 HIGH、之后 LATE
+      const seg = floorFn((ne - 1) / 10)
+      const segOv = T.EXP_RATE_SEG_SCALE ? T.EXP_RATE_SEG_SCALE[seg] : undefined
+      if (segOv) scale = segOv
+      else if (ne <= 30) scale = T.EXP_RATE_MID_SCALE
+      else if (ne <= 90) scale = T.EXP_RATE_HIGH_SCALE
+      else scale = T.EXP_RATE_LATE_SCALE
       const capTier = max(0, tier)
       for (const w of TowerTune.allSuperMetas()) {
         const r = w.baseRate ?? (110.0 + (w.unlockFloor ?? 30) * 3.0)
@@ -435,7 +451,7 @@ export const TowerTune = {
     return max(1, floorFn(raw + 0.5))
   },
 
-  /** 每层限时（秒；黄金屋固定 45 + 加时；极脆层不取整，同原版） */
+  /** 每层限时（秒；黄金屋固定 45 + 加时；极脆层不取整，同原版；1c2e7b6 起普通 / 精英 / Boss 层再乘慢楼型倍率和超大地块倍率，仍受 TIME_FINAL_MAX 封顶） */
   timeLimit(n: number, timeLv?: number | null): number {
     const ne = loopFloor(n)
     const add = 4.0 * (timeLv ?? 0)
@@ -451,7 +467,13 @@ export const TowerTune = {
     const floorMin = ne <= 5 ? T.TIME_MIN_EARLY : T.TIME_MIN_LATE
     t = max(floorMin, min(T.TIME_MAX_NORM, t))
     if (k === 'boss') t = min(T.TIME_MAX_BOSS, t * T.TIME_BOSS_MUL)
-    return floorFn(min(cap, t * TowerTune.clearWorkMul(n)) + add + 0.5)
+    // 原版 1c2e7b6：慢楼型倍率（按 src_kind 或 src 精确覆盖）× 超大复合地块（主格 ≥ BIG_SITE_CELLS）倍率
+    const m = TowerTune.floorMeta(ne)
+    let archMul = 1.0
+    if (m && m.src && T.ARCH_TIME_MUL) archMul = T.ARCH_TIME_MUL[m.src + '_' + k] ?? T.ARCH_TIME_MUL[m.src] ?? 1.0
+    const mc = m ? max(2000, m.mainCells ?? m.cells ?? 20000) : 20000
+    if (T.BIG_SITE_CELLS && mc >= T.BIG_SITE_CELLS) archMul = archMul * (T.BIG_SITE_TIME_MUL ?? 1.0)
+    return floorFn(min(cap, t * TowerTune.clearWorkMul(n) * archMul) + add + 0.5)
   },
 
   /** 金币工具买价 */
@@ -465,7 +487,8 @@ export const TowerTune = {
   weaponUpCost(id: string, lv: number): number | null {
     const w = TowerTune.weaponMeta(id)
     if (!w || lv < 1 || lv >= T.WEAPON_LV_MAX) return null
-    const base = max(60.0, TowerTune.floorIncome(max(1, w.unlockFloor)) * T.UP_BASE)
+    const costFloor = w.costAnchorFloor ?? max(1, w.unlockFloor)   // 原版 1c2e7b6：破城巨锤按第 5 层算
+    const base = max(60.0, TowerTune.floorIncome(costFloor) * T.UP_BASE)
     return max(1, floorFn(base * (T.WEAPON_LV_GROWTH ** (lv - 1)) + 0.5))
   },
 
@@ -507,7 +530,8 @@ export const TowerTune = {
 
   /**
    * 按层号确定性抽词缀（≈ FloorAffixes）：坏:好 = 3:1；topple / blast 禁抽「承重加厚」，topple / sequence / blast 禁抽「防爆墙」；
-   * 楼层规则里含「倒塌 / 爆破」同样两个都禁，含「分段 / 顺序」禁防爆墙；不重复。
+   * 楼层规则里含「倒塌 / 爆破」同样两个都禁，含「分段 / 顺序」禁防爆墙；不重复；
+   * 原版 1c2e7b6（e2deba7）：同层「钢筋加固」与「限时抢工」互斥（从坏池抽中其一就把另一条从坏池剔掉，后面照原规则补抽）。
    */
   floorAffixes(n: number, special?: string | null): TowerAffixDef[] {
     const m = TowerTune.floorMeta(n)
@@ -542,7 +566,16 @@ export const TowerTune = {
       else pool = goodPool
       // 原版 idx = min(#pool, max(1, floor(rng() * #pool) + 1))（1 基）→ 0 基减 1
       const idx = min(pool.length, max(1, floorFn(rng() * pool.length) + 1)) - 1
-      picked.push(pool.splice(idx, 1)[0])
+      const chosen = pool.splice(idx, 1)[0]
+      picked.push(chosen)
+      if (pool === badPool) {
+        const conflictId = chosen.id === 'reinforced' ? 'rush_time' : (chosen.id === 'rush_time' ? 'reinforced' : null)
+        if (conflictId) {
+          for (let bi = badPool.length - 1; bi >= 0; bi--) {
+            if (badPool[bi].id === conflictId) { badPool.splice(bi, 1); break }
+          }
+        }
+      }
     }
     return picked
   },

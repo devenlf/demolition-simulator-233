@@ -1,10 +1,11 @@
-// #7 黑洞坍缩器 black_hole（70 层 Boss 解锁）≈ 原版 2bf27d7 scripts/Game/Arsenal/black_hole.lua（744 行，行号指它）：紫黑 + 品红。
+// #7 黑洞坍缩器 black_hole（70 层 Boss 解锁）≈ 原版 1c2e7b6 scripts/Game/Arsenal/black_hole.lua（794 行，行号指 2bf27d7 版 744 行；ea83b40 的改动另注）：紫黑 + 品红。
 // 双模：出手键中程引力脉冲弹（冷却 0.6 秒，34 米 / 秒直飞，命中半径 1.8 爆开 + 吸附 r + 2.5 米碎渣）；
 // 通用技能键投小黑洞（冷却 6 秒，Lv20 4 秒；种子 32 米 / 秒、最远 18 米）：停在命中面前 0.65 米、存在 3 秒——
 // 每 0.06 秒按 18 个黄金角球面方向轮流剥蚀一个 1.45 米小球（伤害 = 大招 60 × 0.3），每 0.15 秒把吸附半径（5.5 米，Lv10 8 米）里的碎渣吸向涡心，
 // 最后 0.22 秒按 u² 压缩（暗核 / 能量球 / 吸积环收缩、压缩环由 3.8 收到 0.3），第 3 秒内爆（半径 4.5，Lv10 5.5；伤害 180 + 吸收格数 × 0.6（≤ 240）），
 // 再吸一次碎渣、塌方分帧收尾。场上最多 1 个（Lv30 2 个，多了先内爆最老的）。Boss 层大招开 60% 配额，种子落地转交给黑洞。
 // 视觉：暗核 + 能量球 + 2 个吸积环（压缩时 980° / 860° 每秒）+ 14 个绕行碎块 + 压缩环，内爆双层立体冲击环（./fx-scene.ts，主循环并进 TowerFx 一起画）。
+// 1c2e7b6（ea83b40）：脉冲弹 / 吸附 / 剥蚀 / 内爆半径按目标楼格径放宽（Shared.gridRadius；剥蚀小球 ≤4.6 米、每拍最多 600 格），0.25 米楼不变。
 // 碎渣吸附走 ctx.PullDebris（game/debris.ts pullSphere，爬塔里碎块到涡心直接折现）。
 import type { ArsenalWeapon } from '../tower-arsenal'
 import type { Wall } from '../../wall'
@@ -45,6 +46,7 @@ interface Orb { node: FxNode; phase: number; tilt: number; speed: number }
 interface Hole {
   pos: V3; t: number; duration: number; shrinkWindow: number; shrinkStarted: boolean; erodeAcc: number; settleAcc: number; sampleIdx: number
   absorbedCells: number; attractR: number; erodeR: number; dmgMul: number; radiusMul: number; power: number; level: number
+  targetCell: number; cs: number; hitRef: { wall: Wall } | null
   quota: ArsenalQuota | null; ctx: ArsenalCtx | null
   node: FxNode | null; core: FxNode | null; halo: FxNode | null; ring1: FxNode | null; ring2: FxNode | null; shrinkRing: FxNode | null; orbs: Orb[]
   hitWalls?: Wall[]; hitWallSeen?: Set<Wall>
@@ -54,7 +56,7 @@ interface Burst { node: FxNode; orb: FxNode; ring: FxNode; ringTilt: FxNode | nu
 function newStats() {
   return {
     fires: 0, skills: 0, erodeSteps: 0, compressCount: 0, implodes: 0, absorbedCells: 0, debrisPulled: 0, activeSphereDebris: 0,
-    maxActiveHoles: 0, maxStepMs: 0.0, lastDmgMul: 0.0, lastRange: 0.0, lastIsCrit: false,
+    maxActiveHoles: 0, maxStepMs: 0.0, lastDmgMul: 0.0, lastRange: 0.0, lastIsCrit: false, lastTargetCell: 0.25, lastEffRadius: 0.0,
   }
 }
 
@@ -99,10 +101,15 @@ export function installBlackHole(W: ArsenalWeapon): void {
   function implodeHole(ctx: any, bh: Hole): number {
     stats.implodes++
     const activeCtx = bh.ctx ?? ctx
-    const implodeR = (bh.level >= 10 ? 5.5 : T().implodeRadius) * bh.radiusMul
+    const baseImplodeR = (bh.level >= 10 ? 5.5 : T().implodeRadius) * bh.radiusMul
+    const [implodeR, targetCell] = Shared.gridRadius(activeCtx, baseImplodeR, bh.hitRef, bh.pos, {
+      searchR: max(2.5, baseImplodeR + 2.0), minCells: 2.4, maxScale: 2.0, rate: 0.35,
+    })
+    stats.lastTargetCell = max(stats.lastTargetCell ?? 0.25, targetCell ?? 0.25)
+    stats.lastEffRadius = implodeR
     const dmg = (T().implodeDamage + min(240.0, bh.absorbedCells * 0.6)) * bh.dmgMul
     const [killed] = Shared.damage(activeCtx, bh.pos.x, bh.pos.y, bh.pos.z, implodeR, dmg, bh.power, {
-      kind: 'black_hole_implode', settle: false, deferSettle: true, quota: bh.quota,
+      kind: 'black_hole_implode', settle: false, deferSettle: true, quota: bh.quota, gridScaled: true, hit: bh.hitRef,
     })
     bh.absorbedCells += killed
     stats.absorbedCells += killed
@@ -127,16 +134,22 @@ export function installBlackHole(W: ArsenalWeapon): void {
   }
 
   // 第 233–340 行
-  function spawnBlackHole(ctx: any, pos: V3, rc: M4bRc, quota: ArsenalQuota | null | undefined, seedToken: any) {
+  function spawnBlackHole(ctx: any, pos: V3, rc: M4bRc, quota: ArsenalQuota | null | undefined, seedToken: any, hitRef: { wall: Wall } | null) {
     const maxActive = rc.level >= 30 ? 2 : 1
     while (holes.length >= maxActive) {
       const old = holes.shift()!
       implodeHole(ctx, old)
     }
-    const attractR = (rc.level >= 10 ? 8.0 : T().ultRadius) * rc.radiusMul
+    const baseAttractR = (rc.level >= 10 ? 8.0 : T().ultRadius) * rc.radiusMul
+    const [attractR, targetCell, cs] = Shared.gridRadius(ctx, baseAttractR, hitRef, pos, {
+      searchR: max(6.0, baseAttractR + 2.0), minCells: 3.0, maxScale: 1.75, rate: 0.25,
+    })
+    stats.lastTargetCell = targetCell
+    stats.lastEffRadius = attractR
     const bh: Hole = {
       pos, t: 0.0, duration: T().duration, shrinkWindow: 0.22, shrinkStarted: false, erodeAcc: 0.0, settleAcc: 0.0, sampleIdx: 0,
-      absorbedCells: 0, attractR, erodeR: attractR * 0.82, dmgMul: rc.dmgMul, radiusMul: rc.radiusMul, power: rc.power, level: rc.level,
+      absorbedCells: 0, attractR, erodeR: attractR * 0.82, targetCell, cs, hitRef,
+      dmgMul: rc.dmgMul, radiusMul: rc.radiusMul, power: rc.power, level: rc.level,
       quota: quota ?? null, ctx, node: null, core: null, halo: null, ring1: null, ring2: null, shrinkRing: null, orbs: [],
     }
     if (quota) ArsenalShared.transferBossQuota(seedToken, bh, W.id)
@@ -244,8 +257,14 @@ export function installBlackHole(W: ArsenalWeapon): void {
     if (bh.erodeAcc < interval) return
     const steps = min(2, floor(bh.erodeAcc / interval))
     bh.erodeAcc -= steps * interval
-    // 贴近黑洞表面向外逐步剥蚀（每拍只扫 1.45 米小球）
-    const subR = min(2.2, 1.45 * bh.radiusMul)
+    // 贴近黑洞表面向外逐步剥蚀：0.25 米楼每拍只扫 1.45 米小球（≤2.2 米）；1c2e7b6 起格子 > 0.25 米按格径放宽到 ≥2 格（≤4.6 米、每拍最多 600 格）
+    const baseSubR = min(2.2, 1.45 * bh.radiusMul)
+    let subR = baseSubR
+    let erodeCellCap: number | undefined = undefined
+    if ((bh.cs ?? 1.0) > 1.01) {
+      subR = Shared.gridRadius(bh.ctx ?? ctx, baseSubR, bh.hitRef, bh.pos, { searchR: max(2.5, bh.attractR + 1.5), minCells: 2.0, maxScale: 2.4, rate: 0.45, maxR: 4.6 })[0]
+      erodeCellCap = 600
+    }
     const stepDmg = (T().ultDamage * bh.dmgMul) * 0.30
     bh.hitWalls = bh.hitWalls ?? []
     bh.hitWallSeen = bh.hitWallSeen ?? new Set()
@@ -259,7 +278,7 @@ export function installBlackHole(W: ArsenalWeapon): void {
       const sy = max(0.25, bh.pos.y + sdir.y * bh.erodeR * ringFrac)
       const sz = bh.pos.z + sdir.z * bh.erodeR * ringFrac
       const [killed] = Shared.damage(bh.ctx ?? ctx, sx, sy, sz, subR, stepDmg, bh.power, {
-        kind: 'black_hole_erode', settle: false, deferSettle: true, quota: bh.quota,
+        kind: 'black_hole_erode', settle: false, deferSettle: true, quota: bh.quota, gridScaled: true, hit: bh.hitRef, maxCells: erodeCellCap,
       })
       stats.erodeSteps++
       if (killed > 0) {
@@ -292,16 +311,20 @@ export function installBlackHole(W: ArsenalWeapon): void {
     while (i < bolts.length) {
       const b = bolts[i]
       const step = b.speed * dt
-      const [hitDist, hitPos] = Shared.raycast(b.ctx ?? ctx, b.pos, b.dir, step + 0.25)
+      const [hitDist, hitPos, , hitWall] = Shared.raycast(b.ctx ?? ctx, b.pos, b.dir, step + 0.25)
       let nextPos = hitPos ?? add(b.pos, mul(b.dir, step))
       const hitGround = nextPos.y <= 0.12
       if (hitGround && hitDist == null) nextPos = v(nextPos.x, 0.45, nextPos.z)
       b.traveled += hitDist ?? step
       if (hitDist != null || hitGround || b.traveled >= b.maxDist) {
+        const hitRef = hitWall ? { wall: hitWall } : null
         if (b.kind === 'pulse') {
-          const r = T().radius * b.rc.radiusMul
+          const baseR = T().radius * b.rc.radiusMul
+          const [r, targetCell] = Shared.gridRadius(b.ctx ?? ctx, baseR, hitRef, nextPos, { searchR: max(2.0, baseR + 1.5), minCells: 1.9, maxScale: 2.4, rate: 0.45 })
+          stats.lastTargetCell = targetCell
+          stats.lastEffRadius = r
           const d = T().damage * b.rc.dmgMul
-          const [killed] = Shared.damage(b.ctx ?? ctx, nextPos.x, nextPos.y, nextPos.z, r, d, b.rc.power, { kind: 'black_hole_fire', settle: false, deferSettle: true })
+          const [killed] = Shared.damage(b.ctx ?? ctx, nextPos.x, nextPos.y, nextPos.z, r, d, b.rc.power, { kind: 'black_hole_fire', settle: false, deferSettle: true, gridScaled: true, hit: hitRef })
           if (killed > 0) Shared.appendAffectedWalls(pulseSettleWalls, pulseSettleSeen, b.ctx ?? ctx, nextPos, r)
           stats.absorbedCells += killed
           Shared.spawnChips(nextPos.x, nextPos.y, nextPos.z, r, 6, 'concrete', true)
@@ -317,7 +340,7 @@ export function installBlackHole(W: ArsenalWeapon): void {
           // 黑洞停在碰撞表面前方一点，避免埋死在实心墙内部
           let deployPos = sub(nextPos, mul(b.dir, hitDist != null ? 0.65 : 0.0))
           deployPos = v(deployPos.x, max(0.85, deployPos.y), deployPos.z)
-          spawnBlackHole(b.ctx ?? ctx, deployPos, b.rc, b.quota, b)
+          spawnBlackHole(b.ctx ?? ctx, deployPos, b.rc, b.quota, b, hitRef)
           spawnBurst(b.ctx ?? ctx, deployPos, 1.6, false)
           Shared.playSfx(b.ctx ?? ctx, 'alert_chirp_high', { gain: 0.75, minGap: 0.05 })
         }

@@ -192,6 +192,11 @@ export interface SupportAnalyzer {
 const shared_ = newScratch()
 /** 分帧求解备用的一份：中途让出时别的墙可能在同步求解，不能共用 shared_；同时有两个分帧求解时后来的自己新建 */
 let stepScratch_: SupportScratch | null = newScratch()
+/** 开局就孤立的钉子（kind 2）离真有支撑的格子多近还算搭着（格）：体素化时屋面和墙顶之间常差一两格（原版 1c2e7b6 Wall.lua LONE_GAP） */
+const LONE_GAP = 2
+/** resolveAnchors 的队列 / 待查的孤立小块（不重入，共用一份） */
+let anchorQ_ = new Int32Array(256)
+let anchorP_ = new Int32Array(64)
 function bpush(s: SupportScratch, v: number, i: number): void {
   let a = s.bucket[v]
   const n = s.blen[v]
@@ -1050,7 +1055,7 @@ export class Wall {
 
   /**
    * 支撑力传播 ≈ SolveSupport：贴地格子满值（Support.max）；往上传不衰减；横向按被支撑格子的材质衰减（lossOf）；
-   * 往下挂衰减 hangLoss。挂在别的楼上的格子（attach，探针说对面还在）满值；开局钉住的悬空装饰只保住自己、不往外传。
+   * 往下挂衰减 hangLoss。挂在别的楼上的格子（attach，探针说对面还在）满值；开局钉住的悬空装饰传播完再补：只保住连着真支撑的那一片、不往外传（resolveAnchors，原版 1c2e7b6）。
    * 传不到（支撑力归零）的格子从网格移除并返回，交给坍塌系统；有外壳的楼按碎块整块掉，多拿掉的格子再算一两轮。
    * 返回顺序：先按 z、y、x 扫出的悬空格，再是碎块带下来的格子（同原版；碎块里的格子按下标从小到大，原版是 pairs 顺序）。
    */
@@ -1067,6 +1072,8 @@ export class Wall {
     } else {
       this.supportSpread(scr, 0x7fffffff)
     }
+    // 开局钉住的悬空装饰：只保住连着真支撑的那一片（原版这里不让出）
+    this.resolveAnchors(scr.val, null, true)
     const out: WallCellRef[] = []
     const nz = this.nz
     // 收悬空格：原版这里没让出；分帧时按 fill 的记法每层 z 记 nx*ny/6
@@ -1096,7 +1103,95 @@ export class Wall {
     return out
   }
 
-  /** 支撑求解第一步：清暂存，放种子（贴地、跨楼挂点满值；钉子只保自己） */
+  /**
+   * 开局钉住的悬空装饰（屋顶外挑、大跨屋面、雨棚、广告牌）≈ 原版 1c2e7b6 Wall.lua resolveAnchors（4f66ffd 修房顶悬空）：
+   * 支撑传播算完以后，只保住和真有支撑的格子连着的那一片钉子；钉子之间互相挨着不算有支撑（以前每颗钉子只看身边有没有格子，
+   * 一片钉子互相撑着，底下拆空了整片屋顶还挂在半空）。开局就孤立的小块（kind 2）再看 LONE_GAP 格内有没有真有支撑的（不是钉子的）格子。
+   * 钉子本身不往外传支撑（只写 val、不入桶）。
+   * val：传播结果（> 0 = 有支撑），给钉子记支撑 = 写 MAX；excluded：分析器的排除表（null = 真求解）；prune：顺手删掉已经没了的钉子。
+   * 返回工作量（分析器记账，记法照抄原版：每颗钉子 1、顺着钉子走每格 1、孤立小块每查一次 8）。
+   * 和原版的差别：原版用 pairs 遍历钉子（顺序不定），保住哪些格子和顺序无关；233 孤立小块按下标从小到大查，
+   * 只有「孤立小块被前面的小块顺带保住、不用再查」时工作量和原版差 8 的倍数（只影响分析器分帧在哪儿让出）。
+   */
+  private resolveAnchors(val: Uint8Array, excluded: Uint8Array | null, prune: boolean): number {
+    const anchors = this.anchors
+    if (anchors.size === 0) return 0
+    const hp = this.hp
+    const nx = this.nx, ny = this.ny, nz = this.nz
+    const nxy = nx * ny
+    const MAX: number = CONFIG.Support.max
+    if (anchorQ_.length < anchors.size) anchorQ_ = new Int32Array(anchors.size * 2)
+    if (anchorP_.length < anchors.size) anchorP_ = new Int32Array(anchors.size * 2)
+    const Q = anchorQ_, P = anchorP_
+    let work = 0
+    let qn = 0, pn = 0
+    const sup = (j: number) => hp[j] > 0 && (!excluded || !excluded[j]) && val[j] > 0
+    // 先找挨着真有支撑的格子的钉子（这时候还没给任何钉子记支撑，挨着的只可能是真支撑）
+    for (const [i, kind] of anchors) {
+      work++
+      if (hp[i] <= 0) {
+        if (prune) anchors.delete(i)
+      } else if ((!excluded || !excluded[i]) && !(val[i] > 0)) {
+        const x = i % nx, y = ((i / nx) | 0) % ny, z = (i / nxy) | 0
+        const seed = (x > 0 && sup(i - 1)) || (x < nx - 1 && sup(i + 1))
+          || (y > 0 && sup(i - nx)) || (y < ny - 1 && sup(i + nx))
+          || (z > 0 && sup(i - nxy)) || (z < nz - 1 && sup(i + nxy))
+        if (seed) Q[qn++] = i
+        else if (kind === 2) P[pn++] = i
+      }
+    }
+    // 顺着相连的钉子把整片记上支撑（只在钉子之间走）
+    const visit = (j: number) => {
+      if (anchors.has(j) && hp[j] > 0 && (!excluded || !excluded[j]) && !(val[j] > 0)) {
+        val[j] = MAX
+        Q[qn++] = j
+      }
+    }
+    const flood = (head: number): number => {
+      while (head < qn) {
+        const i = Q[head++]
+        work++
+        const x = i % nx, y = ((i / nx) | 0) % ny, z = (i / nxy) | 0
+        if (x > 0) visit(i - 1)
+        if (x < nx - 1) visit(i + 1)
+        if (y > 0) visit(i - nx)
+        if (y < ny - 1) visit(i + nx)
+        if (z > 0) visit(i - nxy)
+        if (z < nz - 1) visit(i + nxy)
+      }
+      return head
+    }
+    for (let k = 0; k < qn; k++) val[Q[k]] = MAX
+    let head = flood(0)
+    // 开局就孤立的小块：附近 LONE_GAP 格内有真有支撑的（不算钉子）格子就还搭着，整片跟着保住
+    // （按下标从小到大查：原版是 pairs 顺序，只影响工作量，见函数头）
+    if (pn > 1) P.subarray(0, pn).sort()
+    for (let k = 0; k < pn; k++) {
+      const i = P[k]
+      if (hp[i] > 0 && !(val[i] > 0)) {
+        const x = i % nx, y = ((i / nx) | 0) % ny, z = (i / nxy) | 0
+        let found = false
+        for (let dz = Math.max(0, z - LONE_GAP), z1 = Math.min(nz - 1, z + LONE_GAP); dz <= z1 && !found; dz++) {
+          for (let dy = Math.max(0, y - LONE_GAP), y1 = Math.min(ny - 1, y + LONE_GAP); dy <= y1 && !found; dy++) {
+            const row = nx * (dy + ny * dz)
+            for (let dx = Math.max(0, x - LONE_GAP), x1 = Math.min(nx - 1, x + LONE_GAP); dx <= x1; dx++) {
+              const j = row + dx
+              if (hp[j] > 0 && !anchors.has(j) && (!excluded || !excluded[j]) && val[j] > 0) { found = true; break }
+            }
+          }
+        }
+        work += 8
+        if (found) {
+          val[i] = MAX
+          Q[qn++] = i
+          head = flood(head)
+        }
+      }
+    }
+    return work
+  }
+
+  /** 支撑求解第一步：清暂存，放种子（贴地、跨楼挂点满值；钉子传播完再补，见 resolveAnchors） */
   private supportSeed(s: SupportScratch): void {
     const nx = this.nx, ny = this.ny, nz = this.nz
     const hp = this.hp
@@ -1127,13 +1222,7 @@ export class Wall {
         if (hp[i] > 0 && !val[i] && (!probe || probe(a))) { val[i] = MAX; bpush(s, MAX, i) }
       }
     }
-    // 开局钉住的悬空装饰：只保住自己，不往外传支撑；四周都空了的钉子松开，跟着掉
-    for (const [i, kind] of this.anchors) {
-      if (hp[i] > 0 && !val[i]) {
-        if (this.hasSolidNeighbor(i) || kind === 2) val[i] = MAX
-        else this.anchors.delete(i)
-      }
-    }
+    // 开局钉住的悬空装饰不在这里放种子：传播完再按「连着真支撑的那一片」补（resolveAnchors，原版 1c2e7b6）
     s.v = MAX
     s.k = 0
   }
@@ -1223,12 +1312,12 @@ export class Wall {
 
   // ---------------------------------------------------------------- 只读支撑分析器（爬塔超武分帧塌落用）
   // ≈ 原版 2bf27d7 Wall.lua 第 1412–1695 行 BeginAnalyzeSupport / StepAnalyzeSupport / AnalyzeSupport / DetachCells（合同模式不用）。
-  // 和 solveSupport 一样的传播规则（贴地 / 跨楼挂点满值、往上不衰减、横向按材质衰减、往下挂 hangLoss、钉子只保自己、危楼倍率），
+  // 和 solveSupport 一样的传播规则（贴地 / 跨楼挂点满值、往上不衰减、横向按材质衰减、往下挂 hangLoss、钉子只保连着真支撑的那一片、危楼倍率），
   // 但只读：失去支撑的格子记进分析器自己的 excluded 表、不改网格，碎块整块带下来也只是「预演」（最多再算两轮）。
   // 分帧：按工作量预算推进，返回 [done, fallen, usedWork]；工作量记法照抄原版（种子每层 z 记 nx·ny/4、传播每处理一格记 1、
   // 收集每层 z 记 nx·ny·0.4、多算一轮记 1），超预算就停在当前位置，下次接着做。分析完由调用方按批 detachCells 真正抠掉。
   // 返回顺序：每一轮先按 z、y、x 扫出的悬空格，再是碎块带下来的格子（碎块里按下标从小到大，原版是 pairs 顺序）。
-  // 和原版的差别：钉子的遍历顺序（原版 pairs）不影响结果（钉子只设值、不入桶）。
+  // 和原版的差别：钉子的遍历顺序（原版 pairs）不影响结果（钉子只设值、不入桶）；只影响 resolveAnchors 记的工作量（见那里）。
 
   /** 新建一个分析器（≈ BeginAnalyzeSupport） */
   beginAnalyzeSupport(): SupportAnalyzer {
@@ -1286,18 +1375,7 @@ export class Wall {
             if (hp[i] > 0 && !excluded[i] && val[i] === 0 && (!probe || probe(a))) { val[i] = MAX; push(MAX, i) }
           }
         }
-        for (const [i, kind] of this.anchors) {
-          if (hp[i] > 0 && !excluded[i] && val[i] === 0) {
-            const x = i % nx, y = Math.floor(i / nx) % ny, z = Math.floor(i / nxy)
-            const near = (x > 0 && hp[i - 1] > 0 && !excluded[i - 1])
-              || (x < nx - 1 && hp[i + 1] > 0 && !excluded[i + 1])
-              || (y > 0 && hp[i - nx] > 0 && !excluded[i - nx])
-              || (y < ny - 1 && hp[i + nx] > 0 && !excluded[i + nx])
-              || (z > 0 && hp[i - nxy] > 0 && !excluded[i - nxy])
-              || (z < nz - 1 && hp[i + nxy] > 0 && !excluded[i + nxy])
-            if (near || kind === 2) val[i] = MAX
-          }
-        }
+        // 钉子不在这里放种子：传播完再补（resolveAnchors，原版 1c2e7b6）
         st.phase = 'prop'
         st.lvl = MAX
         st.k = 0
@@ -1343,6 +1421,8 @@ export class Wall {
           st.lvl = v - 1
           st.k = 0
         }
+        // 开局钉住的悬空装饰：只保住连着真支撑的那一片（只读：不删钉子）
+        work += this.resolveAnchors(val, excluded, false)
         st.phase = 'scan'
         st.scanZ = 0
         st.scanStartOut = st.out.length

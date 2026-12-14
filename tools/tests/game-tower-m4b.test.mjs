@@ -39,6 +39,8 @@ const view = () => glue.build((x, y, z) => g.world.worldToScreen(x, y, z))
 const rnd = (() => { let s = 31; return () => { s = (Math.imul(s, 1103515245) + 12345) & 0x7fffffff; return s / 2147483648 } })()
 function aimAt(gg, x, y, z) { gg.player.stun = 0; aimAtBot(gg, x, y, z) }
 const near = (a, b, tol = 1e-6) => Math.abs(a - b) <= tol
+/** 爬塔大招冷却 = 模块 W.SkillCooldown(Lv) × 单武器调参 ultCdMul（原版 1c2e7b6 M5tune 起四把 ultCdMul 12.25 / 18.17 / 24 / 32，2bf27d7 是 1.0） */
+const ultCdOf = (id, base) => base * TowerTune.tune(id).ultCdMul
 
 // 每帧掉落 / 打碎格数的峰值
 let frameMax = 0
@@ -298,9 +300,13 @@ frameMax = 0
     const c = faceWall(6)
     skill(c)
     const cd = Tower.skillCooldown(State.toolDef('black_hole'))
-    assert.ok(near(g.ultCd, cd, 0.05) && near(cd, 6.0), `黑洞大招冷却 6 秒（${g.ultCd.toFixed(2)}）`)
+    assert.ok(near(g.ultCd, cd, 0.05) && near(cd, ultCdOf('black_hole', 6.0)), `黑洞大招冷却 6 秒 × 调参（${g.ultCd.toFixed(2)} / ${cd}）`)
     skill(c)
-    assert.ok(g.hud.log.some(t => t.text.startsWith('充能中')), '冷却中再按：充能中')
+    // 原版 1c2e7b6（f0f143e）：一分钟以上提示「冷却中 m:ss」，不到一分钟「充能中，还剩N秒」
+    const cdTip = g.hud.log.map(t => t.text).filter(t => t.startsWith('充能中') || t.startsWith('冷却中')).pop()
+    const cc = Math.ceil(g.ultCd)
+    assert.equal(cdTip, cc >= 60 ? `冷却中 ${Math.floor(cc / 60)}:${String(cc % 60).padStart(2, '0')}` : `充能中，还剩${cc}秒`, `冷却中再按：${cdTip}`)
+    assert.ok(cdTip.length <= 10, '提示 ≤10 字')
     assert.equal(bh.GetStats().skills, 1, '冷却中没放出去')
     // 种子飞到墙前展开
     let holeT = null, spawnAt = null, compressAt = null, implodeAt = null, pulledChips = 0, coreMin = 9
@@ -329,7 +335,7 @@ frameMax = 0
     assert.ok(near(bh._DebugState().holes[0].attractR, 8.0 * boostOf('black_hole', true).radius), 'Lv10 吸附 / 剥蚀范围 8 米')
     runUntilIdle('black_hole')
     await equipAt('black_hole', 20)
-    assert.equal(Tower.skillCooldown(State.toolDef('black_hole')), 4.0, 'Lv20 大招冷却 4 秒')
+    assert.ok(near(Tower.skillCooldown(State.toolDef('black_hole')), ultCdOf('black_hole', 4.0)), 'Lv20 大招冷却 4 秒 × 调参')
     await equipAt('black_hole', 30)
     for (let k = 0; k < 3; k++) { g.skillCds.clear(); skill(faceWall(6)); T.run(g, 0.7) }
     assert.equal(bh.GetStats().maxActiveHoles, 2, 'Lv30 场上最多 2 个黑洞（第 3 个顶掉最老的）')
@@ -345,7 +351,7 @@ frameMax = 0
     const c = faceWall(8)
     skill(c)
     const t0 = g.arsenal.time - 1 / 60 // 按下那一帧的 Update 已经算进去了
-    assert.ok(near(Tower.skillCooldown(State.toolDef('airstrike')), 9.0), '空袭冷却 9 秒')
+    assert.ok(near(Tower.skillCooldown(State.toolDef('airstrike')), ultCdOf('airstrike', 9.0)), '空袭冷却 9 秒 × 调参')
     const spawnTimes = []
     let last = 0
     for (let k = 0; k < 360 && (as._DebugState().beacons.length || as._DebugState().bombs.length || k < 10); k++) {
@@ -365,7 +371,7 @@ frameMax = 0
     skill(faceWall(8)); runUntilIdle('airstrike')
     assert.equal(as.GetStats().bombsExploded, 12, 'Lv10 12 枚')
     await equipAt('airstrike', 20)
-    assert.equal(Tower.skillCooldown(State.toolDef('airstrike')), 6.0, 'Lv20 冷却 6 秒')
+    assert.ok(near(Tower.skillCooldown(State.toolDef('airstrike')), ultCdOf('airstrike', 6.0)), 'Lv20 冷却 6 秒 × 调参')
     await equipAt('airstrike', 30)
     skill(faceWall(8)); runUntilIdle('airstrike')
     assert.deepEqual([as.GetStats().bombsExploded, as.GetStats().megaBombsExploded], [13, 1], 'Lv30 12 枚 + 1 枚巨弹')
@@ -378,7 +384,7 @@ frameMax = 0
     const tw = W('tornado')
     const c = faceWall(9)
     skill(c)
-    assert.ok(near(Tower.skillCooldown(State.toolDef('tornado')), 12.0), '龙卷风冷却 12 秒')
+    assert.ok(near(Tower.skillCooldown(State.toolDef('tornado')), ultCdOf('tornado', 12.0)), '龙卷风冷却 12 秒 × 调参')
     T.run(g, 1.0)
     const cy = tw._DebugState().cyclones[0]
     assert.ok(cy && cy.node, '风柱在场')
@@ -415,7 +421,7 @@ frameMax = 0
     const nk = W('nuke')
     const c = faceWall(10)
     skill(c)
-    assert.ok(near(Tower.skillCooldown(State.toolDef('nuke')), 30.0), '核爆冷却 30 秒')
+    assert.ok(near(Tower.skillCooldown(State.toolDef('nuke')), ultCdOf('nuke', 30.0)), '核爆冷却 30 秒 × 调参')
     let detonAt = null, flash = null, cloudGoneAt = null, cloudSeen = false, w1Max = 0
     for (let k = 0; k < 400; k++) {
       T.run(g, 1 / 60)
@@ -442,7 +448,7 @@ frameMax = 0
     assert.ok(s.lastNukeKilled > 500, `一发拆掉 ${s.lastNukeKilled} 格`)
     runUntilIdle('nuke')
     await equipAt('nuke', 10)
-    assert.equal(Tower.skillCooldown(State.toolDef('nuke')), 22.0, 'Lv10 冷却 22 秒')
+    assert.ok(near(Tower.skillCooldown(State.toolDef('nuke')), ultCdOf('nuke', 22.0)), 'Lv10 冷却 22 秒 × 调参')
     await equipAt('nuke', 20)
     skill(faceWall(10))
     for (let k = 0; k < 200 && !nk._DebugState().blasts.length; k++) T.run(g, 1 / 60)

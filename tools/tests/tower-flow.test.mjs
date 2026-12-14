@@ -1,4 +1,4 @@
-// 爬塔状态机整局对拍（原版 2bf27d7 的 Game/Tower.lua + TowerSave + TowerBuffs + TowerWeapons + TowerArsenal + TowerGrowth + TowerCards，
+// 爬塔状态机整局对拍（原版 1c2e7b6 的 Game/Tower.lua + TowerSave + TowerBuffs + TowerWeapons + TowerArsenal + TowerGrowth + TowerCards，
 // 界面 / 广告 / 合同 / 文件换成记录器，见 tools/parity/stubs-tower*.lua）：同一串操作在原版和 TS 各跑一遍，每步比
 //   · 记录流水：提示条（文字 / 颜色 / 秒数）、音效、金币跳动、飘字、加载遮罩、广告露出 / 播放 / 结果、续时、埋点事件（tower_* 全字段）、
 //     页面切换、排行榜（233：本机成绩）、落盘次数、Tower.Init 回调（onLoadFloor / onSwitchFloor / onShowWin … 的参数摘要）；

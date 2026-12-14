@@ -1,4 +1,4 @@
-// 爬塔界面的视图构建器（原版 2bf27d7 TowerPanel.lua Refresh / refreshWeaponRow、Home.lua 第 336–344 行、Hud.lua UpdateContract
+// 爬塔界面的视图构建器（原版 2bf27d7 / 1c2e7b6 TowerPanel.lua Refresh / refreshWeaponRow、Home.lua 第 336–344 行、Hud.lua UpdateContract
 // 爬塔分支、Hud.ToolbarIds 爬塔分支里「拼数据」的那一半），返回 ui/view.ts 的类型。不 import 'cc'、不碰 DOM、不改游戏状态。
 // 233 版：不支持激励视频时（AdService.adsSupported() 为假）所有看视频按钮不出（用户 2026-12-13 定：同原版规则、不给替代）。
 import type {
@@ -93,8 +93,12 @@ function currentEvoHint(id: string, lv: number): string {
   return list[unlocked]
 }
 
-/** ≈ formatSkillCdSec */
+/** ≈ formatSkillCdSec（原版 1c2e7b6 f0f143e：一分钟以上写「X 分 Y 秒」） */
 function formatSkillCdSec(cd: number): string {
+  if (cd >= 60.0) {
+    const total = Math.floor(cd + 0.5)
+    return `${Math.floor(total / 60)} 分 ${total % 60} 秒`
+  }
   if (Math.abs(cd - Math.floor(cd + 0.5)) < 0.05) return `${Math.floor(cd + 0.5)} 秒`
   return `${cd.toFixed(1)} 秒`
 }
@@ -122,9 +126,14 @@ export function towerWeaponRow(meta: WeaponMetaDef, eq: string, freeUps: number)
     watch: { text: '看视频解锁', visible: false }, equipped: false,
   }
   let cdStr: string | undefined
-  if (def && def.skill) cdStr = formatSkillCdSec(TowerWeapons.skillCooldown(def, owned ? lv : 1) * (tune.ultCdMul || 1.0))
+  // 原版 1c2e7b6（f0f143e）：再乘三选一「极速装填」（TowerBuffs.CooldownMul，和真放大招时同一个数）
+  if (def && def.skill) cdStr = formatSkillCdSec(TowerWeapons.skillCooldown(def, owned ? lv : 1) * (tune.ultCdMul || 1.0) * TowerBuffs.cooldownMul())
   let baseDesc = row.desc
-  if (cdStr && baseDesc !== '') baseDesc = baseDesc.replace(/\d+\.?\d*\s*秒\s*CD/g, cdStr + ' CD')
+  if (cdStr && baseDesc !== '') {
+    // 说明里有「N 秒 CD」就换掉，没有就在末尾补一句（原版 1c2e7b6）
+    const cdRe = /\d+\.?\d*\s*秒\s*CD/
+    baseDesc = cdRe.test(baseDesc) ? baseDesc.replace(/\d+\.?\d*\s*秒\s*CD/g, cdStr + ' CD') : `${baseDesc} · 技能 ${cdStr} CD`
+  }
 
   if (owned) {
     const [dmgMul, radMul] = TowerTune.weaponPanelStats(id, lv, stEff)
@@ -142,7 +151,7 @@ export function towerWeaponRow(meta: WeaponMetaDef, eq: string, freeUps: number)
       const [nd, nr] = TowerTune.weaponPanelStats(id, lv + 1, stEff)
       row.stat = `下级 ${f2(nd)}× · 范围${f2(nr)}×`
     } else row.stat = `已满级 · 伤害${f2(dmgMul)}× · 范围${f2(radMul)}×`
-    row.desc = evoTip !== '' ? (cdStr ? `${evoTip} · 技能 ${cdStr}CD` : evoTip) : baseDesc
+    row.desc = evoTip !== '' ? (cdStr ? `${evoTip} · 技能 ${cdStr} CD` : evoTip) : baseDesc
     row.pin = { text: pinned ? '✓携带' : '携带', visible: implemented, kind: pinned ? 'accent' : 'secondary' }
     row.up = { text: maxed ? '已满级' : '升 ' + fmt(cost!), visible: implemented, disabled: !implemented || maxed || !canCoinUp, kind: canCoinUp ? 'primary' : 'secondary' }
     row.free = { text: '免费升', visible: implemented && !maxed && freeUps > 0, kind: 'accent' }

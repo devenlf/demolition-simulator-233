@@ -1,7 +1,7 @@
-// 超级武器 ctx 的墙体接口 ≈ 原版 2bf27d7 main.lua：damageWallSelective（第 1496–1593 行）、ars_.expandPiecesCapped（1394–1427）、
+// 超级武器 ctx 的墙体接口 ≈ 原版 2bf27d7 main.lua：damageWallSelective（第 1496–1593 行；1c2e7b6 第 1490–1637 行加了 groundBandHeight / clampToGroundBand）、ars_.expandPiecesCapped（1394–1427）、
 // ctx.Damage（2184–2256）/ ctx.DamageBox（2257–2352）/ ctx.Raycast（2353–2384）/ ctx.RaycastAll（2385–2414）/ ctx.FindSolidCells（2415–2490）。
 // 伤害照原版：每帧 3000 格预算（ArsenalFrame.remainingCellBudget）+ 可选配额（opts.quota）+ 每次上限 opts.maxCells；过图途中只伤本层地块的楼；
-// 爬塔按命中格算承重减伤 / 降档（ignoreLoad 跳过）；承重格倍率（loadBearingMul / minLoadCells / maxGroundHeight / onlyLoadBearing）、
+// 爬塔按命中格算承重减伤 / 降档（ignoreLoad 跳过）；承重格倍率（loadBearingMul / minLoadCells / maxGroundHeight 或 groundBandHeight / onlyLoadBearing）、
 // 逐格回调（cellDamageFn）、不衰减（noFalloff）走 damageWallSelective（不加 damageSeq，同原版）；打碎的交给 ArsenalSettle.finishHit
 // （喷碎渣、开保险箱、deferSettle 挂 3 帧 / 直接进分帧队列）。
 // 纯逻辑（不 import 'cc'）：场景接口走 DamageHost（主循环 main/arsenal-glue.ts 接）。
@@ -70,11 +70,62 @@ export function damageWallSelective(host: DamageHost, w: Wall, cx: number, cy: n
   const r = max(0.001, radius)
   const lx = cx - w.ox, ly = cy - w.oy, lz = cz - w.oz
   const x0 = max(floor((lx - r) / w.cell), 0), x1 = min(floor((lx + r) / w.cell), w.nx - 1)
-  const y0 = max(floor((ly - r) / w.cell), 0), y1 = min(floor((ly + r) / w.cell), w.ny - 1)
+  let y0 = max(floor((ly - r) / w.cell), 0), y1 = min(floor((ly + r) / w.cell), w.ny - 1)
   const z0 = max(floor((lz - r) / w.cell), 0), z1 = min(floor((lz + r) / w.cell), w.nz - 1)
   const loadBearMul = opts.loadBearingMul
   const minLoad = opts.minLoadCells ?? 4
-  const maxLoadY = opts.maxGroundHeight != null ? floor(opts.maxGroundHeight / w.cell) : (w.ny - 1)
+  // 1c2e7b6（e8fc2ac）：groundBandHeight = 承重带从球内最低实心层往上算（地震桩打架空 / 抽底后的楼），clampToGroundBand 只伤这一带
+  let baseIy = 0
+  if (opts.groundBandHeight != null) {
+    const hp = w.hp
+    const nx = w.nx, ny = w.ny, nz = w.nz, cell = w.cell
+    const scanMinInSphere = (rad: number): number | null => {
+      const rSq = rad * rad
+      const sx0 = max(floor((lx - rad) / cell), 0), sx1 = min(floor((lx + rad) / cell), nx - 1)
+      const sy0 = max(floor((ly - rad) / cell), 0), sy1 = min(floor((ly + rad) / cell), ny - 1)
+      const sz0 = max(floor((lz - rad) / cell), 0), sz1 = min(floor((lz + rad) / cell), nz - 1)
+      let best: number | null = null
+      if (sx0 <= sx1 && sy0 <= sy1 && sz0 <= sz1) {
+        for (let z = sz0; z <= sz1; z++) {
+          const ccz = (z + 0.5) * cell - lz
+          const dzSq = ccz * ccz
+          if (dzSq <= rSq) {
+            const zBase = nx * ny * z
+            for (let x = sx0; x <= sx1; x++) {
+              const ccx = (x + 0.5) * cell - lx
+              const hSq = ccx * ccx + dzSq
+              if (hSq <= rSq) {
+                const colBase = zBase + x
+                for (let y = sy0; y <= sy1; y++) {
+                  if (hp[colBase + nx * y] > 0) {
+                    const ccy = (y + 0.5) * cell - ly
+                    if (hSq + ccy * ccy <= rSq) {
+                      if (best == null || y < best) best = y
+                      break
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      return best
+    }
+    const coreR = min(r, max(2.5, 3.0 * cell))
+    const foundMin = scanMinInSphere(coreR) ?? scanMinInSphere(r)
+    if (foundMin != null) baseIy = foundMin
+    const bandCells = floor(opts.groundBandHeight / w.cell)
+    const maxBandY = min(ny - 1, baseIy + bandCells)
+    if (opts.clampToGroundBand) {
+      y0 = max(y0, baseIy)
+      y1 = min(y1, maxBandY)
+      if (y0 > y1) return [destroyed, damaged, blocked]
+    }
+  }
+  const maxLoadY = opts.groundBandHeight != null
+    ? min(w.ny - 1, baseIy + floor(opts.groundBandHeight / w.cell))
+    : (opts.maxGroundHeight != null ? floor(opts.maxGroundHeight / w.cell) : (w.ny - 1))
   const onlyLoad = opts.onlyLoadBearing === true
   const bonus = opts.bonus ?? (tool ? tool.bonus : undefined)
   const cellFn = opts.cellDamageFn

@@ -2,5 +2,5 @@
 /* eslint-disable */
 export const TOWER_SOURCE: any = {
   "exportedBy": "tools/export-tower.lua",
-  "maker": "2bf27d7"
+  "maker": "1c2e7b6"
 }

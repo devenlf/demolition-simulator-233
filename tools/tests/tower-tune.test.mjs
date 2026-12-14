@@ -1,4 +1,4 @@
-// 爬塔数值对拍（原版 2bf27d7，tools/parity/tower-pin.json）：
+// 爬塔数值对拍（原版 1c2e7b6，tools/parity/tower-pin.json）：
 //   · 导出数据和原版运行时的表逐项一致（TowerTune 全部非函数字段、TowerFloors 1–120、TowerBuffs.POOL、TowerWeapons.LIST / EVO_DESCS、
 //     AdService.TOWER_PLACEMENTS、9 个武器模块的规范化 tool / _meta / skill（TowerArsenal.Register 之后））；
 //   · TowerTune 全部公式：第 1–400 层（含 121+ 无限 3 圈）的 FloorMeta / Kind / TargetCells / ClearWorkMul / Hardness / ExpectedRate /

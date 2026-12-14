@@ -4,6 +4,7 @@
 > 原版：`../TapTap/maker工程`（TapTap Maker / UrhoX Lua，测试版 1.0.14，git `5a0aa14` 起）。玩法、数值、文案以原版为准，只读。
 > **已同步到原版 `4b7df89`**（2026-12-11 夜；对拍基线 `tools/parity/maker-pin.json`，数据版本 `game/data/source.ts`）。
 > **已同步到原版 `2bf27d7`（合同模式部分）**（自测 1.0.27，2026-12-13，port/sync127；对拍基线 / 数据都改到 2bf27d7；无限爬塔另一路在做，见第 4 节）。
+> **已同步到原版 `1c2e7b6`（1.0.29）**（origin/main = Maker 上的 1.0.29，2026-12-14，port/sync129；合同模式 + 爬塔都跟了；对拍基线 `maker-pin.json` / `tower-pin.json` 都改到 1c2e7b6，见第 4 节）。
 > 范围：**80 单全部做完再上线**（用户 2026-12-11 定）+ 新手训练场。
 > 工程骨架抄自 `../../大海捞针/233`（Boot / minidom / Ads / Analytics / build 工具链），游戏代码全部重写。
 
@@ -67,8 +68,64 @@ assets/scripts/
 | P4 | 第三至五章 60 单：生成器、大地块、按栋激活、连廊 / 分段起爆 / 夜班等特殊单 | |
 | P5 | 233 平台：激励视频 7 点位、存档（本机）、成绩（按决定）、百度统计、安全区、低内存 | 代码与本地验收完成（port/plat，见第 7 节）；百度站点 ID、appKey / cpId 待填，真机待验 |
 | P6 | 对照验收（截图、对拍、全单通关脚本）、打包、预览、提交预览给用户确认 | 打包 / 233 预览 / 界面验收脚本已有（port/plat）；原版画面对照、提交预览未做 |
-| P7 | 爬塔「拆遍全城」（原版 1.0.23 起，基线 2bf27d7）：方案 `docs/port/TOWER-PLAN.md`，按原版 M1 → M5 分阶段 | M0（数据 + 纯逻辑 + Wall 字段 + 方案）完成（port/tower）；M1 骨架完成（port/tower-m1）：首页进塔、1–20 层、整备 / 四张卡 / 顶栏 / 右上方块 / 搬运中、7 个广告位、塔存档 / 钱包、爬塔最高层成绩；**M2 武器与升级完成（port/tower-m2）**：破城巨锤 .glb 模型 / 三段 / 无冷却 / 点按缓冲 / 冲击波 / 震裂区 / 打击特效、TowerFx、Lv1–30 与 9 技能接进手感、三把档位、技能键 / 攻击键倒计时、超武入口和面板、爬塔称号 13 个；**M3 区段与规则完成（port/tower-m3）**：21–40 层大地块、41–80 层整图（同区段不重载、光柱 / 直达下一栋、过图不计时）、Boss 四规则、词缀、黄金屋 / 极脆层、三选一换一批、结构疲软、夜间层；**M5 前半完成（port/tower-m5）**：81–120 层全城加固 + 4 个 Boss、121 层起无限层（循环 81–120、耐久 ×2.5^圈、存档只留两圈）整局打通，T06–T09 按真实楼层、成绩页写圈数，8 个 tower_* 埋点核对，node 全流程测试 1–240 层 + 真拆压测，整图分画质性能；**M4a 超武框架 + 5 把单发超武完成（port/tower-m4a）**：Wall 只读支撑分析器、分帧塌落队列（每帧 3000 格 / 配额来源 / Boss 60%）、ctx 公共接口、出错停用、爬塔塌落改分帧，链锤 / 集束枪 / 链枷 / 轨道炮 / 打桩机能解锁 / 装备 / 试用；**M4b 双模清屏超武完成（port/tower-m4b），M4 完成、9 把超级武器齐了**：黑洞 / 空袭 / 龙卷风 / 核爆（普攻 + 大招、持续体、Lv10 / 20 / 30、Boss 60%、.glb 模型）、碎渣球形吸附、解锁 / 试用 / Boss 卡 / 超武面板 9 把打通；M5 后半（同步原版最新数值、真机性能、提交预览）待做 |
+| P7 | 爬塔「拆遍全城」（原版 1.0.23 起，基线 2bf27d7 → 1c2e7b6）：方案 `docs/port/TOWER-PLAN.md`，按原版 M1 → M5 分阶段 | M0（数据 + 纯逻辑 + Wall 字段 + 方案）完成（port/tower）；M1 骨架完成（port/tower-m1）：首页进塔、1–20 层、整备 / 四张卡 / 顶栏 / 右上方块 / 搬运中、7 个广告位、塔存档 / 钱包、爬塔最高层成绩；**M2 武器与升级完成（port/tower-m2）**：破城巨锤 .glb 模型 / 三段 / 无冷却 / 点按缓冲 / 冲击波 / 震裂区 / 打击特效、TowerFx、Lv1–30 与 9 技能接进手感、三把档位、技能键 / 攻击键倒计时、超武入口和面板、爬塔称号 13 个；**M3 区段与规则完成（port/tower-m3）**：21–40 层大地块、41–80 层整图（同区段不重载、光柱 / 直达下一栋、过图不计时）、Boss 四规则、词缀、黄金屋 / 极脆层、三选一换一批、结构疲软、夜间层；**M5 前半完成（port/tower-m5）**：81–120 层全城加固 + 4 个 Boss、121 层起无限层（循环 81–120、耐久 ×2.5^圈、存档只留两圈）整局打通，T06–T09 按真实楼层、成绩页写圈数，8 个 tower_* 埋点核对，node 全流程测试 1–240 层 + 真拆压测，整图分画质性能；**M4a 超武框架 + 5 把单发超武完成（port/tower-m4a）**：Wall 只读支撑分析器、分帧塌落队列（每帧 3000 格 / 配额来源 / Boss 60%）、ctx 公共接口、出错停用、爬塔塌落改分帧，链锤 / 集束枪 / 链枷 / 轨道炮 / 打桩机能解锁 / 装备 / 试用；**M4b 双模清屏超武完成（port/tower-m4b），M4 完成、9 把超级武器齐了**：黑洞 / 空袭 / 龙卷风 / 核爆（普攻 + 大招、持续体、Lv10 / 20 / 30、Boss 60%、.glb 模型）、碎渣球形吸附、解锁 / 试用 / Boss 卡 / 超武面板 9 把打通；**同步原版 1c2e7b6（1.0.29，port/sync129）**：M3 词缀互斥 / lot 空壳预算、M4a / M4b 大体素尺度缩放 / 地震桩动态锚点 / ctx.HpScale / TargetCellInfo、大招冷却跨层保留 + m:ss、M5tune 数值全部跟上；M5 后半（原版再改时出包前再同步、真机性能、提交预览）待做 |
 ## 4. 进度记录
+
+- 2026-12-14（port/sync129，从 master 14a6264）：**同步到原版 `1c2e7b6`（origin/main = Maker 1.0.29），合同模式 + 爬塔**（原版这段 2bf27d7..1c2e7b6 共 16 个代码提交 + 4 个 Maker 同步提交）。
+  对拍基线 maker-pin / tower-pin 都改到 1c2e7b6；数据从快照导（`MAKER_REV=1c2e7b6 lua tools/export-lua.lua .cache/maker-1c2e7b6 …`——`npm run export-lua` 读的是原版**工作区**，那边在 feat/tower 上还有没进 origin/main 的 WIP，不能用；
+  `npm run export-tower 1c2e7b6` 本来就走快照）：合同数据表除 source 外一个字节没变（这段没改 Config / Levels / RunTune / Income / Synty），爬塔只有 tower-tune 变了（tower-floors / buffs / weapons / arsenal 没变）。
+  16 个代码提交逐个处理（「跟了」的都有对拍或整局测试锁住）：
+
+  | 原版提交 | 内容 | 233 |
+  |---|---|---|
+  | a2db6be | M5tune C13 / 脉冲钻手感（TowerTune 数值、tower_sim） | 跟了：数值重导（二） |
+  | 4f66ffd | 修房顶悬空（Wall.lua resolveAnchors、Dev/roof_float_test）——**合同模式也受影响** | 跟了（一）：wall.ts solveSupport / 只读分析器都改；新对拍 roof-float |
+  | 5217c69 | 街边粉碎机挡人框（Grinder.Visible、leaveLevel） | 233 已有（port/grinder，两边一起修那次就是这个提交），逐行核对一致 |
+  | 61db908 | M5tune 方案 2（TowerTune、链枷 / 打桩机截断修复） | 跟了：数值（二）+ 截断（四） |
+  | bb0cc2b | M5tune 核弹普攻间隔 / 基础限时下限（TowerTune） | 跟了：数值重导（二） |
+  | 7956a10 | M4a ctx.HpScale（链枷 / 打桩机截断按耐久缩放） | 跟了（四） |
+  | f17ae6f | M5tune tower_sim 拆分（只有 pipeline / docs） | 不用跟（原版离线模拟器） |
+  | f0f143e | M4b 大招冷却跨层保留、长冷却 m:ss / X 分 Y 秒（main / Hud / TouchPad / TowerPanel）——**合同模式的冷却也不再被清** | 跟了（六） |
+  | 05830d0 | M5tune 只回调 ad_plasma 一行（TowerTune） | 跟了：数值重导（二） |
+  | 7c2611f | F101–120 实机节奏探针（Dev/tower_pace_probe.lua + 汇报） | 不用跟（原版调试脚本） |
+  | e2deba7 | M3 加固 / 限时词缀互斥（TowerTune）、词缀表导出（Dev 脚本）、lot 空壳预算（District） | 跟了：互斥（二）、District（三）；导出脚本不用跟 |
+  | be5710d | M5tune tower_sim 接词缀表（只有 pipeline / docs） | 不用跟 |
+  | e8fc2ac | M4a 大体素武器尺度缩放、地震桩架空 / 抽底动态锚点（TowerArsenal.TargetCellInfo、5 把模块、damageWallSelective groundBandHeight） | 跟了（四） |
+  | 7c765dc | M5tune 慢楼型限时倍率、真词缀限时（TowerTune） | 跟了（二） |
+  | ea83b40 | M4b 复用 TargetCellInfo（_shared GridRadius、4 把模块） | 跟了（五） |
+  | 0601053 | M5tune 1.0.29 兜底 assembly / supertall / hotel3 限时倍率（TowerTune） | 跟了：数值重导（二） |
+  | 3dccb26 / 35c3875 / 60b8cef / 1c2e7b6 | Maker 同步（.project/project.json 版本号 1.0.28 → 1.0.29、两个 Dev 测试的 .meta） | 不用跟 |
+
+  逐项：
+  · 数据 / 房顶悬空（一，bfd80af）：wall.ts 加 resolveAnchors（≈ 原版 1c2e7b6 Wall.lua 第 1164–1263 行）：开局钉住的悬空格不在种子里给满值，支撑传播完再补——只保住和真有支撑的格子
+    连着的那一片钉子（钉子之间互相挨着不算有支撑），开局就孤立的小块（kind 2）看 2 格内有没有真有支撑的（不是钉子的）格子；真求解顺手删掉已经没了的钉子，只读分析器不删。
+    solveSupport 和 beginAnalyzeSupport / stepAnalyzeSupport 都改。**合同模式也变了**：以前一片钉子互相撑着，底下拆空了整片屋顶 / 雨棚挂在半空，现在整片掉下来。
+    新对拍 roof-float（≈ 原版 Dev/roof_float_test.lua）：街道 20 单 + 大地块第 21–80 单出现的楼（按原版同一个键去重）共 589 栋，开局稳一下后拆掉底下 1.5 米、反复求支撑，
+    逐栋和原版比钉住格数 / 孤立小块 / 开局掉落 / 拆掉 / 掉落 / 轮数 / 剩余 / 剩余钉子 / 剩余高度——589 栋全一致、0 格悬空、完好时 0 格掉落（有钉子的 352 栋共钉住 39798 格；
+    改前的 wall.ts 第 2 栋就对不上）。wall.test 那栋 Apartments 变体（钉住 52）塌落 7171 → 7200 格（单次最多 4609 → 4613），是原版改了、跟着变；tower-wall-analyze 加一栋开局有钉子的 syn_bungalow。
+  · 爬塔数值（二，0e82874）：tower-tune.ts 跟上 M5tune 的公式——预期拆速按 10 层一段乘 EXP_RATE_SEG_SCALE（没有单独系数的 ≤30 层 MID 0.78、≤90 层 HIGH 1.22、之后 LATE 1.11）、
+    限时乘慢楼型倍率 ARCH_TIME_MUL（cooling 1.55 / highrise 1.30 / hotel3 1.10 / assembly 2.0 / assembly_elite 4.1 / supertall 3.3）和超大地块 BIG_SITE_TIME_MUL（主格 ≥18.4 万 ×1.33，仍受 560 秒封顶）、
+    升级价按 costAnchorFloor（破城巨锤按第 5 层算）、e2deba7「钢筋加固」与「限时抢工」同层互斥、TuneHash 加 tl 段；tower-tune 对拍 404 层全部公式一致（TuneHash 42f09a775d128010）。
+  · lot 空壳预算（三，d57a583）：District 爬塔模式（21 层起，大地块也算，2bf27d7 只在整图）拆空的楼冻结记 emptyDone 不再复建；腾预算 / 超预算 / 每帧先冻结已经拆空的活楼
+    （findDeadActiveVictim，0.25 秒没动过）；0.5 秒退避只在预算真不够、又没有空壳可冻时生效。原版冻结前 RebuildDirty，233 的 World.freezeWall 本来就先画脏块。合同模式不进这些分支。
+    level-site-tower 加第 22 / 34 层大地块 lot 剧本（预算收紧到 4.5 万、拆空几栋）逐步对拍；改前的 district.ts 连整图那段都对不上（原版每帧冻空壳）。
+  · 超武 M4a（四，deb68c9）：ctx.HpScale（Site.main / 大地块本层地块里格数最多的激活主楼 hpMul × towerHpMul，爬塔兜底 Tower.HpMul，arsenal-glue 接）；链枷三个截断上限、
+    打桩机 cellCap 按 HpScale 和半径缩放；TowerArsenal.targetCellInfo（实现放 arsenal/util.ts）；链锤 / 集束枪 / 链枷 / 轨道炮按目标楼格径（0.5 / 1 米格）放大半径和步长；
+    打桩机 lowestSolidBaseY / findQuakeAnchor（地面、底层抽空后的残留、hotel3 那种 14 米架空塔楼都找得到震波基准高度，余震重新找）+ damage.ts groundBandHeight / clampToGroundBand。
+    tower-arsenal-m4a 原剧本照旧逐步一致，新加一组四栋楼（0.5 米格老房子、1 米格小屋、架空 14 米的商店、它底下一栋地面小屋）5 把 58–103 步逐步一致（HpScale 1 / 10.4 / 3.4、
+    震波高度 14.9 / 0.9 / 抽空后 5.4–7.9）；main.lua 片段改成按标记定位（tower-arsenal-frame 同）。game-tower-m4a 加大地块 ctx.HpScale 断言。
+  · 超武 M4b（五，00501eb）：_shared TargetCellInfo / GridRadius，Shared.Damage 默认按目标格径放宽半径（exactRadius / gridScaled 跳过）；空袭架空楼立面从 oy + 1.4 起分排、
+    黑洞 / 核爆 / 龙卷风半径按格径放宽、大体素剥蚀 ≤600 / 龙卷风每批 ≤850 格、核爆切片带这一帧剩余预算 maxCells、龙卷风站地上瞄架空楼从楼底起转。
+    tower-arsenal-m4b 原剧本照旧逐步一致，新加四栋楼剧本 4 把 185–233 步逐步一致（空袭在架空楼上的航弹落点 ≥15.4 米、龙卷风从 14 米起）。
+  · 大招冷却跨层保留（六，f55c1fa）：ars_.clear(true)（进塔 / 换层 / 同图换层——原版 onSwitchFloor 新加的 / 接单 / 自由拆 / 开合同板 / 退塔）不再清大招冷却：爬塔和合同的冷却
+    本次启动里一直保留、按真实时间走，只有爬塔里暂停菜单开着或正在看视频时冻结（整备 / 卡片 / 过图 / 首页照走；2bf27d7 是 Tower.IsCooldownPaused 时全冻）。
+    一分钟以上：电脑技能按钮「⚡ 冷却 m:ss」、手机技能键 m:ss（字号 0.44）、再按提示「冷却中 m:ss」（≤10 字）、整备武器行「X 分 Y 秒 CD」并乘三选一「极速装填」、说明里没有「N 秒 CD」时末尾补一句。
+    arsenal-frame 那份冷却副本（M0 照抄、游戏里不用）跟着改；game-tower-m2 / m4b 锁住整备照走、暂停冻结、换层 / 退塔保留、m:ss 提示。
+  · 没跟：原版调试口 GameDebug.ResetUltCd(clearAll)、TouchPad.Debug.skillText（233 调试口没有对应）；pipeline / docs / Dev 探针脚本。
+  · 数字变化（npm test 66/66，见第 7 节「同步 1c2e7b6 复验」）都是原版改了：M5tune 的 COIN_PER_CELL 0.082 → 0.122、CLEAR_BONUS 0.0697 → 0.0427、WEAPON_TUNE、REGION_BUMP / RAMP、限时；
+    大招冷却 × ultCdMul（蓝焰 7.6 → 16、黑洞 / 空袭 / 龙卷风 / 核爆 1 → 12.25 / 18.17 / 24 / 32）。
+  · 渲染：原版这段没有改渲染（没有 Mat / 着色器 / TowerFx / 灯光改动；超武特效只是半径 / 位置参数跟着格径变，走现有 drawFx）；District.Freeze 的 RebuildDirty 233 本来就在 freezeWall 里做。
+    没碰 render/*、chailou*.effect、post.ts、look.ts、game/art/*。
 
 - 2026-12-14（port/tower-m4b，从 master 56ecd3f）：**爬塔 M4b：4 把双模清屏超级武器（空袭 / 黑洞 / 核爆 / 龙卷风），M4 完成、9 把超级武器齐了**（TOWER-PLAN §8 M4b 行；原版 2bf27d7；
   接入点对照 TOWER-PLAN §2.6）。逐项：
@@ -479,6 +536,7 @@ assets/scripts/
 - 【原版】震裂区一帧最多震一次、到寿命那一帧先删再震：3 秒 / 0.5 秒在 60 / 30 / 20 帧都是 5 次，顿帧小步长（dt 0.0025）累加误差会多出第 6 次。照搬。
 - 【原版】脉冲钻 Lv10 第二束在主束右边 0.42 米：主束打出的坑半径约 0.7 米，第二束常常穿进坑里打到楼里面（或打空）；Lv10 / 20 / 30 那几下不开保险箱、不算保留楼误伤。照搬。
 - 【原版】爬塔蓝焰炮的大招冷却 = skill.cd 10 × 单武器调参 ultCdMul 7.6 = 76 秒（Lv20 −30% 也有 53 秒），比合同模式 10 秒长得多。是原版调参，照搬（出包前重导 TowerTune）。
+  → 1c2e7b6（M5tune）ultCdMul 16：160 秒（Lv20 112 秒），而且跨层保留（见下面「同步 1c2e7b6」）。
 - 【原版 → 233 改动】右上多了「超武」方块后，16:9 窄屏（568×320、667×375）整屏居中的爬塔顶栏会压住「整备」方块（568×320 约 18 CSS 像素；原版注释也只按 993 宽的安全区设计）。
   方块被压住点不着，233 版在压住时把顶栏往左挪到方块左边 6 像素（不越过左上金币；ui/hud.ts avoidTopRight，只在尺寸 / 缩放变化时量一次）；844×390、1280×590 不叠、不挪。
 - 【原版】超武截图（资料/超武与首页入口-截图）里巨锤 1.66×、脉冲钻 0.54× 和 2bf27d7 的 TowerTune 算出来的 1.78× / 4.07× 对不上（截图出自别的数值版本）；233 按 2bf27d7 数据走。
@@ -597,6 +655,28 @@ assets/scripts/
 - 【移植改动】ArsenalShared 从 arsenal-frame.ts 挪到 game/tower/arsenal/shared.ts（arsenal-frame 照旧导出）：武器模块要用 Boss 配额，直接 import arsenal-frame 会经它绕回注册表（tower-arsenal → arsenal/index → 武器 → arsenal-frame → tower-arsenal）。
 - 【移植改动】ctx.scene（makeCtx 第 2601 行 = Scene_）换成 setM4bEnv 注入的 FxScene；Shared.IsPaused 读的爬塔状态同样注入。
 - 【移植改动】M1–M4a 时没移植的超级武器在超武面板「视频解锁」/「装备」、Boss 卡「解锁<短名>」、失败卡 / 整备战前助推「试用<武器>」拦「暂未实装」：9 把都移植了，拦截去掉（同原版直接看视频）。
+
+同步原版 2bf27d7 → 1c2e7b6（port/sync129，2026-12-14，合同模式 + 爬塔）：
+- 【原版问题，233 没照搬，待用户 / 主会话定】**Wall.lua 的 LOSS_BY_CS 缓存**（15d2c5f 起，2bf27d7 / 1c2e7b6 都有，port/sync127 时漏看了）：按格子尺寸缓存「材质 → 横向支撑衰减」，
+  表在这个尺寸**第一次求支撑时**按当时的 Config.Materials 建好；solveSupportCore 查表是 `effLoss[mats[j]] or 砖的衰减`，不补查。城市包楼的材质是建楼时 Synty.RegisterMaterials 按楼注册的
+  （roof / slab / col / glass / stair / inner 的跨度和砖不同），所以这次启动里**后建的楼**这些材质一律按砖算，同一栋楼的塌法随前面建过哪栋楼变
+  （roof-float 里第 2 栋 syn_bungalow：单独建开局钉住 46 格，先建过任意一栋楼再建是 426 格）；只读分析器（爬塔超武）走 lossOf 会顺手补进表，补过以后又对了。
+  原版 feat/tower **3f29302（WIP，还没进 origin/main）已经改成按需补查**（注释「避免后注册材质命中旧 LOSS_BY_CS 缓存误用 brick 跨度」），结果和 233 每栋楼自己的 palLoss 一样。
+  233 没复现这个随启动历史变的结果（要照搬得按材质注册先后做一张全局表、再按「第一次求支撑」的时机冻住）；对拍时原版那边每栋楼前清空这张表（roof-float 注明）。要照搬请告诉我。
+- 【移植改动】resolveAnchors：原版用 pairs 遍历钉子（顺序不定）；保住哪些格子和顺序无关，233 孤立小块按下标从小到大查。只有「孤立小块被前面的小块顺带保住、不用再查」时，
+  只读分析器记的工作量和原版差 8 的倍数（只影响超武分帧塌落在哪一步让出，不影响掉哪些格子）；tower-wall-analyze 对拍时把原版的钉子表也按下标遍历。
+- 【原版】4f66ffd 之后开局钉子只剩「连着真支撑的那一片」：屋檐 / 雨棚 / 广告牌底下拆空会整片掉（以前挂在半空）；合同模式手感跟着变（第 2 单小平房外壳楼就有 46 格钉子）。照搬（原版修的就是这个）。
+- 【原版】ea83b40 注释说「0.25 米建筑严格不变」，但核爆切片现在一律带 maxCells（这一帧剩下的预算），0.25 米楼上的核爆也从 Wall:ApplyDamage 改走 damageWallSelective，结算路径其实变了。照搬。
+- 【原版】链枷截断上限里的半径倍率用没放大的 ballR，打桩机用放大后的 effRadius（两把口径不一样）。照搬。
+- 【原版】_shared.lua 的 Shared.TargetCellInfo 先 pcall(require "Game.TowerArsenal")，一定成功，后面那份兜底实现走不到（兜底里「命中保留楼」那一支也和 TowerArsenal 那份略有不同）；233 只留一份（arsenal/util.ts）。
+- 【原版】轨道炮末端爆裂注释写 0.22 秒，代码是 0.20 秒。照代码。
+- 【原版】f0f143e 后爬塔大招冷却很长（M5tune ultCdMul：蓝焰 160 秒、黑洞 73.5、空袭 163.5、龙卷风 288、核爆 960 秒 = 16 分钟，核爆 Lv10 704 秒），本次启动里跨层 / 退塔 / 回首页 / 打合同都按真实时间接着走
+  （关掉游戏就没了，原版也不存盘），整备 / 卡片 / 过图不再冻结，只有暂停菜单开着 / 正在看视频时冻结。照搬。
+- 【原版】f0f143e 也碰了合同模式：startContract / 自由拆 / 开合同板的 ars_.clear(true) 以前就不清合同的冷却，现在 ultCd 一律读当前武器那份（以前拿着超级武器或在塔里时置 0）。合同冷却 10 秒、几乎看不出差别。照搬。
+- 【原版】整备武器行「X 分 Y 秒」四舍五入，技能按钮 / 技能键 m:ss 向上取整：同一时刻整备写「1 分 14 秒」、技能键可能是「1:14」。照搬。
+- 【移植改动】原版 GameDebug.ResetUltCd(clearAll)、TouchPad.Debug.skillText 是调试口，233 没有对应的调试口（截图脚本直接清 skillCds），不搬。
+- 【测试】`npm run export-lua` 读的是原版**工作区**（`../TapTap/maker工程`），那边常在别的分支上有没进 origin/main 的 WIP；同步时一律从快照导：
+  `MAKER_REV=<提交> lua tools/export-lua.lua .cache/maker-<提交> assets/scripts/game/data`（快照由对拍测试 / export-tower 按 pin 自动 git archive）。
 
 ## 7. 233 平台验收（port/plat，2026-12-11 夜）
 
@@ -812,6 +892,31 @@ assets/scripts/
   新加「爬塔 HUD（手上核爆弹放完大招：技能键冷却、出手键「投雷」）」7 个按钮都在安全区外。ads 场景（新加核爆「视频解锁」关闭 / 失败 / 看完）、ads --ad none（超武面板拉到底也没有广告字样、点 M4a / M4b 都不拉视频）全过。
 - 性能：见第 7.1 节末「爬塔 M4b」。Mac 上满屏大招三档都 60 帧，没超预算。
 - 没验：真机触控手感 / 帧率 / 发热（尤其满屏核爆 / 两个黑洞 + 大塌方期间）；泛光开关对超武发光件的观感（泛光仍默认关）；同步原版最新 WEAPON_TUNE 后的复跑（主会话出包前）。
+
+同步 1c2e7b6 复验（port/sync129，2026-12-14，`sh tools/locked-build.sh` 的 build/web-mobile，369 个文件；这一轮没有新资源，构建后 0 个 .meta 改动、没有 `importer: "*"`）：
+- `npm test` 66/66（新 roof-float，约 18 秒：原版那边 589 栋要 16 秒）；`npx tsc --noEmit`（构建生成 temp/ 后）、`-p tsconfig.ui.json`、`npm run check:logic` 全过；`node tools/compat-check.mjs` → COMPAT_OK。
+  · 对拍：wall（5 栋 114 步）、roof-float（589 栋）、tower-wall-analyze（4 栋 × 1545 步）、tower-wall、tower-tune（404 层）、tower-flow / save / hud / fx、tower-arsenal-frame（85 步）、
+    tower-arsenal-m4a（原剧本 + 新四栋楼剧本 5 把 58–103 步）、tower-arsenal-m4b（原剧本 + 新四栋楼剧本 4 把 185–233 步）、level-site-tower（整图 + 第 22 / 34 层 lot）、district / district-steps / level-site 全部和 1c2e7b6 逐步一致。
+  · 数字变了的（都是原版改了；左 = master 14a6264，右 = port/sync129）：
+    - wall：Apartments_02 变体（钉住 52）塌落 7171 → 7200 格、单次最多 4609 → 4613（4f66ffd 钉子只保连着真支撑的那一片）。
+    - game-tower：第 1 层限时 03:57 → 03:47、碎渣折现 97 → 139 金币、杀进程重读余额 52930 → 55658（M5tune：COIN_PER_CELL 0.082 → 0.122、预期拆速 / 限时公式）。
+    - game-tower-m2：爬塔蓝焰炮大招冷却 76 → 160 秒（ultCdMul 7.6 → 16）；火箭攻击键倒计时 2.4 → 1.6 秒（ad_rocket cdMul 4.765 → 3.68）；冷却断言改成整备照走 / 暂停冻结 / 换层与退塔保留。
+    - game-tower-m3：第 21 层通关金币 +32723 → +41030（COIN_PER_CELL ↑、CLEAR_BONUS 0.0697 → 0.0427）、第 43 层倒偏通关奖 718 → 440（CLEAR_BONUS）、第 44 层疲软后墙耐久 ×21.88 → ×23.31
+      （REGION_BUMP 1.20 / 1.41 / 1.20 / 1.16 → 1.12 / 1.61 / 1.12 / 1.18、REGION_RAMP 2 → 3）、第 30 层实打 5.3 → 0.8 秒 / 第 62 层 16.3 → 19.0 秒（WEAPON_TUNE）；
+      词缀核对 heavy_load 第一次出现 第 25 → 34 层（第 25 层先抽到「限时抢工」后「钢筋加固」被剔出坏池，补抽变成「防爆墙」：e2deba7 互斥）。
+    - game-tower-m4a：第 21 层「d2」轨道炮 Lv30 连轰 34171 → 34170–34283 格、每帧峰值 2583 → 2562–2578、带配额碎块落地 114 → 111–114（railgun dmgMul 0.45 → 0.30、cdMul 2.35 → 4.10；塌落有真实时间片，几次跑略有出入，原来就记过）；新加大地块 ctx.HpScale 断言。
+    - game-tower-m4b：大招冷却 黑洞 6 → 73.5（Lv20 4 → 49）、空袭 9 → 163.5（Lv20 109）、龙卷风 12 → 288、核爆 30 → 960（Lv10 704）秒（ultCdMul 1 → 12.25 / 18.17 / 24 / 32），断言改成 W.SkillCooldown × ultCdMul；
+      冷却中再按的提示变成「冷却中 1:13」；Boss 层四把 Lv30 大招打掉 黑洞 17257 → 16948、空袭 17176 → 11559、龙卷风 9530 → 9189、核爆 17257 照旧（ultDmgMul 0.65 / 0.55 / 0.65 / 0.5，核爆切片带 maxCells）。
+    - game-tower-fullrun：第 240 层塔钱包 5,453,412 → 3,340,778（全流程照原版测试直接 Tower.onReached、不塌楼，钱包主要是通关奖：CLEAR_BONUS 0.0697 → 0.0427、REGION_BUMP 改）；
+      81–120 真拆压测打掉 35584 → 41088 格（WEAPON_TUNE 巨锤 / 火箭 / 蓝焰）；整图装 64 次、Boss 解锁 12 把这些照旧。
+    - level-site-tower：小镇 District 激活 50 → 51、冻结 46 → 47（e2deba7 每帧冻结拆空的楼）。
+- masks（844×390 / 568×320）：32 个弹层全部铺满（四角四边亮度比 0.19–0.57，都 < 0.9）、0 个按钮出屏 / 被裁 / 进安全区；「爬塔 HUD（手上核爆弹放完大招）」技能键现在显示 m:ss（16 分钟冷却），照样在安全区外。
+- 截图：`node tools/browser/run.mjs tools/browser/sync129-shots.mjs --gpu --size 844x390@2 --port 18542 --out .cache/sync129-shots/mobile`（电脑 `--pc --size 1280x590@1 --port 18543 … /pc`），各 5 张，0 页面报错
+  （唯一一条 ERR_FAILED 是 run.mjs 拦掉的百度统计）：黑洞放完大招手机技能键「1:12」（字号 0.44）、电脑按钮「⚡ 冷却 1:12」、再按提示「冷却中 1:12」、超武面板
+  「Lv10 黑洞吸附与剥蚀范围扩至 8 米 · 技能 1 分 14 秒 CD」/ 蓝焰「附带 2 分 40 秒 CD 大招」/ 没拥有的空袭「… · 技能 2 分 44 秒 CD」（说明里没有「N 秒 CD」时补一句）/ 核爆「16 分 0 秒 CD」、
+  面板开着冷却照走（71.4 → 69.1 秒）、换到第 21 层冷却还在（67 秒）、核爆「⚡ 冷却 15:58」。
+  和原版 `资料/爬塔验收/终验截图_7956a10/skill_new.png` 对照：技能键位置 / 圆环 / 下面的名字一致，原版那张是 f0f143e 之前的「73s / 163s / 288s」，m:ss 是 f0f143e 改的（原版没有之后的截图）。
+- 没验：真机；ads / persist / analytics 场景没重跑（这一轮没动广告 / 存档 / 埋点）；渲染没动，画面性能不变（没重跑 perf）。
 
 ### 7.1 画面升级分画质实测（port/render2，2026-12-13）
 

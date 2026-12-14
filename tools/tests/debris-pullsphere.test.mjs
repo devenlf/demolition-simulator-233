@@ -1,4 +1,4 @@
-// debris.ts 球形吸附 pullSphere 对拍原版 2bf27d7 Debris.PullSphere（爬塔 M4b：黑洞 / 龙卷风经 ctx.PullDebris 用）：
+// debris.ts 球形吸附 pullSphere 对拍原版 1c2e7b6 Debris.PullSphere（爬塔 M4b：黑洞 / 龙卷风经 ctx.PullDebris 用）：
 // 两边装同一个确定性随机数（voxel-stubs.lua 的 lcg 与 _voxel.mjs 的 lcg 同公式），同一栋 box 楼（oldhouse）被同一串伤害打碎（BreakCell 出碎块 + 碎屑），
 // 碎块落地后在几个中心点反复 PullSphere（新卷入 / 已在吸的改目标点 / 球外的不动 / 玩家磁吸中的不抢），跑帧看碎块飞到中心（合同模式收集回调）、
 // 碎屑直奔中心消失；再切成爬塔「碎渣生成即折现」（onTowerSpawn）：新打碎的只出碎屑，已有碎块被吸到中心直接折现（回调带中心坐标）。
@@ -209,4 +209,4 @@ assert.ok(arrivedTower > 0, '爬塔：被吸到中心的碎块直接折现（onT
 assert.ok(log.tower.some(e => Math.abs(e[0] - 1.5) < 1e-9 && Math.abs(e[1] - 2.4) < 1e-9 && Math.abs(e[2] + 0.8) < 1e-9), '折现回调带漩涡中心坐标')
 // 合同模式不调 pullSphere 时一切照旧：池里拿出来的碎块 / 碎屑不带球形吸附
 for (const p of [...D.pieces, ...D.chips]) assert.equal(p.pullMode, null)
-console.log(`debris-pullsphere ok：${script.length} 步、${snaps.length} 次摘要与原版 2bf27d7 Debris.PullSphere 一致（卷入 ${sphereNew} 次、合同收集 ${log.collected[2]} 块、爬塔折现 ${arrivedTower} 块）`)
+console.log(`debris-pullsphere ok：${script.length} 步、${snaps.length} 次摘要与原版 1c2e7b6 Debris.PullSphere 一致（卷入 ${sphereNew} 次、合同收集 ${log.collected[2]} 块、爬塔折现 ${arrivedTower} 块）`)

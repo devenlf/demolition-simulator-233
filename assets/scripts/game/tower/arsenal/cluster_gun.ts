@@ -1,11 +1,11 @@
-// #5 集束爆破枪 cluster_gun（50 层 Boss 解锁）≈ 原版 2bf27d7 scripts/Game/Arsenal/cluster_gun.lua（296 行，行号指它）。
+// #5 集束爆破枪 cluster_gun（50 层 Boss 解锁）≈ 原版 1c2e7b6 scripts/Game/Arsenal/cluster_gun.lua（310 行，行号指它；e8fc2ac 起大体素楼按格径放大爆炸 / 连爆半径）。
 // 粘性炸弹贴墙 1 秒后起爆，相邻 2 米内连环引爆，弹匣 6、打空装弹 1.2 秒（免耗材）；Lv10 弹匣 10、Lv20 引信 0.5 秒、Lv30 连爆范围 ×1.5。
 // 场上最多 20 颗（多了先炸最老的），每帧最多炸 3 颗；粘弹模型挂在 ctx.Fx.Root()（233：ArsenalFxRoot 的 ModelNode）。
 // 原版粘弹发光核 Mat.Glow(1.00, 0.22, 0.01, 1.55) 把发光倍率当透明度传了（PLAN 第 6 节）：233 按不透明自发光（fx-root opaqueMatGlow）。
 import type { ArsenalWeapon } from '../tower-arsenal'
 import { ModelNode, node, part } from '../../art/meshkit'
 import { color } from '../../art/mat-spec'
-import { ArsenalCtx, V3, along, critFactor, v } from './util'
+import { ArsenalCtx, V3, along, critFactor, targetCellInfo, v } from './util'
 import { ArsenalFxRoot, opaqueMatGlow } from './fx-root'
 
 const max = Math.max, min = Math.min, sin = Math.sin
@@ -35,6 +35,9 @@ export function installClusterGun(W: ArsenalWeapon): void {
   let reloadT = 0.0
   let detonateCount = 0
   let chainDetonations = 0
+  let lastTargetCell = 0.25
+  let lastRadius = 1.4
+  let lastChainR = 2.0
   const glow = () => W.colors!.glow
 
   // 第 85–93 行（粘弹材质）
@@ -106,7 +109,7 @@ export function installClusterGun(W: ArsenalWeapon): void {
   // 第 179–184 行（准星文字：装弹中 / 粘弹 n/m）
   W.AimText = () => (reloadT > 0 ? '装弹中' : `粘弹 ${ammo}/${maxAmmo}`)
 
-  // 第 186–236 行
+  // 第 189–244 行
   W.Fire = (ctx: ArsenalCtx) => {
     const lv = ctx.level ?? ctx.lv ?? 1
     W.SyncStats!(lv)
@@ -124,12 +127,17 @@ export function installClusterGun(W: ArsenalWeapon): void {
     const range = W.tool.range * (b.range ?? 1.0)
     const [critMul] = critFactor(ctx)
     const dmg = W.tool.damage * (b.dmg ?? 1.0) * critMul
-    const radius = W.tool.radius * rMul
-    const fuse = lv >= 20 ? 0.5 : 1.0
-    const chainR = 2.0 * (lv >= 30 ? 1.5 : 1.0)
-
     const hit = ctx.Raycast(ctx.origin, ctx.dir, range)
     const hp = hit ? v(hit.x, hit.y, hit.z) : along(ctx.origin, ctx.dir, min(16.0, range))
+    const [targetCell, cs] = targetCellInfo(ctx, hit, hp, 2.5)
+    const rScaleGrid = cs > 1.01 ? min(2.4, 1.0 + 0.5 * (cs - 1.0)) : 1.0
+    const radius = cs > 1.01 ? max(W.tool.radius * rMul * rScaleGrid, 2.0 * targetCell) : (W.tool.radius * rMul)
+    const fuse = lv >= 20 ? 0.5 : 1.0
+    const baseChainR = 2.0 * (lv >= 30 ? 1.5 : 1.0)
+    const chainR = cs > 1.01 ? max(baseChainR, radius * 1.15) : baseChainR
+    lastTargetCell = targetCell
+    lastRadius = radius
+    lastChainR = chainR
     const muz = ctx.muzzle ?? along(ctx.origin, ctx.dir, 0.45)
     ctx.Fx.SpawnBeam(muz, hp, 0.036, glow(), 0.11)
     ctx.Fx.SpawnBurst(hp, 0.35, glow(), 0.12)
@@ -148,7 +156,7 @@ export function installClusterGun(W: ArsenalWeapon): void {
     })
   }
 
-  // 第 238–266 行
+  // 第 246–274 行
   W.Update = (dt: number, ctx: ArsenalCtx) => {
     W.SyncStats!(ctx.level ?? ctx.lv ?? 1)
     if (reloadT > 0) {
@@ -183,7 +191,7 @@ export function installClusterGun(W: ArsenalWeapon): void {
 
   W.HasActive = () => bombs.length > 0 || reloadT > 0
 
-  // 第 272–283 行
+  // 第 280–294 行
   W.Clear = () => {
     for (const b of bombs) if (b.node && b.root) b.root.remove(b.node)
     bombs = []
@@ -193,7 +201,13 @@ export function installClusterGun(W: ArsenalWeapon): void {
     W.tool.magSize = maxAmmo
     detonateCount = 0
     chainDetonations = 0
+    lastTargetCell = 0.25
+    lastRadius = 1.4
+    lastChainR = 2.0
   }
 
-  W._DebugState = () => ({ ammo, maxAmmo, reloading: reloadT > 0, activeBombs: bombs.length, detonations: detonateCount, chainDetonations, bombs })
+  W._DebugState = () => ({
+    ammo, maxAmmo, reloading: reloadT > 0, activeBombs: bombs.length, detonations: detonateCount, chainDetonations, bombs,
+    targetCell: lastTargetCell, lastRadius, lastChainR,
+  })
 }

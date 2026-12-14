@@ -556,16 +556,29 @@ T.run(g, 0.5)
   T.run(g, 1.0)
   const cdA = g.ultCd
   assert.ok(cdA < cd1 - 0.9, '冷却在走')
-  // 弹层（整备）打开：冷却冻结
+  // 原版 1c2e7b6（f0f143e）：整备开着冷却照走（2bf27d7 是冻结），只有暂停菜单开着 / 正在看视频才冻结
   g.tower.openPrep()
   T.run(g, 1.0)
-  assert.ok(Math.abs(g.ultCd - cdA) < 1e-6, `整备开着冷却不走：${cdA.toFixed(2)} → ${g.ultCd.toFixed(2)}`)
+  assert.ok(Math.abs(g.ultCd - (cdA - 1.0)) < 0.03, `整备开着冷却照走：${cdA.toFixed(2)} → ${g.ultCd.toFixed(2)}`)
   g.tower.prepAction('close')
   T.run(g, 0.1)
-  // 冷却中再按：提示「充能中」（≤10 字）
+  const cdB = g.ultCd
+  g.openPause()
+  T.run(g, 1.0)
+  assert.ok(Math.abs(g.ultCd - cdB) < 1e-6, `暂停菜单开着冷却不走：${cdB.toFixed(2)} → ${g.ultCd.toFixed(2)}`)
+  g.closePause()
+  // 换层 / 进出塔（≈ ars_.clear(true)）：大招冷却跨层保留（原版 1c2e7b6，2bf27d7 是清掉）
+  g.clearTowerSkillCds()
+  assert.ok(Math.abs(g.ultCd - cdB) < 1e-6 && g.skillCds.has('tower:ad_plasma'), `换层后大招冷却留着：${g.ultCd.toFixed(2)}`)
+  // 冷却中再按：一分钟以上提示「冷却中 m:ss」，不到一分钟「充能中，还剩N秒」（≤10 字）
   T.run(g, 1 / 60, inp => { inp.press.skill = true })
   v = view()
   assert.ok(v.hud.ult.cd > 0, '冷却中')
+  {
+    const tip = g.hud.log.map(t => t.text).filter(t => t.startsWith('充能中') || t.startsWith('冷却中')).pop()
+    const c = Math.ceil(g.ultCd)
+    assert.equal(tip, c >= 60 ? `冷却中 ${Math.floor(c / 60)}:${String(c % 60).padStart(2, '0')}` : `充能中，还剩${c}秒`, `冷却中再按：${tip}`)
+  }
   // Lv20：冷却 −30%；Lv30：一次三发
   TowerSave.setWeaponLevel('ad_plasma', 20)
   assert.ok(Math.abs(Tower.skillCooldown(def) - cd1 * 0.7) < 1e-9, 'Lv20 大招冷却 −30%')
@@ -578,7 +591,7 @@ T.run(g, 0.5)
   assert.equal(g.adWeaponFx.projectiles.length - p0, 3, 'Lv30 一次三发')
   // 手机：技能键状态
   T.run(g, 0.2)
-  console.log(`  技能键：爬塔大招冷却 ${cd1.toFixed(1)} 秒、整备时冻结、Lv20 −30%、Lv30 三发 ✓`)
+  console.log(`  技能键：爬塔大招冷却 ${cd1.toFixed(1)} 秒、整备时照走 / 暂停菜单冻结、换层保留、一分钟以上「冷却中 m:ss」、Lv20 −30%、Lv30 三发 ✓`)
 }
 
 // ---------------------------------------------------------------- 9. tower_free_up / tower_overdrive：看完 / 关闭 / 失败
@@ -651,13 +664,17 @@ T.run(g, 0.5)
 // ---------------------------------------------------------------- 10. 提示 ≤10 字、退塔
 {
   assert.deepEqual(longTips, [], `局内提示都不超过 10 个字：${longTips.join(' / ')}`)
+  const keepCd = g.skillCds.get('tower:ad_plasma') ?? 0
+  assert.ok(keepCd > 1, `退塔前爬塔蓝焰炮还在冷却（${keepCd.toFixed(1)} 秒）`)
   Tower.exit()
   await settle()
   T.run(g, 0.2)
   assert.equal(Tower.active(), false)
   assert.equal(TowerFx.count(), 0, '退塔：TowerFx 清空')
-  assert.ok(!g.skillCds.has('tower:ad_plasma'), '退塔：爬塔大招冷却清掉')
-  console.log('  局内提示 ≤10 字、退塔清特效 / 冷却 ✓')
+  // 原版 1c2e7b6（f0f143e）：大招冷却本次启动里跨层 / 退塔保留（2bf27d7 退塔清掉），按真实时间接着走
+  const leftCd = g.skillCds.get('tower:ad_plasma') ?? 0
+  assert.ok(leftCd > 0 && leftCd <= keepCd, `退塔：爬塔大招冷却留着（${keepCd.toFixed(1)} → ${leftCd.toFixed(1)} 秒）`)
+  console.log('  局内提示 ≤10 字、退塔清特效、大招冷却留着 ✓')
 }
 
 console.log('game-tower-m2：破城巨锤模型 / 三段 / 无冷却 / 点按缓冲 / 冲击波 / 震裂区、升级与技能、三把档位、技能键、free_up / overdrive 广告 全部通过')

@@ -1,9 +1,10 @@
-// #9 空袭信标 airstrike（90 层 Boss 解锁）≈ 原版 2bf27d7 scripts/Game/Arsenal/airstrike.lua（793 行，行号指它）：沙黄 + 红灯。
+// #9 空袭信标 airstrike（90 层 Boss 解锁）≈ 原版 1c2e7b6 scripts/Game/Arsenal/airstrike.lua（843 行，行号指 2bf27d7 版 793 行；ea83b40 的改动另注）：沙黄 + 红灯。
 // 双模：出手键高能激光点射（冷却 0.45 秒，射程 48 米，命中半径 1.5，光束 0.13 秒渐细）；
 // 通用技能键扔信标（冷却 9 秒，Lv20 6 秒）：先多点宽幅 + 高层扫描找最近的前立面（5 × 3 条水平射线），信标 0.28 秒抛到立面前，
 // 立面上 4 个呼吸闪烁的落点预警圈 + 红灯慢闪 / 急闪 + 区域环，飞行 + 预警合计 3 秒后每 0.15 秒投 1 枚航弹，共 8 枚（Lv10 12 枚），
 // 沿立面横向 + 三层错落分布（水平射线贴合前立面、纵深不超 1.4 米）；航弹从视角上方斜向俯冲（29 米 / 秒，烟迹每 0.045 秒一团），
 // 落点半径 2.8、伤害 70；Lv30 收尾 0.25 秒后追加 1 枚巨弹（半径 × 1.8、伤害 × 2.6）。Boss 层开 60% 配额（同一波航弹共用，最后一枚落地才收尾释放）。
+// 1c2e7b6（ea83b40）：激光 / 航弹 / 巨弹的半径按目标楼格径放宽（Shared.gridRadius），架空楼（oy ≥ 0.5）的立面分排从 oy + 1.4 起步、探高跟着抬。
 // 特效节点（信标 / 预警圈 / 航弹 / 激光 / 爆点）挂在 Shared.ensureFxNode(ctx, 'AirstrikeFx')（./fx-scene.ts，主循环并进 TowerFx 一起画）。
 import type { ArsenalWeapon } from '../tower-arsenal'
 import type { Wall } from '../../wall'
@@ -29,12 +30,14 @@ interface Beacon {
   state: 'fly' | 'arming' | 'bombing'; flyT: number; flyDur: number; startPos: V3; pos: V3; facadePos: V3; facadeMaxY: number; facadeYBase: number; facadeYStep: number
   fwd: V3; right: V3; t: number; delay: number; chirpAcc: number; bombTotal: number; bombsLaunched: number; bombAcc: number
   hasMega: boolean; megaPending: boolean; megaDelay: number; dmgMul: number; radiusMul: number; power: number; ctx: ArsenalCtx | null
+  targetWall: Wall | null; targetCell: number; cs: number
   node: FxNode | null; lamp: FxNode | null; beam: FxNode | null; ring: FxNode | null; previewRings: { node: FxNode; phase: number }[]
   quota: ArsenalQuota | null; quotaRef: QuotaRef | null
 }
 interface Bomb {
   node: FxNode | null; trail: FxNode | null; warnNode: FxNode | null; warnBaseScale: number; pos: V3; target: V3; fwd: V3; dir: V3
   speed: number; traveled: number; maxDist: number; smokeAcc: number; isMega: boolean; dmgMul: number; radiusMul: number; power: number
+  targetWall: Wall | null; targetCell: number; cs: number
   quota: ArsenalQuota | null; quotaRef: QuotaRef | null; ctx: ArsenalCtx | null
 }
 interface Burst { node: FxNode; orb: FxNode; ring: FxNode; t: number; life: number; maxR: number }
@@ -42,7 +45,7 @@ interface Burst { node: FxNode; orb: FxNode; ring: FxNode; t: number; life: numb
 function newStats() {
   return {
     fires: 0, skills: 0, bombsSpawned: 0, bombsExploded: 0, megaBombsExploded: 0, warnRingsCreated: 0, smokePuffsSpawned: 0,
-    totalKilled: 0, lastBombTargets: [] as V3[], lastDmgMul: 0.0, lastRange: 0.0, lastIsCrit: false,
+    totalKilled: 0, lastBombTargets: [] as V3[], lastDmgMul: 0.0, lastRange: 0.0, lastIsCrit: false, lastTargetCell: 0.25, lastEffRadius: 0.0,
   }
 }
 
@@ -118,14 +121,18 @@ export function installAirstrike(W: ArsenalWeapon): void {
     stats.lastDmgMul = rc.dmgMul
     stats.lastRange = range
     stats.lastIsCrit = rc.isCrit
-    const [hitDist, hitPos] = Shared.raycast(ctx, rc.origin, rc.dir, range)
+    const [hitDist, hitPos, , hitWall] = Shared.raycast(ctx, rc.origin, rc.dir, range)
     const endPos = hitPos ?? add(rc.origin, mul(rc.dir, min(range, 36.0)))
     spawnLaserBeam(ctx, rc.muzzle, endPos)
     Shared.playSfx(ctx, 'impact_metal', { gain: 0.78, pitch: 1.35, minGap: 0.03 })
     if (hitDist != null && hitPos) {
-      const r = T().radius * rc.radiusMul
+      const baseR = T().radius * rc.radiusMul
+      const hitRef = hitWall ? { wall: hitWall } : null
+      const [r, targetCell] = Shared.gridRadius(ctx, baseR, hitRef, hitPos, { searchR: max(2.0, baseR + 1.5), minCells: 1.9, maxScale: 2.4, rate: 0.45 })
+      stats.lastTargetCell = targetCell
+      stats.lastEffRadius = r
       const d = T().damage * rc.dmgMul
-      const [killed] = Shared.damage(ctx, hitPos.x, hitPos.y, hitPos.z, r, d, rc.power, { kind: 'airstrike_laser', settle: false, deferSettle: true })
+      const [killed] = Shared.damage(ctx, hitPos.x, hitPos.y, hitPos.z, r, d, rc.power, { kind: 'airstrike_laser', settle: false, deferSettle: true, gridScaled: true, hit: hitRef })
       stats.totalKilled += killed
       if (killed > 0) {
         const hitWalls = Shared.collectAffectedWalls(ctx, hitPos, r)
@@ -147,7 +154,7 @@ export function installAirstrike(W: ArsenalWeapon): void {
     const frac = total > 1 ? ((idx - 1) / (total - 1) - 0.5) : 0.0
     const spanW = min(14.0, 9.0 + total * 0.35)
     const rowY = bc.facadeYBase + ((idx - 1) % 3) * bc.facadeYStep
-    const ty = max(1.2, min(bc.facadeMaxY, rowY))
+    const ty = max(bc.facadeYBase, min(bc.facadeMaxY, rowY)) // 1c2e7b6：下限从 1.2 改成分排起点（架空楼不往底层空气里投）
     for (const scaleW of [1.0, 0.55, 0.0]) {
       const tx = bc.facadePos.x + bc.right.x * (frac * spanW * scaleW)
       const tz = bc.facadePos.z + bc.right.z * (frac * spanW * scaleW)
@@ -197,7 +204,7 @@ export function installAirstrike(W: ArsenalWeapon): void {
     bombs.push({
       node, trail: trailNode, warnNode, warnBaseScale: isMega ? 3.4 : 2.2, pos: startPos, target: targetPos, fwd: bc.fwd, dir,
       speed: isMega ? 23.0 : 29.0, traveled: 0.0, maxDist: dist, smokeAcc: 0.0, isMega, dmgMul: bc.dmgMul, radiusMul: bc.radiusMul,
-      power: bc.power, quota: bc.quota, quotaRef: bc.quotaRef, ctx: bc.ctx,
+      power: bc.power, targetWall: bc.targetWall, targetCell: bc.targetCell, cs: bc.cs, quota: bc.quota, quotaRef: bc.quotaRef, ctx: bc.ctx,
     })
   }
 
@@ -218,14 +225,18 @@ export function installAirstrike(W: ArsenalWeapon): void {
     const hRight = unit(cross(v(0, 1, 0), hFwd))
     // 多点宽幅 + 高层扫描取最近的前立面深度（防普攻 / 窗洞让准星穿射把后墙当立面），轰炸中心照旧对准准星
     const baseY = max(1.6, rc.origin.y)
-    const [, hitPos] = Shared.raycast(ctx, rc.origin, throwDir, scanRange)
+    const [, hitPos, , hitWall] = Shared.raycast(ctx, rc.origin, throwDir, scanRange)
     let bestFwd: number | null = hitPos ? dot(sub(hitPos, rc.origin), hFwd) : null
+    let bestWall: Wall | null = (hitWall && !hitWall.protected) ? hitWall : null
     for (const yOff of [0.0, 2.8, 5.2]) {
       for (const sideOff of [0.0, -1.8, 1.8, -3.2, 3.2]) {
         if (!(yOff === 0.0 && sideOff === 0.0)) {
           const pStart = v(rc.origin.x + hRight.x * sideOff, baseY + yOff, rc.origin.z + hRight.z * sideOff)
-          const [dSide] = Shared.raycast(ctx, pStart, hFwd, scanRange)
-          if (dSide != null && (bestFwd == null || dSide < bestFwd)) bestFwd = dSide
+          const [dSide, , , dWall] = Shared.raycast(ctx, pStart, hFwd, scanRange)
+          if (dSide != null && (bestFwd == null || dSide < bestFwd)) {
+            bestFwd = dSide
+            if (dWall && !dWall.protected) bestWall = dWall
+          }
         }
       }
     }
@@ -239,15 +250,23 @@ export function installAirstrike(W: ArsenalWeapon): void {
       facadePos = v(endP.x, max(1.5, rc.origin.y), endP.z)
       landPos = v(endP.x, 0.15, endP.z)
     }
-    // 探测立面实际高度范围，纵向均匀分排
-    let facadeMaxY = max(4.5, facadePos.y + 3.0)
-    for (const probeH of [6.0, 9.0, 12.0]) {
+    // 1c2e7b6 第 419–443 行：探测立面实际高度范围，纵向均匀分排；架空高层（oy ≥ 0.5 米）按底面 oy + 1.4 起步，免得下面两排炸弹落进底层空气
+    const initHitRef = bestWall ? { wall: bestWall } : (hitWall ? { wall: hitWall } : null)
+    const [targetCell, cs, probeWall] = Shared.targetCellInfo(ctx, initHitRef, facadePos, 4.5)
+    const wallOy = (probeWall && !probeWall.protected) ? probeWall.oy : 0.0
+    const isElevatedWall = wallOy >= 0.5 && facadePos.y >= (wallOy - 0.5)
+    const facadeYBase = isElevatedWall ? (wallOy + 1.4) : 1.4
+    let facadeMaxY = max(facadeYBase + 3.1, facadePos.y + 3.0)
+    const probesY = isElevatedWall ? [facadeYBase + 4.6, facadeYBase + 7.6, facadeYBase + 10.6] : [6.0, 9.0, 12.0]
+    for (const probeH of probesY) {
       const rayStart = v(facadePos.x - hFwd.x * 5.0, probeH, facadePos.z - hFwd.z * 5.0)
       const [, topHit] = Shared.raycast(ctx, rayStart, hFwd, 9.0)
       if (topHit) facadeMaxY = max(facadeMaxY, topHit.y)
     }
-    const facadeYBase = 1.4
     const facadeYStep = max(1.6, (facadeMaxY - facadeYBase) / 2.2)
+    const [effUltR] = Shared.gridRadius(ctx, T().ultRadius * rc.radiusMul, probeWall ? { wall: probeWall } : initHitRef, facadePos, { searchR: 4.5, minCells: 2.0, maxScale: 2.2, rate: 0.40 })
+    stats.lastTargetCell = targetCell
+    stats.lastEffRadius = effUltR
     Shared.playSfx(ctx, 'whoosh', { gain: 0.85, minGap: 0.04 })
     Shared.shake(ctx, 0.15)
     let node: FxNode | null = null, lampNode: FxNode | null = null, beamNode: FxNode | null = null, ringNode: FxNode | null = null
@@ -274,11 +293,12 @@ export function installAirstrike(W: ArsenalWeapon): void {
       state: 'fly', flyT: 0.0, flyDur, startPos, pos: landPos, facadePos, facadeMaxY, facadeYBase, facadeYStep, fwd: hFwd, right: hRight,
       t: 0.0, delay: max(0.2, T().beaconDelay - flyDur), // 飞行 + 预警合计严格 3.0 秒开始投弹
       chirpAcc: 0.0, bombTotal, bombsLaunched: 0, bombAcc: 0.0, hasMega: rc.level >= 30, megaPending: rc.level >= 30, megaDelay: 0.25,
-      dmgMul: rc.dmgMul, radiusMul: rc.radiusMul, power: rc.power, ctx, node, lamp: lampNode, beam: beamNode, ring: ringNode, previewRings: [],
+      dmgMul: rc.dmgMul, radiusMul: rc.radiusMul, power: rc.power, targetWall: probeWall ?? bestWall ?? hitWall, targetCell, cs,
+      ctx, node, lamp: lampNode, beam: beamNode, ring: ringNode, previewRings: [],
       quota: null, quotaRef: null,
     }
     bc.quota = ArsenalShared.acquireBossQuota(ctx, W.id, bc, 0.60, rc.isBoss)
-    bc.quotaRef = { quota: bc.quota, token: bc, refs: 1, ctx, pos: facadePos, radius: T().ultRadius, hitWalls: [], hitWallSeen: new Set() }
+    bc.quotaRef = { quota: bc.quota, token: bc, refs: 1, ctx, pos: facadePos, radius: effUltR, hitWalls: [], hitWallSeen: new Set() }
     beacons.push(bc)
   }
 
@@ -413,10 +433,15 @@ export function installAirstrike(W: ArsenalWeapon): void {
         const pos = m.target
         const baseR = m.isMega ? (T().ultRadius * 1.8) : T().ultRadius
         const baseD = m.isMega ? (T().ultDamage * 2.6) : T().ultDamage
-        const r = baseR * m.radiusMul
+        const hitRef = m.targetWall ? { wall: m.targetWall } : null
+        const [r, bTargetCell] = Shared.gridRadius(m.ctx ?? ctx, baseR * m.radiusMul, hitRef, pos, {
+          searchR: max(2.5, baseR * m.radiusMul + 2.0), minCells: m.isMega ? 2.8 : 2.0, maxScale: 2.2, rate: 0.40,
+        })
+        stats.lastTargetCell = max(stats.lastTargetCell ?? 0.25, bTargetCell ?? 0.25)
+        stats.lastEffRadius = r
         const d = baseD * m.dmgMul
         const [killed] = Shared.damage(m.ctx ?? ctx, pos.x, pos.y, pos.z, r, d, m.power, {
-          kind: m.isMega ? 'airstrike_mega' : 'airstrike_bomb', settle: false, deferSettle: true, quota: m.quota,
+          kind: m.isMega ? 'airstrike_mega' : 'airstrike_bomb', settle: false, deferSettle: true, quota: m.quota, gridScaled: true, hit: hitRef,
         })
         if (killed > 0) {
           Shared.appendAffectedWalls(bombHitWalls, bombHitWallSeen, m.ctx ?? ctx, pos, r)

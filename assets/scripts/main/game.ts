@@ -1341,23 +1341,22 @@ export class MainGame {
 
   /**
    * 大招冷却按武器分开记（≈ main.lua skillCds_ / ars_.cdKey 第 1387–1392 行）：爬塔里蓝焰炮记在 "tower:ad_plasma"（和合同那份分开），
-   * 其余按武器 id（M4 的双模超级武器各一份）；爬塔冷却冻结时不走（第 5663–5669 行）
+   * 其余按武器 id（M4 的双模超级武器各一份）。原版 1c2e7b6（f0f143e）起这张表在本次启动里跨层 / 退塔 / 接单都保留，
+   * 按真实时间一直走，只有爬塔里暂停菜单开着或正在看视频时冻结（第 5779–5788 行）
    */
   readonly skillCds = new Map<string, number>()
   skillCdKey(tool: ToolDef | null): string | null {
     if (tool && tool.id === 'ad_plasma' && Tower.active()) return 'tower:ad_plasma'
     return tool ? tool.id : null
   }
-  /** ≈ ars_.clear(true) 的冷却部分：清爬塔的大招冷却（进塔 / 换层 / 接单），合同那份留着 */
+  /**
+   * ≈ ars_.clear(true)（进塔 / 换层 / 同图换层 / 接单 / 自由拆 / 开合同板 / 退塔）：清超武在途的队列 / 持续体和工具的出手冷却；
+   * 原版 1c2e7b6（f0f143e）起大招冷却不再清（爬塔和合同的都跨层 / 退塔保留），只按当前手上的武器重读一次 ultCd
+   */
   clearTowerSkillCds() {
-    for (const k of Array.from(this.skillCds.keys())) {
-      if (k === 'tower:ad_plasma') { this.skillCds.delete(k); continue }
-      const def = State.toolDef(k) as any
-      if (def && def.arsenal) this.skillCds.delete(k)
-    }
     const cur = this.tools.current() as ToolDef | null
     const ck = this.skillCdKey(cur)
-    this.ultCd = (ck && !(cur as any)?.arsenal && !Tower.active()) ? (this.skillCds.get(ck) ?? 0) : 0
+    this.ultCd = (ck && this.skillCds.get(ck)) || 0.0
     this.tools.resetTowerCooldowns()
     if (this.arsenal) this.arsenal.clear() // ars_.clear 的队列 / 预算 / 超武持续体部分
   }
@@ -1373,7 +1372,9 @@ export class MainGame {
     const cdKey = this.skillCdKey(tool)
     const curCd = cdKey ? (this.skillCds.get(cdKey) ?? 0) : 0
     if (curCd > 0) {
-      this.hud.showToast(`充能中，还剩${ceil(curCd)}秒`, WHITE, 1.2)
+      // 原版 1c2e7b6（f0f143e）：一分钟以上写 m:ss
+      const c = ceil(curCd)
+      this.hud.showToast(c >= 60 ? `冷却中 ${floor(c / 60)}:${String(c % 60).padStart(2, '0')}` : `充能中，还剩${c}秒`, WHITE, 1.2)
       return
     }
     const towerOn = Tower.active()
@@ -2755,6 +2756,7 @@ export class MainGame {
    */
   switchTowerFloor(def: any, hpMul: number, meta: any, swOpts?: any) {
     this.towerFloorReset()
+    this.clearTowerSkillCds() // ≈ ars_.clear(true)（原版 1c2e7b6 onSwitchFloor 加的：同图换层也清超武在途的东西 / 出手冷却）
     const isNight = (meta && meta.night === true) || def.special === 'night'
     this.applyLighting(isNight)
     const srcNo: number = def.level ?? (meta && meta.srcNo)
@@ -3450,8 +3452,10 @@ export class MainGame {
       this.world.updateModel(m.handle, m.node)
     }
 
-    // 大招冷却（原版 2bf27d7 第 5663–5669 行：按武器分开记，爬塔冷却冻结时不走）
-    if (!(towerOn && Tower.isCooldownPaused())) {
+    // 大招冷却（原版 1c2e7b6 第 5779–5788 行：按武器分开记、按真实时间一直走；只有爬塔里暂停菜单开着 / 正在看视频时冻结，
+    // 整备、卡片、过图、回首页照常走——2bf27d7 是 Tower.IsCooldownPaused 时都冻结）
+    const pauseSkill = towerOn && (AdService.isBusy() || this.popups.isOpen('pause'))
+    if (!pauseSkill) {
       for (const [sid, scd] of Array.from(this.skillCds)) {
         const ncd = max(0.0, scd - realDt)
         if (ncd > 0) this.skillCds.set(sid, ncd); else this.skillCds.delete(sid)

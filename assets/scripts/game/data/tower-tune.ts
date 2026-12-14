@@ -68,8 +68,18 @@ export const TOWER_TUNE: any = {
       "short": "加速"
     }
   ],
+  "ARCH_TIME_MUL": {
+    "assembly": 2,
+    "assembly_elite": 4.1,
+    "cooling": 1.55,
+    "highrise": 1.3,
+    "hotel3": 1.1,
+    "supertall": 3.3
+  },
+  "BIG_SITE_CELLS": 184000,
+  "BIG_SITE_TIME_MUL": 1.33,
   "BOSS_TARGET_CAP": 78000,
-  "CLEAR_BONUS": 0.0697,
+  "CLEAR_BONUS": 0.0427,
   "CLEAR_KIND_MUL": {
     "boss": 5,
     "elite": 1.5,
@@ -78,7 +88,7 @@ export const TOWER_TUNE: any = {
     "normal": 1
   },
   "COIN_BUY": 2,
-  "COIN_PER_CELL": 0.082,
+  "COIN_PER_CELL": 0.122,
   "COIN_TOOLS": [
     {
       "baseRate": 50,
@@ -142,9 +152,19 @@ export const TOWER_TUNE: any = {
   "DAILY_FREE_UP_CAP": 6,
   "EXP_RATE_F10": 9,
   "EXP_RATE_F4": 18,
-  "EXP_RATE_GROWTH_CAP": 1.38,
-  "EXP_RATE_GROWTH_DIV": 50,
-  "EXP_RATE_LATE_SCALE": 1.54,
+  "EXP_RATE_GROWTH_CAP": 2.75,
+  "EXP_RATE_GROWTH_DIV": 15.5,
+  "EXP_RATE_HIGH_SCALE": 1.22,
+  "EXP_RATE_LATE_SCALE": 1.11,
+  "EXP_RATE_MID_SCALE": 0.78,
+  "EXP_RATE_SEG_SCALE": {
+    "10": 1.17,
+    "4": 1.28,
+    "5": 1.1,
+    "6": 1.62,
+    "7": 1.25,
+    "9": 0.87
+  },
   "FLOOR_COIN": 1.0088,
   "FRAGILE_RATE_MUL": 3.5,
   "FRAGILE_TARGET_SLOPE": 0.45,
@@ -181,12 +201,12 @@ export const TOWER_TUNE: any = {
   "M2_SUPER_IDS": ["ad_pulse","ad_rocket","ad_plasma"],
   "MAX_TOOLBAR_SLOTS": 9,
   "REGION_BUMP": {
-    "21": 1.2,
-    "41": 1.41,
-    "61": 1.2,
-    "81": 1.16
+    "21": 1.12,
+    "41": 1.61,
+    "61": 1.12,
+    "81": 1.18
   },
-  "REGION_RAMP": 2,
+  "REGION_RAMP": 3,
   "REVIVE_SECONDS": 30,
   "SAVE_COIN_THRESHOLD": 50,
   "SAVE_FLUSH_SEC": 4,
@@ -269,6 +289,7 @@ export const TOWER_TUNE: any = {
   "SUPER_WEAPONS": [
     {
       "baseRate": 95,
+      "costAnchorFloor": 5,
       "id": "tower_hammer",
       "kind": "ad",
       "name": "破城巨锤",
@@ -385,12 +406,12 @@ export const TOWER_TUNE: any = {
     }
   ],
   "TIER_LAG": 10,
-  "TIME_BOSS_MUL": 1.25,
+  "TIME_BOSS_MUL": 1.32,
   "TIME_FINAL_MAX": 560,
   "TIME_MAX_BOSS": 470,
-  "TIME_MAX_NORM": 415,
+  "TIME_MAX_NORM": 470,
   "TIME_MIN_EARLY": 160,
-  "TIME_MIN_LATE": 60,
+  "TIME_MIN_LATE": 35,
   "TIME_SLACK": 1.92,
   "UP_BASE": 2.8,
   "WEAKEN_EXTRA_STEP": 0.06,
@@ -402,64 +423,70 @@ export const TOWER_TUNE: any = {
   "WEAPON_LV_MAX": 30,
   "WEAPON_TUNE": {
     "ad_plasma": {
-      "cdMul": 3.62,
-      "dmgMul": 3.4,
+      "cdMul": 4.35,
+      "dmgMul": 3.2,
       "radiusMul": 0.76,
       "shockMul": 1,
-      "ultCdMul": 7.6,
-      "ultDmgMul": 0.7,
+      "ultCdMul": 16,
+      "ultDmgMul": 0.78,
       "ultRadiusMul": 0.76
     },
     "ad_pulse": {
-      "cdMul": 6.85,
-      "dmgMul": 2.2,
+      "cdMul": 2.85,
+      "dmgMul": 0.64,
       "radiusMul": 0.76,
       "shockMul": 1
     },
     "ad_rocket": {
-      "cdMul": 4.765,
-      "dmgMul": 0.94,
+      "cdMul": 3.68,
+      "dmgMul": 0.56,
       "radiusMul": 0.76,
       "shockMul": 1
     },
     "airstrike": {
-      "cdMul": 1,
-      "dmgMul": 1,
-      "radiusMul": 1,
-      "shockMul": 1
+      "cdMul": 3.35,
+      "dmgMul": 0.62,
+      "radiusMul": 0.78,
+      "shockMul": 1,
+      "ultCdMul": 18.17,
+      "ultDmgMul": 0.55,
+      "ultRadiusMul": 0.76
     },
     "ball": {
-      "cdMul": 1.22,
-      "dmgMul": 1.65,
+      "cdMul": 1.481,
+      "dmgMul": 3.6,
       "radiusMul": 0.78,
       "shockMul": 1
     },
     "black_hole": {
-      "cdMul": 1,
-      "dmgMul": 1,
-      "radiusMul": 1,
-      "shockMul": 1
+      "cdMul": 3.45,
+      "dmgMul": 0.72,
+      "radiusMul": 0.8,
+      "shockMul": 1,
+      "ultCdMul": 12.25,
+      "ultDmgMul": 0.65,
+      "ultRadiusMul": 0.76
     },
     "chain_hammer": {
-      "cdMul": 1.65,
-      "dmgMul": 0.8,
+      "cdMul": 1.776,
+      "dmgMul": 0.9,
       "radiusMul": 0.8,
       "shockMul": 1,
       "ultCdMul": 1,
       "ultDmgMul": 1
     },
     "cluster_gun": {
-      "cdMul": 1,
-      "dmgMul": 0.95,
-      "radiusMul": 0.95,
+      "cdMul": 1.05,
+      "dmgMul": 0.45,
+      "radiusMul": 0.88,
       "shockMul": 1,
       "ultCdMul": 1,
       "ultDmgMul": 1
     },
     "cutter": {
       "cdMul": 0.22,
-      "dmgMul": 15,
-      "radiusMul": 1.1,
+      "dmgMul": 13,
+      "radiusMul": 1.125,
       "shockMul": 1
     },
     "drill": {
@@ -469,14 +496,14 @@ export const TOWER_TUNE: any = {
       "shockMul": 1
     },
     "excavator": {
-      "cdMul": 1.11,
-      "dmgMul": 7.5,
+      "cdMul": 1.145,
+      "dmgMul": 7.2,
       "radiusMul": 0.98,
       "shockMul": 1
     },
     "flail": {
-      "cdMul": 0.95,
-      "dmgMul": 1,
+      "cdMul": 1.762,
+      "dmgMul": 0.195,
       "radiusMul": 0.92,
       "shockMul": 1,
       "ultCdMul": 1,
@@ -489,28 +516,31 @@ export const TOWER_TUNE: any = {
       "shockMul": 1
     },
     "longarm": {
-      "cdMul": 0.81,
-      "dmgMul": 9.5,
+      "cdMul": 0.902,
+      "dmgMul": 6.9,
       "radiusMul": 1.12,
       "shockMul": 1
     },
     "nuke": {
-      "cdMul": 1,
-      "dmgMul": 1,
-      "radiusMul": 1,
-      "shockMul": 1
+      "cdMul": 3,
+      "dmgMul": 0.135,
+      "radiusMul": 0.78,
+      "shockMul": 1,
+      "ultCdMul": 32,
+      "ultDmgMul": 0.5,
+      "ultRadiusMul": 1
     },
     "quake_piler": {
-      "cdMul": 0.22,
-      "dmgMul": 1,
+      "cdMul": 0.378,
+      "dmgMul": 0.146,
       "radiusMul": 1,
       "shockMul": 1,
       "ultCdMul": 1,
       "ultDmgMul": 1
     },
     "railgun": {
-      "cdMul": 2.35,
-      "dmgMul": 0.45,
+      "cdMul": 4.1,
+      "dmgMul": 0.3,
       "radiusMul": 0.76,
       "shockMul": 1,
       "ultCdMul": 1,
@@ -523,10 +553,13 @@ export const TOWER_TUNE: any = {
       "shockMul": 1
     },
     "tornado": {
-      "cdMul": 1,
-      "dmgMul": 1,
-      "radiusMul": 1,
-      "shockMul": 1
+      "cdMul": 3.54,
+      "dmgMul": 0.55,
+      "radiusMul": 0.78,
+      "shockMul": 1,
+      "ultCdMul": 24,
+      "ultDmgMul": 0.65,
+      "ultRadiusMul": 1
     },
     "tower_hammer": {
       "cdMul": 1,

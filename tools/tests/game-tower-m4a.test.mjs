@@ -391,6 +391,15 @@ async function equipAt(id, lv, floor = 7) {
     const s0 = w.solid
     for (let k = 0; k < 8; k++) { g.tools.resetTowerCooldowns(); shoot(faceWall(6, w), 1.0, 0.4) }
     T.run(g, 3)
+    // ctx.HpScale（原版 1c2e7b6 7956a10）大地块分支：本层地块里格数最多的激活主楼 hpMul × towerHpMul（街边单是 site.main）
+    {
+      const srcNo = TowerTune.floorMeta(Tower.displayFloor()).srcNo
+      const mains = g.district.plotSlots(srcNo).filter(s => s.wall && !s.wall.protected && s.state === 'active' && s.def && s.def.main && !s.def.keep)
+      const top = mains.reduce((a, s) => (!a || (s.cells || 0) > (a.cells || 0) ? s : a), null)
+      assert.ok(top && g.site.main == null, '第 21 层主楼由 District 管')
+      const want = (top.wall.hpMul ?? 1) * (top.wall.towerHpMul ?? 1)
+      assert.ok(Math.abs(g.arsenal.ctx.HpScale() - want) < 1e-9 && want > 1, `ctx.HpScale = 本层最大激活主楼 hpMul × towerHpMul（${g.arsenal.ctx.HpScale()} / ${want}）`)
+    }
     ArsenalFrame.beginFrame = orig
     const busy = perFrame.filter(n => n > 0)
     assert.ok(s0 - w.solid > 2000, `大地块主楼被打掉一大片（${s0 - w.solid} 格）`)

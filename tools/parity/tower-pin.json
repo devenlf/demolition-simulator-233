@@ -1,1 +1,1 @@
-{ "commit": "2bf27d7", "note": "爬塔对拍 / 导出基线（原版 feat/tower = origin/main 2bf27d7，自测 1.0.27）。独立于 maker-pin.json（合同模式同步用），合并后两个应该都指向同一个提交；爬塔数值还在调，出包前 node tools/export-tower.mjs <新提交> 再同步一次" }
+{ "commit": "1c2e7b6", "note": "爬塔对拍 / 导出基线（原版 origin/main 1c2e7b6 = Maker 1.0.29；2026-12-14 port/sync129 从 2bf27d7 同步：M3 词缀互斥 / lot 空壳预算、M4a 大体素尺度缩放 / 地震桩动态锚点 / ctx.HpScale、M4b TargetCellInfo / 大招冷却跨层保留、M5tune 数值）。和 maker-pin.json 指向同一个提交；爬塔数值还在调，出包前 node tools/export-tower.mjs <新提交> 再同步一次" }

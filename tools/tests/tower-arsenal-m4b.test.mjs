@@ -1,5 +1,5 @@
-// 爬塔 M4b 四把双模超级武器整条链对拍原版 2bf27d7（tools/parity/tower-pin.json）：
-//   原版那边：真 Wall.lua 墙 + main.lua 抠出来的 ars_ 分帧塌落队列（第 1062–1427、1484–2040 行）+ ctx（ensureCtx 第 2042–2527 行）
+// 爬塔 M4b 四把双模超级武器整条链对拍原版 1c2e7b6（tools/parity/tower-pin.json）：
+//   原版那边：真 Wall.lua 墙 + main.lua 按标记抠出来的 ars_ 分帧塌落队列（ars_ 表 … expandPiecesCapped、damageWallSelective … finishHit）+ ctx（ensureCtx，带 HpScale）
 //            + 真 Game/Arsenal/_shared.lua + 真武器模块 Game/Arsenal/<id>.lua（black_hole / airstrike / tornado / nuke，经 TowerArsenal.Register 规范化）；
 //            _shared.lua 依赖的 Game.Mat / Game.Debris / Game.Player / Game.Tower 换成记录用的桩，假场景节点（voxel-stubs 的 NewNode 补上 GetChild / GetChildren /
 //            摘掉父节点的 Remove）当 ctx.scene，四元数换成 Urho3D 语义的（欧拉 / 角 + 轴 / 两向量之间）；
@@ -10,6 +10,8 @@
 //   分帧塌落批次（Collapse.Spawn 格数 + 配额来源）、塌落飘字、每栋墙剩余实心格、这一帧用掉的格数（≤ 3000）、队列长度、挂着的 deferSettle 数、
 //   武器统计（GetStats：核爆分圈数 / 单帧最多格数 / 黑洞剥蚀步数 / 龙卷风批次 / 航弹数 …）、
 //   特效节点（ArsenalM4bFx 下每个带模型的节点：名字、模型、材质颜色、是否启用、世界位置 / 四元数 / 缩放）。
+// 第二组楼（1c2e7b6 ea83b40 新逻辑）：0.5 / 1 米格的楼（Shared.GridRadius 放宽半径，核爆切片球 / 层距、黑洞剥蚀 / 龙卷风每次上限）、
+//   架空 14 米的楼（空袭立面从 oy + 1.4 分排、龙卷风从楼底面高度起）。
 // 时间预算（os.clock 6 / 18 毫秒）两边都用常数时钟关掉，只比格数 / 工作量预算。
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -26,13 +28,19 @@ const S = await loadVoxel([
 const { Wall, TowerArsenal, ArsenalFrame, ArsenalSettle, ArsenalShared, Shared, setM4bEnv, FxScene, dumpFxScene, createArsenalCtx } = S
 
 const mainLines = readFileSync(join(TOWER_MAKER, 'scripts/main.lua'), 'utf8').split('\n')
-const chunk = (a, b) => mainLines.slice(a - 1, b).join('\n')
-const C1 = chunk(1062, 1427)   // ars_ 表 … expandPiecesCapped
-const C2 = chunk(1484, 2040)   // damageWallSelective … finishHit
-const C3 = chunk(2042, 2527)   // ensureCtx
-assert.ok(C1.startsWith('ars_ = {') && C1.includes('function ars_.expandPiecesCapped'), 'main.lua 行号变了：ars_ 片段')
-assert.ok(C2.includes('local function damageWallSelective') && C2.trim().endsWith('end') && C2.includes('function ars_.finishHit'), 'main.lua 行号变了：damageWallSelective / finishHit')
-assert.ok(C3.startsWith('function ars_.ensureCtx()') && C3.trim().endsWith('end') && C3.includes('PullDebris = function'), 'main.lua 行号变了：ensureCtx')
+// 按标记抠片段（原版 main.lua 每次同步行号都会挪；1c2e7b6 是第 1067–1432、1478–2084、2086–2626 行）
+const findLine = (pred, from = 0) => { for (let i = from; i < mainLines.length; i++) if (pred(mainLines[i])) return i; throw new Error('main.lua 找不到片段') }
+const endOf = i => findLine(l => l === 'end', i + 1)
+const span = (a, b) => mainLines.slice(a, b + 1).join('\n')
+const c1a = findLine(l => l === 'ars_ = {')
+const C1 = span(c1a, endOf(findLine(l => l.startsWith('function ars_.expandPiecesCapped'), c1a)))   // ars_ 表 … expandPiecesCapped
+const c2a = findLine(l => l.startsWith('--- 内部辅助：按球体范围损伤单个 Wall'))
+const C2 = span(c2a, endOf(findLine(l => l.startsWith('function ars_.finishHit'), c2a)))   // damageWallSelective … finishHit
+const c3a = findLine(l => l === 'function ars_.ensureCtx()')
+const C3 = span(c3a, endOf(c3a))   // ensureCtx（1c2e7b6 起带 HpScale）
+assert.ok(C1.startsWith('ars_ = {') && C1.includes('function ars_.expandPiecesCapped'), 'main.lua 片段变了：ars_ 片段')
+assert.ok(C2.includes('local function damageWallSelective') && C2.includes('groundBandHeight') && C2.trim().endsWith('end') && C2.includes('function ars_.finishHit'), 'main.lua 片段变了：damageWallSelective / finishHit')
+assert.ok(C3.startsWith('function ars_.ensureCtx()') && C3.trim().endsWith('end') && C3.includes('HpScale = function') && C3.includes('PullDebris = function'), 'main.lua 片段变了：ensureCtx')
 
 const LUA_PRE = `MAKER = ${JSON.stringify(TOWER_MAKER)}\nrequire('voxel-stubs')\ncache.GetResourceFileName = function(_, p) return MAKER .. '/assets/' .. p end\n`
 const MAT_HOUSE = {
@@ -79,7 +87,10 @@ local function finishTransitIfTargetHit(w, n, damaged) end
 local function loadStoreys(w, ix, iy, iz) return (iy % 7) * 0.35 end
 local function loadPenalty(s, tool) if s <= 0 then return 1.0, 0 end return max(0.6, 1.0 / (1.0 + 0.1 * s)), (s >= 2.0) and 1 or 0 end
 local Collapse = { Spawn = function(w, cells, vm, q) lg({ 'spawn', w.name, #cells, q and q.tag or 'nil' }) end }
-local District = { DependentsOf = function() return {} end, Wake = function() end }
+local District = { DependentsOf = function() return {} end, Wake = function() end, Loaded = function() return false end, PlotSlots = function() return {} end, Slots = function() return {} end }
+local Contract = { def = nil }
+-- ctx.HpScale（1c2e7b6）读的：Site.main（剧本 hpenv 设）/ 爬塔兜底 Tower.DisplayFloor / IsFragile / HpMul
+HPENV = {}
 local Props = { DamageSphere = function(x, y, z, r, d, p) lg({ 'props', x, y, z, r, d, p }) end, Raycast = function() return nil end }
 local Crates = { SetPlayerHit = function() end, NoteTrialCells = function() end }
 local State = { stats = {}, ToolDef = function() return nil end }
@@ -103,7 +114,9 @@ for _, nm in ipairs({ 'SpawnBurst', 'SpawnRing', 'SpawnBeam', 'SpawnArcChain', '
 end
 local V2 = {
   TowerArsenal = require('Game.TowerArsenal'),
-  Tower = { Active = function() return true end, InTransit = function() return false end, MaxStat = function() end, RollCrit = function() return 1.0, false end },
+  Tower = { Active = function() return true end, InTransit = function() return false end, MaxStat = function() end, RollCrit = function() return 1.0, false end,
+    DisplayFloor = function() return HPENV.floor end, IsFragile = function() return HPENV.fragile == true end, HpMul = function() return HPENV.towerHpMul end },
+  TowerTune = { FloorMeta = function() return nil end },
   Training = { Note = function() end },
   TowerFx = Fx,
 }
@@ -386,7 +399,7 @@ function runLua(id, wallDefs, ops, seed, protect = []) {
 }
 
 // ---------------------------------------------------------------- 楼和剧本
-function boxDef(id, origin) {
+function boxDef(id, origin, cell, name) {
   const rec = runTowerLua(LUA_PRE + `
 local bp = require('Game.Buildings').Get('${id}')
 local rec = {}
@@ -395,10 +408,11 @@ print(json({ rec = rec, nx = bp.nx, ny = bp.ny, nz = bp.nz, material = bp.materi
   origin = { bp.origin.x, bp.origin.y, bp.origin.z }, name = bp.name }))`, { stubs: false })
   const o = origin ?? rec.origin
   return {
-    lua: origin ? `(function() local bp = require('Game.Buildings').Get('${id}'); bp.origin = Vector3(${o[0]}, ${o[1]}, ${o[2]}); return bp end)()` : `require('Game.Buildings').Get('${id}')`,
+    lua: origin ? `(function() local bp = require('Game.Buildings').Get('${id}'); bp.origin = Vector3(${o[0]}, ${o[1]}, ${o[2]})` +
+      (cell ? `; bp.cell = ${cell}; bp.name = '${name}'; bp.label = '${name}'` : '') + `; return bp end)()` : `require('Game.Buildings').Get('${id}')`,
     ts: () => ({
-      name: rec.name, nx: rec.nx, ny: rec.ny, nz: rec.nz, material: rec.material, patterns: Array.isArray(rec.patterns) ? {} : rec.patterns, seed: rec.seed,
-      origin: { x: o[0], y: o[1], z: o[2] },
+      name: name ?? rec.name, ...(name ? { label: name } : {}), nx: rec.nx, ny: rec.ny, nz: rec.nz, material: rec.material, patterns: Array.isArray(rec.patterns) ? {} : rec.patterns, seed: rec.seed,
+      origin: { x: o[0], y: o[1], z: o[2] }, ...(cell ? { cell } : {}),
       build: set => { for (const r of rec.rec) set(r[0], r[1], r[2], r[3]) },
     }),
   }
@@ -411,10 +425,18 @@ const SHACK = {
 }
 const WALLS = [OLDHOUSE, SHACK, TOWER]
 const probe = buildWalls(WALLS)
+// 第二组楼（1c2e7b6 新逻辑）：0.5 米格老房子、1 米格小屋、架空在 14 米高的商店（≈ hotel3 塔楼 oy = 14）+ 它底下一栋地面小屋
+const BIG_WALLS = [
+  boxDef('oldhouse', [30, 0, -2], 0.5, 'oh05'),
+  boxDef('shack', [-50, 0, 20], 1.0, 'sh10'),
+  boxDef('shop', [0, 14, 40], 0.25, 'shopEl'),
+  boxDef('shack', [0.5, 0, 40.5], 0.25, 'shGnd'),
+]
+const bigProbe = buildWalls(BIG_WALLS)
 
 /** 站在楼外 dist 米、朝楼上随机一点（第 wi 栋）；yMax 限制瞄准高度 */
-function aim(R, wi, dist, yMax = 3.5) {
-  const [x0, y0, z0, x1, y1, z1] = probe[wi].bounds()
+function aim(R, wi, dist, yMax = 3.5, walls = probe) {
+  const [x0, y0, z0, x1, y1, z1] = walls[wi].bounds()
   const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2
   const t = [x0 + (x1 - x0) * (0.2 + 0.6 * R()), y0 + Math.min(yMax, (y1 - y0)) * (0.15 + 0.7 * R()), z0 + (z1 - z0) * (0.2 + 0.6 * R())]
   const a = R() * Math.PI * 2
@@ -466,6 +488,41 @@ function weaponOps(id, seed) {
   frames(20)
   ops.push({ k: 'clear' })
   frames(5)
+  return ops
+}
+
+const unitTo = (o, t) => { const d = [t[0] - o[0], t[1] - o[1], t[2] - o[2]]; const l = Math.hypot(...d); return { o, d: d.map(x => x / l) } }
+
+/**
+ * 1c2e7b6 新逻辑剧本（第二组楼）：0.5 / 1 米格的楼普攻 + 大招（GridRadius 放宽半径、核爆切片球 / 层距、黑洞剥蚀 600 格、龙卷风 850 格），
+ * 架空楼（站在 14 米高的裙楼上 / 站地上朝上：空袭立面从 oy + 1.4 分排、龙卷风从楼底面高度起）
+ */
+function bigOps(id, seed) {
+  const R = lcg(seed)
+  const ops = []
+  const frames = (n, dt = 1 / 60) => ops.push({ k: 'frame', n, dt })
+  const [chunks, per] = { nuke: [22, 8], black_hole: [24, 8], tornado: [30, 12], airstrike: [28, 9] }[id]
+  const ult = () => { for (let c = 0; c < chunks; c++) frames(per, c % 5 === 4 ? 1 / 30 : 1 / 60) }
+  for (const lv of [1, 30]) {
+    for (const wi of [0, 1]) {
+      for (let s = 0; s < 2; s++) {
+        ops.push({ k: 'fire', ...aim(R, wi, 3 + R() * 4, 4.0, bigProbe), lv, b: boost(R, s === 1) })
+        for (let f = 0; f < 4; f++) frames(6)
+      }
+      ops.push({ k: 'skill', ...aim(R, wi, id === 'nuke' ? 8 : 5, 3, bigProbe), lv, boss: lv === 30 && wi === 1, b: boost(R) })
+      ult()
+    }
+  }
+  const [x0, y0, z0, x1] = bigProbe[2].bounds()
+  const cx = (x0 + x1) / 2
+  ops.push({ k: 'skill', ...unitTo([cx + 0.2, y0 + 1.6, z0 - 6.0], [cx - 0.3, y0 + 1.5, z0 + 0.1]), lv: 30, b: boost(R) })   // 站裙楼上
+  ult()
+  ops.push({ k: 'fire', ...unitTo([cx + 0.2, y0 + 1.6, z0 - 6.0], [cx + 0.5, y0 + 1.2, z0 + 0.1]), lv: 10, b: boost(R) })
+  for (let f = 0; f < 4; f++) frames(6)
+  ops.push({ k: 'skill', ...unitTo([cx + 0.3, 1.6, z0 - 6.0], [cx, y0 + 1.0, z0 + 0.1]), lv: 20, b: boost(R) })            // 站地上朝上
+  ult()
+  ops.push({ k: 'clear' })
+  frames(3)
   return ops
 }
 
@@ -524,6 +581,29 @@ IDS.forEach((id, i) => {
   if (id === 'airstrike') assert.ok(maxOf('bombsExploded') >= 8 + 12 + 12 + 13 && maxOf('megaBombsExploded') >= 1 && maxOf('warnRingsCreated') > 40, '空袭：8 / 12 枚 + Lv30 巨弹 + 预警圈')
   void st
 })
+// 第二组楼：大体素 / 架空
+const bigSeen = {}
+IDS.forEach((id, i) => {
+  const ops = bigOps(id, 801 + i)
+  const seed = 9300 + i
+  const L = runLua(id, BIG_WALLS, ops, seed)
+  const T = runTs(id, BIG_WALLS, ops, seed)
+  compare(id + '（大体素 / 架空）', T, L)
+  stat(T)
+  const last = T.res[T.res.length - 1]
+  const cells = new Set(T.res.map(r => r.stats.lastTargetCell))
+  bigSeen[id] = cells
+  if (id === 'airstrike') {
+    const ys = T.res.flatMap(r => (r.stats.lastBombTargets || []).map(p => p[1]))
+    assert.ok(ys.some(y => y >= 15.4 - 1e-6) && ys.some(y => y < 6), `空袭：架空楼立面从 oy + 1.4 = 15.4 米起分排、地面楼照旧（航弹落点高度 ${Math.min(...ys).toFixed(2)}–${Math.max(...ys).toFixed(2)}）`)
+  }
+  if (id === 'tornado') {
+    const ys = T.res.map(r => r.stats.lastEndPos && r.stats.lastEndPos[1]).filter(y => y != null)
+    assert.ok(ys.some(y => y >= 14 - 1e-9 && y < 15), `龙卷风：站地上瞄架空楼，从楼底面 14 米起（终点高度 ${[...new Set(ys)].join(' / ')}）`)
+  }
+  console.log(`  ${id}（大体素 / 架空）：${ops.length} 步一致（目标格子 ${[...cells].join(' / ')}；四栋楼剩 ${last.solid.join(' / ')} 格）`)
+})
+for (const id of IDS) assert.ok(bigSeen[id].has(0.5) && bigSeen[id].has(1), `${id}：0.5 / 1 米格的楼都打到了（GridRadius）`)
 // 龙卷风碰到保留楼：沿表面切向滑行、不拆它（老房子当保留楼，从外面斜着放过去）
 {
   const R = lcg(777)
@@ -549,4 +629,4 @@ IDS.forEach((id, i) => {
 }
 assert.ok(maxFrameUsed <= 3000, `单帧 ≤3000 格（实测 ${maxFrameUsed}）`)
 assert.ok(spawns > 1000 && dmgCalls > 500 && chips > 300 && pulls > 50, `剧本确实打出了东西（塌落 ${spawns} 格、Damage ${dmgCalls} 次、碎屑 ${chips}、吸渣 ${pulls}）`)
-console.log(`tower-arsenal-m4b ok：4 把双模超武（普攻 + 大招 + 持续体）+ _shared.lua 与原版 2bf27d7 逐步一致（Damage ${dmgCalls} 次、分帧塌落 ${spawns} 格、碎屑 ${chips} 块、吸渣 ${pulls} 次、单帧最多 ${maxFrameUsed} 格、特效节点峰值 ${fxNodesPeak}）`)
+console.log(`tower-arsenal-m4b ok：4 把双模超武（普攻 + 大招 + 持续体）+ _shared.lua 与原版 1c2e7b6 逐步一致（Damage ${dmgCalls} 次、分帧塌落 ${spawns} 格、碎屑 ${chips} 块、吸渣 ${pulls} 次、单帧最多 ${maxFrameUsed} 格、特效节点峰值 ${fxNodesPeak}）`)

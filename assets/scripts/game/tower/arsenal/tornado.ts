@@ -1,4 +1,4 @@
-// #11 龙卷风发生器 tornado（110 层 Boss 解锁）≈ 原版 2bf27d7 scripts/Game/Arsenal/tornado.lua（627 行，行号指它）：银 + 青绿。
+// #11 龙卷风发生器 tornado（110 层 Boss 解锁）≈ 原版 1c2e7b6 scripts/Game/Arsenal/tornado.lua（675 行，行号指 2bf27d7 版 627 行；ea83b40 的改动另注）：银 + 青绿。
 // 双模：出手键风刃连发（冷却 0.4 秒，38 米 / 秒直飞，命中半径 1.6）；通用技能键放龙卷风（冷却 12 秒）：
 // 从脚前 2.5 米沿瞄准的水平方向以 3.8 米 / 秒直行 8 秒（Lv10 12 秒），每 0.25 秒批处理一次——在 1.8 / 5.2 / 8.6 米三个高度各打一个半径 2.2 的球
 // （伤害 45 × 0.25）、把 r + 3 米里的碎渣吸向风柱（ctx.PullDebris），每 4 批在下一个安静帧做一次支撑塌方；碰到保留楼沿表面切向滑行，可拆的楼直接穿过去。
@@ -22,7 +22,7 @@ const sin = Math.sin, cos = Math.cos, min = Math.min, max = Math.max, floor = Ma
 interface Blade { node: FxNode | null; pos: V3; dir: V3; speed: number; traveled: number; maxDist: number; rc: M4bRc; ctx: ArsenalCtx | null }
 interface Cyclone {
   pos: V3; startPos: V3; distMoved: number; moveDir: V3; speed: number; t: number; duration: number; batchAcc: number; batchRuns: number
-  radius: number; dmgMul: number; power: number; level: number; ctx: ArsenalCtx | null; hitWalls: Wall[]; hitWallSeen: Set<Wall>
+  baseRadius: number; radius: number; dmgMul: number; power: number; level: number; ctx: ArsenalCtx | null; hitWalls: Wall[]; hitWallSeen: Set<Wall>
   node: FxNode | null; strips: { node: FxNode; phase: number }[]; rings: { node: FxNode; phase: number }[]; rocks: { node: FxNode; phase: number }[]
   quota: ArsenalQuota | null; pendingSettle?: boolean; settleWaitFrames?: number
 }
@@ -31,7 +31,7 @@ interface Burst { node: FxNode; orb: FxNode; ring: FxNode; t: number; life: numb
 function newStats() {
   return {
     fires: 0, skills: 0, batchRuns: 0, endBursts: 0, totalKilled: 0, debrisPulled: 0, activeSphereDebris: 0, lastTravelDist: 0.0,
-    lastEndPos: null as V3 | null, maxActiveCyclones: 0, maxStepMs: 0.0, lastDmgMul: 0.0, lastRange: 0.0, lastIsCrit: false,
+    lastEndPos: null as V3 | null, maxActiveCyclones: 0, maxStepMs: 0.0, lastDmgMul: 0.0, lastRange: 0.0, lastIsCrit: false, lastTargetCell: 0.25, lastEffRadius: 0.0,
   }
 }
 
@@ -75,11 +75,14 @@ export function installTornado(W: ArsenalWeapon): void {
     cy.hitWallSeen = cy.hitWallSeen ?? new Set()
     if (cy.level >= 30) {
       stats.endBursts++
-      const burstR = cy.radius * 1.9
-      const burstD = T().endBurstDamage * cy.dmgMul
       const bPos = v(cy.pos.x, max(0.8, cy.pos.y + 1.8), cy.pos.z)
+      const baseBurstR = (cy.baseRadius ?? cy.radius) * 1.9
+      const [burstR, endCell] = Shared.gridRadius(activeCtx, baseBurstR, null, bPos, { searchR: max(3.5, baseBurstR + 2.0), minCells: 2.5, maxScale: 2.0, rate: 0.35 })
+      stats.lastTargetCell = max(stats.lastTargetCell ?? 0.25, endCell ?? 0.25)
+      stats.lastEffRadius = burstR
+      const burstD = T().endBurstDamage * cy.dmgMul
       const [killed] = Shared.damage(activeCtx, bPos.x, bPos.y, bPos.z, burstR, burstD, cy.power, {
-        kind: 'tornado_end_burst', settle: false, deferSettle: true, quota: cy.quota,
+        kind: 'tornado_end_burst', settle: false, deferSettle: true, quota: cy.quota, gridScaled: true,
       })
       burstKilled = killed
       stats.totalKilled += killed
@@ -110,7 +113,14 @@ export function installTornado(W: ArsenalWeapon): void {
     cy.batchRuns++
     cy.hitWalls = cy.hitWalls ?? []
     cy.hitWallSeen = cy.hitWallSeen ?? new Set()
-    const r = cy.radius
+    // 1c2e7b6：每批按龙卷风柱附近目标楼的格径重新放宽半径（大体素楼每次最多 850 格）
+    const [r, batchCell, batchCs] = Shared.gridRadius(activeCtx, cy.baseRadius ?? cy.radius, null, add(cy.pos, v(0, 3.0, 0)), {
+      searchR: max(4.5, (cy.baseRadius ?? cy.radius) + 2.5), minCells: 2.0, maxScale: 2.2, rate: 0.40,
+    })
+    cy.radius = r
+    stats.lastTargetCell = max(stats.lastTargetCell ?? 0.25, batchCell ?? 0.25)
+    stats.lastEffRadius = r
+    const stepMaxCells = (batchCs && batchCs > 1.01) ? 850 : undefined
     const batchDmg = (T().ultDamage * cy.dmgMul) * T().batchInterval
     const heights = [1.8, 5.2, 8.6]
     let batchKilled = 0
@@ -118,7 +128,7 @@ export function installTornado(W: ArsenalWeapon): void {
       if (cy.quota && cy.quota.exhausted()) break
       const hyPos = v(cy.pos.x, max(0.3, cy.pos.y + hy), cy.pos.z)
       const [k] = Shared.damage(activeCtx, hyPos.x, hyPos.y, hyPos.z, r, batchDmg, cy.power, {
-        kind: 'tornado_batch', settle: false, deferSettle: true, quota: cy.quota,
+        kind: 'tornado_batch', settle: false, deferSettle: true, quota: cy.quota, gridScaled: true, maxCells: stepMaxCells,
       })
       if (k > 0) Shared.appendAffectedWalls(cy.hitWalls, cy.hitWallSeen, activeCtx, hyPos, r)
       batchKilled += k
@@ -178,12 +188,19 @@ export function installTornado(W: ArsenalWeapon): void {
     let hDir = v(rc.dir.x, 0.0, rc.dir.z)
     if (len(hDir) < 0.05) hDir = v(0.0, 0.0, 1.0)
     else hDir = mul(hDir, 1 / len(hDir))
-    const startPos = v(rc.origin.x + hDir.x * 2.5, max(0.0, rc.origin.y - 1.5), rc.origin.z + hDir.z * 2.5)
+    // 1c2e7b6：瞄准的是架空楼（oy ≥ 0.5）而人站在它底面以下时，龙卷风从楼的底面高度起
+    const [, , , aimWall] = Shared.raycast(ctx, rc.origin, rc.dir, 36.0)
+    let startY = max(0.0, rc.origin.y - 1.5)
+    if (aimWall && !aimWall.protected && (aimWall.oy ?? 0) >= 0.5 && rc.origin.y < aimWall.oy) startY = aimWall.oy
+    const startPos = v(rc.origin.x + hDir.x * 2.5, startY, rc.origin.z + hDir.z * 2.5)
     const dur = rc.level >= 10 ? 12.0 : T().ultDuration
-    const rad = T().ultRadius * rc.radiusMul
+    const baseRad = T().ultRadius * rc.radiusMul
+    const [rad, initCell] = Shared.gridRadius(ctx, baseRad, aimWall ? { wall: aimWall } : null, startPos, { searchR: 8.0, minCells: 2.0, maxScale: 2.2, rate: 0.40 })
+    stats.lastTargetCell = initCell
+    stats.lastEffRadius = rad
     const cy: Cyclone = {
       pos: startPos, startPos, distMoved: 0.0, moveDir: hDir, speed: T().moveSpeed, t: 0.0, duration: dur, batchAcc: 0.0, batchRuns: 0,
-      radius: rad, dmgMul: rc.dmgMul, power: rc.power, level: rc.level, ctx, hitWalls: [], hitWallSeen: new Set(),
+      baseRadius: baseRad, radius: rad, dmgMul: rc.dmgMul, power: rc.power, level: rc.level, ctx, hitWalls: [], hitWallSeen: new Set(),
       node: null, strips: [], rings: [], rocks: [], quota: null,
     }
     cy.quota = ArsenalShared.acquireBossQuota(ctx, W.id, cy, 0.60, rc.isBoss)
@@ -252,14 +269,18 @@ export function installTornado(W: ArsenalWeapon): void {
     while (bi < blades.length) {
       const b = blades[bi]
       const step = b.speed * dt
-      const [hitDist, hitPos] = Shared.raycast(b.ctx ?? ctx, b.pos, b.dir, step + 0.25)
+      const [hitDist, hitPos, , hitWall] = Shared.raycast(b.ctx ?? ctx, b.pos, b.dir, step + 0.25)
       const nextPos = hitPos ?? add(b.pos, mul(b.dir, step))
       const hitGround = nextPos.y <= 0.1
       b.traveled += hitDist ?? step
       if (hitDist != null || hitGround || b.traveled >= b.maxDist) {
-        const r = T().radius * b.rc.radiusMul
+        const hitRef = hitWall ? { wall: hitWall } : null
+        const baseR = T().radius * b.rc.radiusMul
+        const [r, targetCell] = Shared.gridRadius(b.ctx ?? ctx, baseR, hitRef, nextPos, { searchR: max(2.0, baseR + 1.5), minCells: 1.9, maxScale: 2.4, rate: 0.45 })
+        stats.lastTargetCell = targetCell
+        stats.lastEffRadius = r
         const d = T().damage * b.rc.dmgMul
-        const [killed] = Shared.damage(b.ctx ?? ctx, nextPos.x, nextPos.y, nextPos.z, r, d, b.rc.power, { kind: 'tornado_blade', settle: false, deferSettle: true })
+        const [killed] = Shared.damage(b.ctx ?? ctx, nextPos.x, nextPos.y, nextPos.z, r, d, b.rc.power, { kind: 'tornado_blade', settle: false, deferSettle: true, gridScaled: true, hit: hitRef })
         if (killed > 0) Shared.appendAffectedWalls(bladeSettleWalls, bladeSettleSeen, b.ctx ?? ctx, nextPos, r)
         stats.totalKilled += killed
         Shared.spawnChips(nextPos.x, nextPos.y, nextPos.z, r, 6, 'concrete', false)

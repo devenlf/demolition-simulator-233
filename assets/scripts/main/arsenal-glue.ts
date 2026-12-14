@@ -20,6 +20,7 @@ import { State } from '../game/state'
 import { Buffs } from '../game/buffs'
 import { Flow } from '../game/flow'
 import { Crates } from '../game/crates'
+import { Contract } from '../game/contract'
 import { Training } from '../game/training'
 import { Collapse } from '../game/collapse'
 import { AdService } from '../game/ads'
@@ -99,6 +100,7 @@ export class ArsenalGlue {
       isBoss: () => this.isBoss,
       rollCrit: () => Tower.rollCrit(),
       mainWall: () => g.site.main,
+      hpScale: () => this.hpScale(),
       fx: this.fxApi(),
       sfx: (name, opts) => g.sfx(name, opts),
       shake: t => g.player.addTrauma(t),
@@ -111,6 +113,54 @@ export class ArsenalGlue {
       now: () => this.time,
       pullDebris: (center, radius, strength) => this.pullDebris(center, radius, strength),
     })
+  }
+
+  /**
+   * ≈ ctx.HpScale（原版 1c2e7b6 main.lua 第 2117–2171 行，7956a10）：当前目标楼的综合耐久缩放 hpMul × towerHpMul（flail / quake_piler 截断上限用）。
+   * 街边单（1–20 层）= Site.main；大地块 / 整图（21 层起）= 本层（合同 def.level / 爬塔 FloorMeta.srcNo）地块里格数最多的激活主楼（没有主楼取第一栋激活的、
+   * 再没有取第一栋非保留楼）；都没有时爬塔按 Tower.IsFragile / HpMul 兜底；否则 1
+   */
+  private hpScale(): number {
+    const g = this.g
+    const main = g.site.main
+    if (main) return (main.hpMul ?? 1.0) * (main.towerHpMul ?? 1.0)
+    const D = g.district
+    if (D.loaded()) {
+      let srcNo: number | null = null
+      const def: any = Contract.def
+      if (def && def.level) srcNo = def.level
+      else if (Tower.active()) {
+        const meta = TowerTune.floorMeta(Tower.displayFloor())
+        srcNo = meta ? meta.srcNo : null
+      }
+      let slots = srcNo ? D.plotSlots(srcNo) : null
+      if (!slots || slots.length === 0) slots = D.slots()
+      let picked: Wall | null = null, pickedMainCells = -1
+      for (const s of slots) {
+        const w = s ? (s.wall as unknown as Wall | null | undefined) : null
+        if (w && !w.protected && s.state === 'active') {
+          const d = s.def
+          if (d && d.main && !d.keep) {
+            if ((s.cells || 0) > pickedMainCells) { picked = w; pickedMainCells = s.cells || 0 }
+          } else if (!picked) {
+            picked = w
+          }
+        }
+      }
+      if (!picked) {
+        for (const s of slots) {
+          const w = s ? (s.wall as unknown as Wall | null | undefined) : null
+          if (w && !w.protected) { picked = w; break }
+        }
+      }
+      if (picked) return (picked.hpMul ?? 1.0) * (picked.towerHpMul ?? 1.0)
+    }
+    if (Tower.active()) {
+      const def: any = Contract.def
+      const f = (def && def.towerFloor) || Tower.displayFloor()
+      if (f) return Tower.isFragile(f) ? 1.0 : (Tower.hpMul(f) || 1.0)
+    }
+    return 1.0
   }
 
   /**

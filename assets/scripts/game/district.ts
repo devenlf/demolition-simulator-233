@@ -16,7 +16,9 @@
 //
 // 爬塔（原版 2bf27d7，爬塔 M3 移植）：towerMode（21–80 层）/ towerWholeWorld（41–80 整图）两个开关，默认关、普通合同保持原逻辑：
 //   · towerMode：腾不出预算时 0.5 秒内不再为同样大（或更大）的楼重试（roomFail 退避）；代理不投影、170 米绘制距离；卸载时放掉楼型缓存
-//   · towerWholeWorld：冻结时整栋拆空的楼记 emptyDone（不再复建、不再唤醒）；腾预算 / 超预算时多几档兜底（空楼 → 远楼 → 配楼 → 比它远的）
+//   · towerWholeWorld：腾预算 / 超预算时多几档兜底（远楼 → 配楼 → 比它远的）
+//   · 原版 1c2e7b6（e2deba7 lot 空壳预算修复）起整个 towerMode（21 层起，大地块也算）：冻结时整栋拆空的楼记 emptyDone（不再复建、不再唤醒）；
+//     腾预算 / 超预算 / 每帧先冻结已经拆空（solid ≤ 0）的活楼（findDeadActiveVictim），0.5 秒退避只在真腾不出时生效
 //   · 优先层（wakePlot）：本层主楼按格数从大到小插队；腾预算时不挤掉本层主楼
 //   · freezeOutside / resetSlotsWhere / plotSlots / measurePlot：整图换层、重开本层、按层量方
 // 原版 2bf27d7 建网格那一步改成「攒满 2 毫秒再让出」（只影响分帧节奏、不影响结果），233 照旧每块让出一次，合同模式的分帧步数不变。
@@ -170,7 +172,7 @@ export interface DistrictSlot {
   frozenNode?: any
   /** 冻结时已拆的格子下标（0 基） */
   destroyed?: number[] | null
-  /** （爬塔整图，原版 2bf27d7 s.emptyDone）冻结时已经拆空：不再复建、不再唤醒 */
+  /** （爬塔，原版 s.emptyDone；2bf27d7 只在整图，1c2e7b6 起整个 towerMode）冻结时已经拆空：不再复建、不再唤醒 */
   emptyDone?: boolean | null
   lastTouch: number
   activeSince: number
@@ -454,9 +456,10 @@ export class District {
     const list: number[] = []
     const cb = w.cellb, hp = w.hp
     for (let i = 0; i < cb.length; i++) if (cb[i] >= 4 && hp[i] <= 0) list.push(i)
+    // 原版 1c2e7b6 这里爬塔拆空的楼先 RebuildDirty 再冻结（冻结外观别留着拆之前的块）：233 的 freezeWall 本来就先把脏块画上（World.freezeWall v.sync()）
     s.destroyed = list
-    // 原版 2bf27d7：整图里拆空了的楼冻结后不再复建（`towerWholeWorld and (solid <= 0) or nil`：没拆空是 nil）
-    s.emptyDone = this.towerWholeWorld && w.solid <= 0 ? true : null
+    // 原版 1c2e7b6（e2deba7）：爬塔里拆空了的楼冻结后不再复建（`towerMode and (solid <= 0) or nil`；2bf27d7 只在整图）
+    s.emptyDone = this.towerMode && w.solid <= 0 ? true : null
     this.removeWall(w)
     if (this.leanFreeze && this.towerWholeWorld && (list.length === 0 || s.emptyDone)) {
       // 233 版省内存（见 leanFreeze）：没拆过的退回代理，拆空的什么都不留
@@ -481,13 +484,29 @@ export class District {
     this.stats_.freezes++
   }
 
+  /** 爬塔（原版 1c2e7b6 findDeadActiveVictim）：已经拆空（solid ≤ 0）、不在建的活楼里格数最多的那栋（冻结它马上腾出预算、不会再复建）；不是爬塔返回 null */
+  private findDeadActiveVictim(keep: DistrictSlot | null): DistrictSlot | null {
+    if (!this.towerMode) return null
+    let best: DistrictSlot | null = null, bestCells = -1
+    for (const s of this.slots_) {
+      if (s !== keep && s.state === 'active' && s.wall && s.wall.solid <= 0
+        && !(this.job_ && this.job_.slot === s) && s.cells > bestCells) {
+        best = s; bestCells = s.cells
+      }
+    }
+    return best
+  }
+
   /**
    * 腾预算：先撤掉比它远、还在排队的；再冻结比它远（或在 25 米外）、5 秒没被动过的已激活楼，从最远的开始。
-   * 爬塔（原版 2bf27d7）：不挤掉本层主楼（除非要建的就是本层主楼）；整图另有几档兜底（空楼 → 1.25 倍半径外 → 配楼 → 比它远的）
+   * 爬塔（原版 2bf27d7）：不挤掉本层主楼（除非要建的就是本层主楼）；整图另有几档兜底（1.25 倍半径外 → 配楼 → 比它远的）；
+   * 原版 1c2e7b6：爬塔先冻结已经拆空的空壳（findDeadActiveVictim），没有再走上面这些
    */
   private makeRoom(need: number, keep: DistrictSlot): boolean {
     const keepPri = keep ? this.isPriorityMain(keep) : false
     while (this.activeCells() + need > this.budget) {
+      const deadVictim = this.findDeadActiveVictim(keep)
+      if (deadVictim) { this.freeze(deadVictim); continue }
       let qi = -1, qd = keep.dist
       this.queue_.forEach((s, i) => { if (s !== keep && s.dist > qd && (keepPri || !this.isPriorityMain(s))) { qi = i; qd = s.dist } })
       if (qi >= 0) {
@@ -504,7 +523,6 @@ export class District {
             }
           }
         } else {
-          let vDead: DistrictSlot | null = null, deadCells = -1
           let vFar: DistrictSlot | null = null, farDist = -1
           let vAux: DistrictSlot | null = null, auxDist = -1
           let vDist: DistrictSlot | null = null, anyDist = -1
@@ -515,15 +533,13 @@ export class District {
               if (idle && (!pri || keepPri) && (s.dist > this.radius || s.dist > keep.dist + 5.0) && s.dist > vd) {
                 victim = s; vd = s.dist
               }
-              // 空墙冻结后会标 emptyDone 不再复建，可立即释放预算（不引发抖动）
-              if (s.wall && s.wall.solid <= 0 && s.cells > deadCells) { vDead = s; deadCells = s.cells }
               // 超过 1.25 倍唤醒半径的槽位不会被 update 自动唤起，可安全淘汰（同样遵守 idleFreeze 冷却）
               if (idle && !pri && s.dist > this.radius * 1.25 && s.dist > farDist) { vFar = s; farDist = s.dist }
               if (idle && !pri && !(s.def && s.def.main) && s.dist > auxDist) { vAux = s; auxDist = s.dist }
               if (idle && (!pri || keepPri) && s.dist > keep.dist && s.dist > anyDist) { vDist = s; anyDist = s.dist }
             }
           }
-          victim = victim || vDead || vFar || vAux || vDist
+          victim = victim || vFar || vAux || vDist
         }
         if (!victim) return false
         this.freeze(victim)
@@ -532,15 +548,17 @@ export class District {
     return true
   }
 
-  /** 超预算时冻结（预算调小、或者别的原因超了）：先撤排队的，再冻结最远、没在用的；爬塔整图再兜底空楼 / 1.35 倍半径外的 */
+  /** 超预算时冻结（预算调小、或者别的原因超了）：爬塔先冻结已经拆空的空壳（原版 1c2e7b6），再撤排队的，再冻结最远、没在用的；爬塔整图再兜底 1.35 倍半径外的 */
   private enforce(): void {
     while (this.activeCells() > this.budget) {
-      if (this.queue_.length > 0) {
+      const vDead = this.findDeadActiveVictim(null)
+      if (vDead) {
+        this.freeze(vDead)
+      } else if (this.queue_.length > 0) {
         const s = this.queue_.pop()!
         s.state = s.destroyed ? 'frozen' : 'proxy'
       } else {
         let victim: DistrictSlot | null = null, vd = -1
-        let vDead: DistrictSlot | null = null, deadCells = -1
         let vFar: DistrictSlot | null = null, farDist = -1
         const useFallback = this.towerWholeWorld === true
         for (const s of this.slots_) {
@@ -548,14 +566,12 @@ export class District {
             const idle = this.clock_ - Math.max(s.lastTouch, s.activeSince) > this.idleFreeze
             if (idle && s.dist > this.radius && s.dist > vd) {
               victim = s; vd = s.dist
-            } else if (useFallback && s.wall && s.wall.solid <= 0 && s.cells > deadCells) {
-              vDead = s; deadCells = s.cells
             } else if (useFallback && idle && s.dist > this.radius * 1.35 && s.dist > farDist) {
               vFar = s; farDist = s.dist
             }
           }
         }
-        victim = victim || vDead || vFar
+        victim = victim || vFar
         if (!victim) return
         this.freeze(victim)
       }
@@ -572,8 +588,10 @@ export class District {
   /** 申请激活（排队）；front = 插到最前（被炸 / 被砸到时） */
   request(s: DistrictSlot, front?: boolean): boolean {
     if (s.state !== 'proxy' && s.state !== 'frozen') return true
-    // 原版 2bf27d7：爬塔里刚腾不出预算，0.5 秒内同样大（或更大）的楼不再重试（省掉每帧整表扫描）
-    if (this.towerMode && this.roomFailCells_ !== null && this.clock_ < this.roomFailUntil_ && s.cells >= this.roomFailCells_) return false
+    // 原版 2bf27d7：爬塔里刚腾不出预算，0.5 秒内同样大（或更大）的楼不再重试（省掉每帧整表扫描）；
+    // 1c2e7b6：预算其实够、或者有拆空的空壳可冻结时不退避
+    if (this.towerMode && this.roomFailCells_ !== null && this.clock_ < this.roomFailUntil_ && s.cells >= this.roomFailCells_
+      && this.activeCells() + s.cells > this.budget && !this.findDeadActiveVictim(s)) return false
     if (!this.makeRoom(s.cells, s)) {
       if (this.towerMode) {
         this.roomFailUntil_ = this.clock_ + 0.5
@@ -820,6 +838,13 @@ export class District {
     }
     // 原版 table.sort 不稳定，同距离的先后可能不同（只影响同一帧排队顺序）
     want.sort((a, b) => a.dist - b.dist)
+    // 原版 1c2e7b6（e2deba7）：爬塔里已经拆空、0.25 秒没被动过的活楼马上冻结（不占预算、不再复建）
+    if (this.towerMode) {
+      for (const s of this.slots_) {
+        if (s.state === 'active' && s.wall && s.wall.solid <= 0 && !(this.job_ && this.job_.slot === s)
+          && this.clock_ - Math.max(s.lastTouch, s.activeSince) > 0.25) this.freeze(s)
+      }
+    }
     this.enforce()
     // 原版 2bf27d7：有优先层（爬塔本层）时每帧先补本层主楼（大的先）
     if (this.priorityFloor_ !== null) {

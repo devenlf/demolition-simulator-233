@@ -1,4 +1,4 @@
-// #8 电磁轨道炮 railgun（80 层 Boss 解锁）≈ 原版 2bf27d7 scripts/Game/Arsenal/railgun.lua（297 行，行号指它）。
+// #8 电磁轨道炮 railgun（80 层 Boss 解锁）≈ 原版 1c2e7b6 scripts/Game/Arsenal/railgun.lua（317 行，行号指它；e8fc2ac 起大体素楼按格径放大隧道 / 横切 / 末端爆裂）。
 // 按住蓄力 1.2 秒松开（伤害 × 蓄力，最少 0.35），直线贯穿 1.5 米隧道（每 0.85 米一个采样球、最多 64 个）+ 贯通线上每 4 米一道 3.2 米宽的横切冲击波；
 // Lv10 隧道 2 米、Lv20 蓄力 0.8 秒（tool.charge 跟着改）、Lv30 贯通末端 0.2 秒后二次爆裂（半径 3.4 米、伤害 × 1.15 × 冲击倍率）。
 import type { ArsenalWeapon } from '../tower-arsenal'
@@ -9,17 +9,19 @@ const max = Math.max, min = Math.min, abs = Math.abs
 
 interface EndBlast { pos: V3; radius: number; dmg: number; power: number; delay: number }
 
-/** 第 66–111 行：射线穿过所有墙体包围盒（外扩 0.5 米）的最近入点 / 最远出点（不超过 maxRange） */
-function rayWallsSpan(origin: V3, dir: V3, maxRange: number, walls: readonly Wall[]): [number | null, number | null] {
+/** 第 66–116 行：射线穿过所有墙体包围盒（外扩 max(0.5, 格子)）的最近入点 / 最远出点（不超过 maxRange）+ 穿过的非保留楼最大格子 */
+function rayWallsSpan(origin: V3, dir: V3, maxRange: number, walls: readonly Wall[]): [number | null, number | null, number] {
   let dMin: number | null = null, dMax: number | null = null
+  let maxCell = 0.25
   for (const w of walls || []) {
     if ((w.solid ?? 0) <= 0) continue
     const [wx0, wy0, wz0, wx1, wy1, wz1] = w.bounds()
+    const pad = max(0.5, w.cell ?? 0.25)
     let t0 = 0.0, t1 = maxRange
     const coords: [number, number, number, number][] = [
-      [origin.x, dir.x, wx0 - 0.5, wx1 + 0.5],
-      [origin.y, dir.y, wy0 - 0.5, wy1 + 0.5],
-      [origin.z, dir.z, wz0 - 0.5, wz1 + 0.5],
+      [origin.x, dir.x, wx0 - pad, wx1 + pad],
+      [origin.y, dir.y, wy0 - pad, wy1 + pad],
+      [origin.z, dir.z, wz0 - pad, wz1 + pad],
     ]
     let hitBox = true
     for (const [o, d, b0, b1] of coords) {
@@ -38,24 +40,25 @@ function rayWallsSpan(origin: V3, dir: V3, maxRange: number, walls: readonly Wal
     if (hitBox && t1 > 0) {
       if (dMin == null || t0 < dMin) dMin = t0
       if (dMax == null || t1 > dMax) dMax = t1
+      if (!w.protected && w.cell && w.cell > maxCell) maxCell = w.cell
     }
   }
-  return [dMin, dMax]
+  return [dMin, dMax, maxCell]
 }
 
 export function installRailgun(W: ArsenalWeapon): void {
   let pendingEndBlast: EndBlast | null = null
-  let lastShot: any = { baseTunnelW: 1.5, tunnelW: 1.5, transverseCount: 0, transversePts: [], endBlast: false, exitDist: 0 }
+  let lastShot: any = { baseTunnelW: 1.5, tunnelW: 1.5, transverseCount: 0, transversePts: [], endBlast: false, exitDist: 0, targetCell: 0.25 }
   const glow = () => W.colors!.glow
 
-  // 第 113–115 行
+  // 第 118–120 行
   W.SyncStats = (lv: number) => { W.tool.charge = (lv ?? 1) >= 20 ? 0.8 : 1.2 }
 
   W.Swing = (ctx: ArsenalCtx) => { ctx.Sfx.Play('whoosh', { gain: 0.72 }) }
 
   W.AimText = () => null
 
-  // 第 129–257 行
+  // 第 134–277 行
   W.Fire = (ctx: ArsenalCtx, charge?: number) => {
     const lv = ctx.level ?? ctx.lv ?? 1
     W.SyncStats!(lv)
@@ -68,12 +71,27 @@ export function installRailgun(W: ArsenalWeapon): void {
     const baseDmg = W.tool.damage * (b.dmg ?? 1.0) * c * critMul
     const baseTunnelW = lv >= 10 ? 2.0 : 1.5
     const tunnelW = baseTunnelW * rMul
-    const tunnelR = tunnelW * 0.5
-    const sliceHalf = (W.tool.sliceWidth * 0.5) * rMul
     const pow = b.power ?? W.tool.power
 
     const firstHit = ctx.Raycast(ctx.origin, ctx.dir, range)
-    const [spanEntry, spanExit] = rayWallsSpan(ctx.origin, ctx.dir, range, ctx.Walls())
+    const [spanEntry, spanExit, spanCell] = rayWallsSpan(ctx.origin, ctx.dir, range, ctx.Walls())
+    const fw = firstHit ? firstHit.wall : null
+    const hitCell = (fw && !fw.protected && fw.cell) || 0.25
+    const targetCell = max(0.25, spanCell ?? 0.25, hitCell)
+    const cs = max(1.0, targetCell / 0.25)
+    let effTunnelW = tunnelW * cs
+    let tunnelR = effTunnelW * 0.5
+    if (cs > 1.01) {
+      // 大体素楼体至少保证 1.65–1.9 格半径覆盖，防止格子中心漏穿；0.25 米楼 cs = 1 不变
+      tunnelR = max(tunnelR, (1.65 * targetCell) / 1.15)
+      effTunnelW = tunnelR * 2.0
+    }
+    let sliceHalf = (W.tool.sliceWidth * 0.5) * rMul * cs
+    let waveR = 0.95 * rMul * cs
+    if (cs > 1.01) {
+      waveR = max(waveR, 1.8 * targetCell)
+      sliceHalf = max(sliceHalf, waveR * 1.4)
+    }
     const d0 = firstHit ? firstHit.dist! : spanEntry
     let dExit = spanExit != null ? min(range, spanExit) : (d0 != null ? min(range, d0 + 6.0) : range)
     if (d0 != null && dExit < d0) dExit = min(range, d0 + 1.0)
@@ -84,7 +102,7 @@ export function installRailgun(W: ArsenalWeapon): void {
     ctx.Fx.SpawnBurst(muz, 0.42, glow(), 0.14)
 
     const waveDmg = baseDmg * 0.85 * shockMul
-    lastShot = { baseTunnelW, tunnelW, transverseDmg: waveDmg, transverseCount: 0, transversePts: [], endBlast: false, exitDist: dExit }
+    lastShot = { baseTunnelW, tunnelW, effTunnelW, targetCell, transverseDmg: waveDmg, transverseCount: 0, transversePts: [], endBlast: false, exitDist: dExit }
 
     if (d0 == null) {
       ctx.KickPitch(1.8 * c)
@@ -93,8 +111,8 @@ export function installRailgun(W: ArsenalWeapon): void {
       return
     }
 
-    // 1. 直线贯穿隧道（沿线每 0.85 米采样）
-    const step = 0.85
+    // 1. 直线贯穿隧道（0.25 米楼每 0.85 米采样；大体素按格子尺寸同步步长）
+    const step = cs > 1.01 ? min(0.85 * cs, max(0.85, tunnelR * 1.15 * 1.25)) : 0.85
     let sampleD = max(0.5, d0)
     let totalGone = 0
     const tunnelDmg = baseDmg
@@ -120,8 +138,7 @@ export function installRailgun(W: ArsenalWeapon): void {
         sd += 4.0
       }
     }
-    const waveR = 0.95 * rMul
-    const latOff = max(0.75, sliceHalf - waveR * 0.55)
+    const latOff = max(0.75 * cs, sliceHalf - waveR * 0.55)
     for (const stD of stations) {
       const sp = along(ctx.origin, ctx.dir, stD)
       lastShot.transverseCount++
@@ -140,7 +157,7 @@ export function installRailgun(W: ArsenalWeapon): void {
 
     // 3. Lv30：贯通末端二次爆裂（在 Update 0.2 秒后触发延迟轰爆）
     if (lv >= 30) {
-      pendingEndBlast = { pos: endPt, radius: 3.4 * rMul, dmg: baseDmg * 1.15 * shockMul, power: pow, delay: 0.20 }
+      pendingEndBlast = { pos: endPt, radius: max(3.4 * rMul * cs, cs > 1.01 ? (2.5 * targetCell) : 0.0), dmg: baseDmg * 1.15 * shockMul, power: pow, delay: 0.20 }
       ctx.Fx.SpawnBurst(endPt, 1.4 * rMul, glow(), 0.25)
     }
 
@@ -157,7 +174,7 @@ export function installRailgun(W: ArsenalWeapon): void {
     ctx.Settle(null, 2600)
   }
 
-  // 第 259–282 行
+  // 第 279–302 行
   W.Update = (dt: number, ctx: ArsenalCtx) => {
     W.SyncStats!(ctx.level ?? ctx.lv ?? 1)
     if (pendingEndBlast) {
@@ -182,7 +199,7 @@ export function installRailgun(W: ArsenalWeapon): void {
 
   W.Clear = () => {
     pendingEndBlast = null
-    lastShot = { baseTunnelW: 1.5, tunnelW: 1.5, transverseCount: 0, transversePts: [], endBlast: false, exitDist: 0 }
+    lastShot = { baseTunnelW: 1.5, tunnelW: 1.5, transverseCount: 0, transversePts: [], endBlast: false, exitDist: 0, targetCell: 0.25 }
   }
 
   W._DebugState = () => lastShot

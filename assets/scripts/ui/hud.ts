@@ -585,7 +585,8 @@ export class HudLayer {
       if (key !== this.lastUltKey) {
         this.lastUltKey = key
         if (cd > 0) {
-          this.ultBtn.setText(`⚡ 冷却 ${cd}s`)
+          // 原版 1c2e7b6（f0f143e）Hud.lua：一分钟以上写 m:ss
+          this.ultBtn.setText(`⚡ 冷却 ${cd >= 60 ? `${Math.floor(cd / 60)}:${String(cd % 60).padStart(2, '0')}` : `${cd}s`}`)
           this.ultBtn.setDisabled(true)
         } else {
           this.ultBtn.setText(mobile ? `⚡ ${name}` : `⚡ ${name} [Q]`)

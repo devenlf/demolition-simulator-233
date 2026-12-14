@@ -1,6 +1,7 @@
-// wall.ts 的只读支撑分析器对拍原版 2bf27d7 的 Wall.lua（tools/parity/tower-pin.json）：BeginAnalyzeSupport / StepAnalyzeSupport（分帧预算推进、
+// wall.ts 的只读支撑分析器对拍原版 1c2e7b6 的 Wall.lua（tools/parity/tower-pin.json）：BeginAnalyzeSupport / StepAnalyzeSupport（分帧预算推进、
 // 每步 done / usedWork）、AnalyzeSupport、DetachCells（按批抠格）、damageSeq（ApplyDamage 打碎东西 / DestroyBox 时 +1）。
-// 剧本里分析做到一半时再打墙（爬塔分帧塌落的真实情形：分析器读的是活的血量）、危楼支撑倍率、碎块预演（外壳楼最多再算两轮）都覆盖到。
+// 剧本里分析做到一半时再打墙（爬塔分帧塌落的真实情形：分析器读的是活的血量）、危楼支撑倍率、碎块预演（外壳楼最多再算两轮）都覆盖到；
+// 第 4 栋（syn_bungalow，开局钉住 46 格、孤立小块 38 格）覆盖 1c2e7b6 的 resolveAnchors（钉子只保连着真支撑的那一片，分析器只读、不删钉子）。
 // 每步比：分析的 done / usedWork（含小数记法）/ 失去支撑的格子（box 楼按顺序比，外壳楼按集合比——原版碎块格子表用 pairs 建，碎块内顺序不定）、
 // 抠掉的格子、剩余实心格、damageSeq。另查：一口气分析的结果 = SolveSupport 塌下来的格子集合（同一状态的两份拷贝）。
 import assert from 'node:assert/strict'
@@ -8,7 +9,7 @@ import { runTowerLua, TOWER_MAKER } from './_tower.mjs'
 import { loadVoxel, lcg, near } from './_voxel.mjs'
 import { toLua } from './_lua.mjs'
 
-const S = await loadVoxel(['assets/scripts/game/wall', 'assets/scripts/game/data/config'])
+const S = await loadVoxel(['assets/scripts/game/wall', 'assets/scripts/game/data/config', 'assets/scripts/game/buildings'])
 const { Wall } = S
 
 const LUA_PRE = `MAKER = ${JSON.stringify(TOWER_MAKER)}\nrequire('voxel-stubs')\ncache.GetResourceFileName = function(_, p) return MAKER .. '/assets/' .. p end\n`
@@ -160,6 +161,11 @@ const setups = [
     lua: `require('Game.Synty').Blueprint('SM_Bld_House_01', { name = 'syn_shack', contract = true, seed = 11, materials = ${toLua(MAT_HOUSE)}, origin = Vector3(-4, 0, 1.5) })`,
     ts: () => S.blueprint('SM_Bld_House_01', { name: 'syn_shack', contract: true, seed: 11, materials: MAT_HOUSE, origin: { x: -4, y: 0, z: 1.5 } }),
   },
+  {
+    name: 'syn_bungalow（外壳 + 开局钉子）', seed: 404, skin: true, anchor: true,
+    lua: `require('Game.Buildings').Get('syn_bungalow')`,
+    ts: () => S.getBuilding('syn_bungalow'),
+  },
 ]
 
 let steps = 0, detached = 0, partialSteps = 0
@@ -181,12 +187,32 @@ print(json({ rec = rec, nx = bp.nx, ny = bp.ny, nz = bp.nz, material = bp.materi
     def = st.ts()
   }
   const w = new Wall(def)
+  const anchored = st.anchor ? w.anchorLoose() : 0
   const ops = makeOps(w, st.seed)
   const luaDef = st.box ? `require('Game.Buildings').Get('${st.box}')` : st.lua
   const L = runTowerLua(LUA_PRE + LUA_RUN + `
 local w = Wall.new(scene, ${luaDef})
+${st.anchor ? `local an = w:AnchorLoose()
+-- 钉子表按下标从小到大遍历（233 孤立小块按下标查；原版 pairs 顺序只影响 resolveAnchors 的工作量，PLAN 第 6 节）
+do
+  local mark, rawpairs = w.anchors, pairs
+  pairs = function(t)
+    if t ~= mark then return rawpairs(t) end
+    local ks = {}
+    for k in rawpairs(t) do ks[#ks + 1] = k end
+    table.sort(ks)
+    local i = 0
+    return function()
+      i = i + 1
+      while ks[i] ~= nil and t[ks[i]] == nil do i = i + 1 end
+      local k = ks[i]
+      if k ~= nil then return k, t[k] end
+    end, t, nil
+  end
+end` : 'local an = 0'}
 local res = runOps(w, ${toLua(ops)}, ${st.skin ? 'true' : 'false'})
-print(json({ res = res }))`, { stubs: false })
+print(json({ res = res, an = an }))`, { stubs: false })
+  assert.equal(anchored, L.an, `${st.name} 开局钉住格数`)
   const T = runOps(w, ops, st.skin)
   for (let k = 0; k < ops.length; k++) {
     const t = T[k], l = L.res[k], where = `${st.name} 第 ${k} 步 ${JSON.stringify(ops[k]).slice(0, 50)}`
@@ -205,7 +231,7 @@ print(json({ res = res }))`, { stubs: false })
     if (ops[k].k === 'step') { steps++; if (t[0] === 0) partialSteps++ }
     if (ops[k].k === 'detach') detached += t[0].length
   }
-  console.log(`  ${st.name}：${ops.length} 步一致（实心 ${w.total}，最后剩 ${w.solid}，damageSeq ${w.damageSeq}）`)
+  console.log(`  ${st.name}：${ops.length} 步一致（实心 ${w.total}${anchored ? `，开局钉住 ${anchored}、最后还钉着 ${[...w.anchors.keys()].filter(i => w.hp[i] > 0).length}` : ''}，最后剩 ${w.solid}，damageSeq ${w.damageSeq}）`)
 }
 assert.ok(partialSteps > 50, '分帧（没做完就让出）确实发生了')
 assert.ok(detached > 200, '按批抠格确实发生了')
@@ -232,4 +258,4 @@ assert.ok(detached > 200, '按批抠格确实发生了')
     assert.equal(a.solid, b.solid, '抠完实心数一致')
   }
 }
-console.log(`tower-wall-analyze ok：3 栋楼只读支撑分析器（分帧 ${steps} 步，其中没做完让出 ${partialSteps} 步）/ DetachCells（抠 ${detached} 格）/ damageSeq 与原版 2bf27d7 一致；分析 = SolveSupport`)
+console.log(`tower-wall-analyze ok：${setups.length} 栋楼只读支撑分析器（分帧 ${steps} 步，其中没做完让出 ${partialSteps} 步）/ DetachCells（抠 ${detached} 格）/ damageSeq / 开局钉子与原版 1c2e7b6 一致；分析 = SolveSupport`)

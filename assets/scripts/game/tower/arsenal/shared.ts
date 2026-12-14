@@ -1,4 +1,4 @@
-// 超级武器共用辅助 ≈ 原版 2bf27d7 scripts/Game/Arsenal/_shared.lua（1063 行，行号指它）：
+// 超级武器共用辅助 ≈ 原版 2bf27d7 scripts/Game/Arsenal/_shared.lua（1063 行，行号指它；1c2e7b6 ea83b40 加的 TargetCellInfo / GridRadius / Damage 按格径放宽另注 1c2e7b6 行号）：
 //   · ArsenalShared（M0 起，原在 ../arsenal-frame.ts，爬塔 M4b 挪到这里、那边照旧导出）：ResolveCtx 的倍率合并、Boss 层大招 60% 配额
 //     （同一波共用句柄、按持有者计数释放 / 转交 / 按模块清）、Settle 返回值解析、Boss 收尾塌方队列（每次 2600 格、隔一帧、2 秒超时）、IsPaused。
 //   · Shared（爬塔 M4b：空袭 / 黑洞 / 核爆 / 龙卷风四把双模武器用）：ctx 解析、伤害 / 射线 / 结算 / 吸碎渣的适配（Lua 多返回值 → 数组）、
@@ -12,6 +12,7 @@ import type { Wall } from '../../wall'
 import { Debris } from '../../debris'
 import { additive, MatSpec } from '../../art/mat-spec'
 import { FxNode, FxScene } from './fx-scene'
+import { targetCellInfo } from './util'
 
 const max = Math.max, min = Math.min, floor = Math.floor
 
@@ -423,10 +424,48 @@ export const Shared = {
     return Shared.appendAffectedWalls([], new Set(), ctx, pos, radius, fullVertical)
   },
 
-  /** ≈ Damage（第 592–606 行）：严格走 ctx.Damage → [打碎格数, { destroyed, damaged, blocked }] */
+  /**
+   * ≈ TargetCellInfo（1c2e7b6 第 582–616 行）：原版先 pcall(require, "Game.TowerArsenal") 走 TowerArsenal.TargetCellInfo（一定拿得到），
+   * 233 直接用同一份实现（arsenal/util.ts targetCellInfo）→ [cell, cs, 墙]
+   */
+  targetCellInfo(ctx: any, hit: { wall?: Wall | null } | null | undefined, pos: Vec3 | null | undefined, searchR?: number | null): [number, number, Wall | null] {
+    return targetCellInfo(ctx, hit, pos, searchR)
+  },
+
+  /**
+   * ≈ GridRadius（1c2e7b6 第 618–643 行）：目标楼格子 > 0.25 米时把打击半径放宽到 baseR × min(maxScale, 1 + rate × (cs - 1))、至少 minCells 格（maxR 封顶）；
+   * 0.25 米楼原样返回 → [半径, 目标格子, cs, 墙]
+   */
+  gridRadius(ctx: any, baseR: number, hit: { wall?: Wall | null } | null | undefined, pos: Vec3 | null | undefined,
+    opt?: { searchR?: number; rate?: number; maxScale?: number; minCells?: number; maxR?: number } | null): [number, number, number, Wall | null] {
+    const searchR = (opt && opt.searchR) || max(1.5, baseR || 1.5)
+    const [targetCell, cs, targetWall] = targetCellInfo(ctx, hit, pos, searchR)
+    if (cs <= 1.01 || !baseR || baseR <= 0.0) return [baseR, targetCell, cs, targetWall]
+    const rate = (opt && opt.rate) || 0.45
+    const maxScale = (opt && opt.maxScale) || 2.4
+    const minCells = (opt && opt.minCells) || 1.85
+    const scale = min(maxScale, 1.0 + rate * (cs - 1.0))
+    let effR = max(baseR * scale, minCells * targetCell)
+    if (opt && opt.maxR) effR = min(opt.maxR, effR)
+    return [effR, targetCell, cs, targetWall]
+  },
+
+  /**
+   * ≈ Damage（1c2e7b6 第 645–678 行）：严格走 ctx.Damage → [打碎格数, { destroyed, damaged, blocked }]。
+   * 1c2e7b6 起半径先过 GridRadius（opts.exactRadius / gridScaled 跳过；opts.hit / minGridCells / maxGridScale / gridRate 可调）
+   */
   damage(ctx: any, x: number, y: number, z: number, radius: number, dmg: number, power: number, opts?: any): [number, any] {
     if (!(ctx && typeof ctx.Damage === 'function')) return [0, null]
-    const n = ctx.Damage(x, y, z, radius, dmg, power, opts)
+    let effRadius = radius
+    if (effRadius && effRadius > 0.001 && !(opts && (opts.exactRadius || opts.gridScaled))) {
+      effRadius = Shared.gridRadius(ctx, effRadius, opts ? opts.hit : null, { x, y, z }, {
+        searchR: max(1.5, effRadius),
+        minCells: (opts && opts.minGridCells) || 1.85,
+        maxScale: (opts && opts.maxGridScale) || 2.4,
+        rate: (opts && opts.gridRate) || 0.45,
+      })[0]
+    }
+    const n = ctx.Damage(x, y, z, effRadius, dmg, power, opts)
     return [typeof n === 'number' ? max(0, floor(n)) : 0, ctx.lastDamageInfo ?? null]
   },
 
