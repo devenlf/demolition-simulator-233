@@ -48,14 +48,15 @@ assert.ok(/金色军火箱/.test(AD_FREE_PRODUCT.description) && /开箱加倍/.
 assert.ok(!/全部|所有/.test(AD_FREE_PRODUCT.description), '不能夸大成免全部广告')
 assert.equal(IAP_STATE_KEY, 'chailou233.v1.iap')
 assert.equal(iapAccountKey('a b'), 'chailou233.v1.iap.a%20b')
-// appKey / cpId 等 233 后台建好拆楼再填：现在必须是空的，绝不能沿用大海捞针的
-assert.equal(IAP_APP_KEY, '')
-assert.equal(IAP_CP_ID, '')
-assert.equal(iapConfigured(), false)
+// appKey = 233 后台「拆楼模拟器」（gameId 2748156，game/sdk-config 查到）；cpId 是开发者账号级的，同账号游戏共用
+assert.equal(IAP_APP_KEY, '10000086782')
+assert.equal(IAP_CP_ID, '112068707')
+assert.equal(iapConfigured(), true)
 assert.equal(iapConfigured('k', ''), false)
 assert.equal(iapConfigured('k', 'c'), true)
 const src = readFileSync('assets/scripts/Iap.ts', 'utf8')
-assert.ok(!src.includes('10000079638') && !src.includes('112068707'), 'Iap.ts 里不能有大海捞针的 appKey / cpId')
+assert.ok(!src.includes('10000079638'), 'Iap.ts 里不能有大海捞针的 appKey')
+assert.ok(!/mta-h5-api\.js'|H5MetaApi\b.*window/.test(src.replace(/^\/\/.*$/gm, '')), '不再自己去找独立内购 SDK（走 233DS）')
 assert.ok(!/needle-haystack|mecha|storm/i.test(src), '大海捞针的存储键 / 皮肤 / 吸草器商品要删干净')
 
 // ---------------------------------------------------------------- 没配置：什么都不做
@@ -64,7 +65,7 @@ assert.ok(!/needle-haystack|mecha|storm/i.test(src), '大海捞针的存储键 /
   let loads = 0
   const api = fakeApi('u1', [0])
   globalThis.window = { H5MetaApi: api } // 就算页面里真有 SDK 也不能碰
-  const c = new H5IapClient(st, () => {}, { loadApi: async () => { loads++; return api } })
+  const c = new H5IapClient(st, () => {}, { appKey: '', cpId: '', loadApi: async () => { loads++; return api } })
   assert.equal(c.configured, false)
   assert.equal(c.readyStatus, 'disabled')
   assert.equal(await c.ensureReady(true), 'disabled')

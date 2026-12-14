@@ -26,6 +26,8 @@ import { initPlatform, PlatformApi } from './PlatformGlue'
 import { Sfx } from './Sfx'
 import { fatalStage, trackFatal } from './Analytics'
 import { showFatalScreen } from './ui/FatalScreen'
+import { gateContent, renderGate } from './ui/LoginGate'
+import { Ranking } from './game/ranking'
 
 /** 连续这么多帧、且持续这么久都出错，就判定游戏没法继续（迁移验收 P4） */
 const FATAL_FRAMES = 30
@@ -116,6 +118,14 @@ export class Boot extends Component {
     const ui = new DomUi(forward)
     this.ui = ui
     this.paintLoading(0.05, '正在加载…')
+    // 233 登录 + 可玩校验（Sdk233.ts）：加载期间就可以登录；没登录好 / 不可玩时盖遮罩、停住游戏（applyGate）
+    const sdk = platform.sdk
+    if (sdk) {
+      sdk.scoresNow = () => Ranking.scores()
+      Ranking.sink = (board, score) => { void sdk.submit(board, score) }
+      sdk.onChange(() => this.applyGate())
+      this.applyGate()
+    }
 
     // ---------------------------------------------------------------- 3D 场景、输入、音效、资源
     this.world = new World(this.node)
@@ -182,6 +192,8 @@ export class Boot extends Component {
     g.hud.measure = (text, px) => ui.measureText(text, px)   // 飘字摆位置按真实字宽（≈ UI.MeasureTextWidth）
     const glue = new UiGlue(g, {
       onTryPad: () => { g.isMobile = true; g.padForced = true },
+      leaderboard: () => !!platform.sdk && platform.sdk.ready,
+      openLeaderboard: () => { if (platform.sdk) void platform.sdk.openLeaderboard() },
       iap: () => (platform.iap.available() || platform.iap.owned())
         ? { priceText: platform.iap.priceText, owned: platform.iap.owned(), productName: platform.iap.productName, description: platform.iap.description,
           busy: platform.iap.busy(), message: platform.iap.message(), retrySave: platform.iap.recovery() === 'saving' }
@@ -196,10 +208,38 @@ export class Boot extends Component {
     })
     this.paintLoading(0.95, '正在装场地…')
     await g.boot()
+    this.booted = true
+    this.applyGate()
     platform.logEvent('load', { stage: 'home' })
     if (urlFlag('perf')) g.togglePerf()
     ;(globalThis as any).__chailou = {
       ...g.debugApi(), boot: this, world: this.world, keys: this.keys, ui, glue, platform, sfx, ready: true,
+    }
+  }
+
+  private booted = false
+  private gatePaused = false
+
+  /**
+   * 233 登录 / 可玩遮罩：没登录好或不可玩 → 盖 LoginGate、存中途存档（≈ 切后台）、停帧；登录好且可玩 → 收起、继续。
+   * 加载期间（还没进首页）SDK 还在登录时不盖（加载页本来就挡着），要点按钮的状态（端外登录 / 不可玩 / 出错）照样盖。
+   */
+  private applyGate() {
+    const sdk = this.platform?.sdk
+    if (!sdk) return
+    const blocked = sdk.state !== 'ready'
+    const content = blocked && (this.booted || sdk.state !== 'loading') ? gateContent(sdk.state, sdk.message) : null
+    renderGate(content, () => { void sdk.retryOrLogin() })
+    if (!this.booted) return
+    if (blocked && !this.gatePaused) {
+      this.gatePaused = true
+      try { this.game?.onHide() } catch { /* 存不了也要停 */ }
+      AdService.setPaused(true)
+      try { game.pause() } catch { /* 停不了就只靠遮罩挡输入 */ }
+    } else if (!blocked && this.gatePaused) {
+      this.gatePaused = false
+      AdService.setPaused(false)
+      try { game.resume() } catch { /* 继续不了等下一次状态变化 */ }
     }
   }
 

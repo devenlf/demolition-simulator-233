@@ -1,6 +1,6 @@
 // 验收 C4 安全区 / D4 统计 / D5 外网请求（照农场 tools/acceptance/preview233.mjs）：用本机 Chrome（无头）打开 `233 preview` 的预览页，
 // 逐个参考机型：重载 → 等首页 → 233「检查当前屏幕」→ 第 1 单合同书 → 盖章开工 → 局内 → 开暂停，每步检查一次；读 window.__233PreviewReport
-// （横向溢出、进安全区的控件 / 文字）。不拦任何外网请求：233 激励视频 SDK 走真 CDN（普通浏览器里 isAdSupport 不支持 = 顺带验证
+// （横向溢出、进安全区的控件 / 文字）。只换 233DS 的 sdk.js（替身，tools/browser/fake233ds.mjs），其余外网请求不拦：233 激励视频 SDK 走真 CDN（普通浏览器里 isAdSupport 不支持 = 顺带验证
 // 「不支持时入口全隐藏」），有百度站点 ID 时记 hm.js / hm.gif，另外数 TapTap 域名请求（应为 0）。
 //   PREVIEW=1 sh tools/pack.sh           # 先起预览（18591）
 //   node tools/acceptance/preview233.mjs [机型 id …]   # 默认全部 10 个参考机型
@@ -8,6 +8,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import puppeteer from 'puppeteer-core'
+import { fake233 } from '../browser/fake233ds.mjs'
 
 const URL0 = `http://127.0.0.1:${process.env.PREVIEW_PORT || 18591}/?orientation=landscape`
 const OUT = fileURLToPath(new URL('../../.cache/acceptance/preview233/', import.meta.url))
@@ -27,6 +28,9 @@ const summary = []
 for (const prof of profiles) {
   const page = await browser.newPage()
   const hm = [], sdk = [], tap = [], errors = []
+  // 233DS 换成替身（端内、马上登录、可玩），不然普通浏览器里是端外没登录、游戏被登录遮罩挡住；其余请求照常走网络
+  await page.setRequestInterception(true)
+  page.on('request', r => { if (!fake233(r)) r.continue() })
   page.on('request', r => {
     const u = r.url()
     if (u.includes('hm.baidu.com')) {

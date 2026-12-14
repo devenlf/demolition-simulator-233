@@ -6,6 +6,7 @@ import { readFile, stat, mkdir } from 'node:fs/promises'
 import { extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import puppeteer from 'puppeteer-core'
+import { fake233 } from './fake233ds.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const args = process.argv.slice(2)
@@ -44,7 +45,7 @@ page.on('console', m => logs.push(`[${m.type()}] ${m.text()}`))
 page.on('pageerror', e => logs.push(`[pageerror] ${e.message}`))
 // 233 SDK 的 CDN 请求拦掉（本地没有）
 await page.setRequestInterception(true)
-page.on('request', r => (/233xyx|233leyuan|baidu/.test(r.url()) ? r.abort() : r.continue()))
+page.on('request', r => (fake233(r) ? undefined : /233xyx|233leyuan|baidu/.test(r.url()) ? r.abort() : r.continue()))
 await page.goto(`http://localhost:${port}/index.html`, { waitUntil: 'load' })
 await page.waitForFunction(() => !!(globalThis).__chailou, { timeout: 30000 })
 await new Promise(r => setTimeout(r, 1500))

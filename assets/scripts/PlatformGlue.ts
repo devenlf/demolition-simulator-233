@@ -54,6 +54,7 @@ import {
 } from './Analytics'
 import { AD_FREE_PRODUCT, H5IapClient, type IapRecovery, type IapStorage } from './Iap'
 import { IAP_ENABLED, IS_DOUYIN } from './platform'
+import { Sdk233Session } from './Sdk233'
 
 export interface PlatformStorage {
   getItem(k: string): string | null
@@ -106,6 +107,8 @@ export interface PlatformApi {
   bindAudio(audio: { setPaused(paused: boolean): void } | null): void
   /** 游戏没法继续（Boot 的出错兜底，迁移验收 P4）：上报 flow/fatal/<类型>_<阶段>，音频从此一直停着 */
   fatal(kind: 'oom' | 'gl_lost' | 'js'): void
+  /** 233DS 会话（登录 / 可玩校验 / 内购 / 排行榜，Sdk233.ts）；抖音版为 null */
+  sdk: Sdk233Session | null
 }
 
 const hasWindow = () => typeof window !== 'undefined' && typeof window.addEventListener === 'function'
@@ -188,8 +191,10 @@ export function initPlatform(): PlatformApi {
   let visible = !hasDocument() || document.visibilityState !== 'hidden'
   let adActive = false
   let halted = false // 出错兜底弹出来以后：一直静音
+  // 233 没登录好 / 不可玩时游戏被遮罩停住：一起静音（sdk 在下面建，这里按名字晚绑定）
+  let sdkBlocked = () => false
   const syncAudio = () => {
-    try { audio?.setPaused(halted || adActive || !visible) } catch { /* 音频出错不影响广告 */ }
+    try { audio?.setPaused(halted || adActive || !visible || sdkBlocked()) } catch { /* 音频出错不影响广告 */ }
   }
 
   // ---------------------------------------------------------------- 激励视频
@@ -227,6 +232,14 @@ export function initPlatform(): PlatformApi {
     }
   }
 
+  // ---------------------------------------------------------------- 233DS（登录 + 可玩校验；内购和排行榜都走它）
+  const sdk = IS_DOUYIN ? null : new Sdk233Session({ log: m => console.log(m) })
+  if (sdk) {
+    sdkBlocked = () => sdk.state !== 'ready'
+    sdk.onChange(() => syncAudio())
+    void sdk.start()
+  }
+
   // ---------------------------------------------------------------- 永久免广告卡
   // 内购用严格的存储：写不进去要抛异常（订单锁靠它判断能不能发起支付），不退回内存
   const iapStorage: IapStorage = {
@@ -249,9 +262,19 @@ export function initPlatform(): PlatformApi {
     }
     if (iapClient.readyStatus === 'ready') everReady = true
     emitChange()
+  }, {
+    // 底层走 233DS（sdk.iapApi：init 等会话、login 要已登录可玩、pay = window['233DS'].pay）；同一个对象，H5IapClient 只 init 一次
+    loadApi: (() => { const api = sdk ? sdk.iapApi() : undefined; return async () => api })(),
   })
-  const iapOn = IAP_ENABLED && iapClient.configured
+  const iapOn = IAP_ENABLED && iapClient.configured && !!sdk
   if (iapOn) void iapClient.ensureReady()
+  // 233 登录 / 可玩状态变了：刷新界面；登录好（或换了账号重新登录好）就重新读这个账号的免广告卡
+  if (sdk) {
+    sdk.onChange(state => {
+      if (state === 'ready' && iapOn && !iapClient.isPending) void iapClient.ensureReady(true)
+      emitChange()
+    })
+  }
 
   const iap: PlatformIap = {
     available: () => iapOn && (everReady || iapClient.readyStatus === 'ready'),
@@ -350,6 +373,7 @@ export function initPlatform(): PlatformApi {
       syncAudio()
       trackFatal(kind)
     },
+    sdk,
   }
   return instance_
 }

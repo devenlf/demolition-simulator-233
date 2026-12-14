@@ -17,6 +17,7 @@ import { readFile, stat, mkdir, writeFile, rm } from 'node:fs/promises'
 import { basename, extname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import puppeteer from 'puppeteer-core'
+import { fake233 } from './fake233ds.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const args = process.argv.slice(2)
@@ -114,6 +115,7 @@ async function setupPage() {
   p.on('request', r => {
     const u = r.url()
     if (u.includes('cdn.233xyx.com/h5ad/metah5ad')) return r.respond({ status: 200, contentType: 'text/javascript', body: MOCK_SDK })
+    if (fake233(r)) return // 233DS 替身：端内、马上登录、可玩（tools/browser/fake233ds.mjs）
     if (!u.startsWith(`http://127.0.0.1:${port}/`) && !u.startsWith('data:') && !u.startsWith('blob:')) {
       external.push(u)
       return r.abort()

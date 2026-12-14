@@ -43,6 +43,7 @@ export class RecordsPanel {
   readonly p: Panel
   private readonly tabs: Tabs
   private readonly equipChip: HTMLDivElement
+  private readonly lbBtn: HTMLDivElement
   private readonly recBody: HTMLDivElement
   private readonly titleBody: HTMLDivElement
   // 成绩页
@@ -71,6 +72,13 @@ export class RecordsPanel {
     this.equipChip = div('chip-rank ia')
     onTap(this.equipChip, () => this.openTitles())
     this.p.right.insertBefore(this.equipChip, this.p.close)
+    // 233 排行榜（233DS 平台榜单页；最高合同 / 财富 / 爬塔最高层，≈ 原版首页「排行榜」）
+    this.lbBtn = div('chip-rank ia b')
+    this.lbBtn.id = 'records_leaderboard'
+    this.lbBtn.textContent = '排行榜'
+    onTap(this.lbBtn, () => this.cb.onOpenLeaderboard?.())
+    this.p.right.insertBefore(this.lbBtn, this.equipChip)
+    show(this.lbBtn, false)
     this.tabs = tabs([{ key: 'records', text: '我的成绩' }, { key: 'titles', text: '称号墙' }], k => {
       if (k === 'titles') this.openTitles()
       else this.showTab('records')
@@ -120,6 +128,7 @@ export class RecordsPanel {
 
   update(v: RecordsView) {
     this.v = v
+    show(this.lbBtn, !!v.leaderboard)
     if (v.openSeq !== this.openSeq) {
       this.openSeq = v.openSeq
       this.sel = v.select || '_top'

@@ -12,6 +12,7 @@ import { Crates } from './crates'
 import { Growth } from './growth'
 import { formatNum, formatTime, hooks, ToastKind, Vec3 } from './hooks'
 import { Records, setStateView } from './records'
+import { Ranking } from './ranking'
 import { Resume } from './resume'
 import { Run } from './run'
 import { State } from './state'
@@ -180,6 +181,7 @@ export const Flow = {
       runSpent: r.runSpent, fullKit, at, hour: new Date(at).getHours(),
     })
     Records.save()
+    Ranking.onSettle(r.met) // ≈ 原版 Ranking.OnSettle（233DS 排行榜：财富榜、达标再传最高合同榜）
     Resume.clear()
     return { result: r, training: false, achievements, titles: rec.titles, pbTime: rec.pbTime, pbNet: rec.pbNet }
   },
