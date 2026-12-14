@@ -287,7 +287,8 @@ export class Sfx {
   play(name: string, opts?: SfxPlayOpts): void {
     if (!this.ready) return
     const reg = REG[name]
-    if (!reg || SFX_LIST[name]?.loop) return
+    // 循环声的名字也能当一次性播一遍（原版 SoundPlayer.Play 不分；轨道炮 railgun.lua 第 288 / 431 行 Play("cutter_loop")，片子 1 秒）
+    if (!reg) return
     const t = now()
     const gap = typeof opts?.minGap === 'number' && opts.minGap >= 0 ? opts.minGap : DEFAULT_MIN_GAP
     const last = this.lastPlay.get(name)
