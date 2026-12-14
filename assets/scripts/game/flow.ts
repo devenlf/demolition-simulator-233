@@ -10,7 +10,7 @@ import { Buffs } from './buffs'
 import { Contract, ContractMeasure, ContractResult, ContractWall } from './contract'
 import { Crates } from './crates'
 import { Growth } from './growth'
-import { formatNum, formatTime, hooks, Vec3 } from './hooks'
+import { formatNum, formatTime, hooks, ToastKind, Vec3 } from './hooks'
 import { Records, setStateView } from './records'
 import { Resume } from './resume'
 import { Run } from './run'
@@ -52,6 +52,14 @@ export interface SettleOutcome {
 }
 
 export const Flow = {
+  /**
+   * 买到以后换上（集成层接：关「金币不够」弹窗 → 还原手上那把 → equip，≈ main afterBarBuy 里的 equip(id)）。原版先换上、后出「拿到 / 买下」提示，
+   * 换工具自己的提示（「开上 X！」「太窄，先去空地」…）在前、被购买提示盖掉；node 纯逻辑测试不接 = 不换
+   */
+  onBarBought: null as ((id: string) => void) | null,
+  /** 工具棚买到以后换上（≈ Shop onShopTool：equip(id) 在「买到 X」提示之前） */
+  onShopBought: null as ((id: string) => void) | null,
+
   // ------------------------------------------------------------------ 合同流程
   /**
    * 接单（规则那一半）≈ main.startContract 前半：收训练任务卡、清补给条、放弃在干的单、（不是读档时）收回试用 / 清道具 / 清本单广告次数，
@@ -311,6 +319,7 @@ export const Flow = {
     if (free) { ev.via = 'ad_free'; ev.paid = 0 } else if (gap !== undefined) { ev.via = 'ad_gap'; ev.paid = paid; ev.gap = gap } else ev.via = 'bar'
     AdService.logEvent('tool_buy', ev)
     Records.noteTool(id)
+    if (Flow.onBarBought) Flow.onBarBought(id)
     hooks.sfx('coin_ding')
     hooks.pulseCoins()
     if (free) {
@@ -328,6 +337,7 @@ export const Flow = {
     if (!State.buyTool(id)) return false
     AdService.logEvent('tool_buy', { id, price: Run.toolPrice(id) ?? 0, contract: Contract.def ? Contract.def.id : 'free' })
     Records.noteTool(id)
+    if (Flow.onShopBought) Flow.onShopBought(id)
     hooks.sfx('coin_ding')
     hooks.toast('买到' + (State.toolDef(id) || { name: id }).name, 'good', 2.0)
     return true
@@ -442,7 +452,7 @@ export const Flow = {
     f.amount += u.per * Upkeep.scale()
     f.kind = u.kind
     if (f.t <= 0 && f.amount >= 1) {
-      hooks.float(pos, `${name} -${formatNum(Math.floor(f.amount + 0.5))}`, 'warn', 15)
+      hooks.float(pos, `${name} -${formatNum(Math.floor(f.amount + 0.5))}`, 'rgb(235,120,90)' as ToastKind, 15) // 原版 main.lua 第 978 行 { 235, 120, 90 }
       f.amount = 0
       f.t = 1.0
     }

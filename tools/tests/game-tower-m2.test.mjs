@@ -324,8 +324,13 @@ T.run(g, 0.5)
   g.applyRadialDemolish = origRad
   // 换层清特效
   hammerHit(0.05)
-  await restartFloor(1)
+  assert.ok(TowerFx.count() > 0, '换层前：有巨锤特效')
+  // 换层那一刻清空（≈ onLoadFloor V2.TowerFx.Clear()）；原版换层不打断手上的挥锤，之后接着落下的那一下照常拉拖尾，所以不在跑帧以后查
+  TowerCards.closeAll()
+  Tower.startFloor(1)
   assert.equal(TowerFx.count(), 0, '换层：TowerFx 清空')
+  await settle()
+  T.run(g, 0.3)
   TowerSave.setWeaponLevel('tower_hammer', 1)
   assert.ok(g.world.fxPeak.get('towerfx') > 0, `TowerFx 画出来了（峰值 ${g.world.fxPeak.get('towerfx')} 个实例）`)
   console.log(`  冲击波：每 3 锤 ${seq.join(',')}、蓄满必出、Lv10 ×1.5、Lv20 每 2 锤、Lv30 震裂区跳 ${pulses.length} 次；特效峰值 ${g.world.fxPeak.get('towerfx')} ✓`)

@@ -28,7 +28,7 @@ import * as Synty from './synty'
 import { YieldBatch, runSteps } from './synty'
 import type { SyntyData } from './synty'
 import { MeshBuf, MeshData } from './geom'
-import { matDef, slotMaterial, keyBytes, MatSpec } from './mat'
+import { matDef, slotMaterial, slotStyleMaterial, keyBytes, MatSpec } from './mat'
 
 const C: number = CONFIG.CELL
 /** 分块边长（格）；原版 Wall.lua 第 11 行 */
@@ -1770,7 +1770,7 @@ export class Wall {
           let g = groups.get(slot)
           if (!g) {
             const m = this.pal[k]!
-            g = { slot, mat: m, tone, cracked, smooth: false, spec: slotMaterial(m, tone, cracked), list: [] }
+            g = { slot, mat: m, tone, cracked, smooth: false, spec: slotStyleMaterial(m, tone, cracked), list: [] }
             groups.set(slot, g)
             order.push(g)
           }
@@ -1830,7 +1830,7 @@ export class Wall {
             if (roomSide) slot += 0.5
             let g = groups.get(slot)
             if (!g) {
-              g = { slot, mat: m, tone, cracked, smooth: roomSide, spec: slotMaterial(m, tone, cracked), list: [] }
+              g = { slot, mat: m, tone, cracked, smooth: roomSide, spec: slotStyleMaterial(m, tone, cracked), list: [] }
               groups.set(slot, g)
               order.push(g)
             }

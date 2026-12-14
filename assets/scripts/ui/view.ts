@@ -1201,6 +1201,8 @@ export interface UiCallbacks {
   /** 详情主按钮：购买 / 装备 / 买下试用的（原版 cb.onShopTool）。从工具栏点没买的工具进来（打开时 select = 它）
    *  买到就关工具棚回去干活（原版 Shop.Action 的 focus_）：这个判断在主循环 */
   onShopTool(id: string): void
+  /** 玩家点了工具棚页签（原版 Shop.ShowTab 清掉「从工具栏点进来」的 focus_：之后买到不再自动关工具棚） */
+  onShopTab?(tab: 'tools' | 'up'): void
   /** 详情里的升级（本单工具等级） */
   onShopLevelUp(id: string): void
   /** 详情里「看视频免费升一级」 */

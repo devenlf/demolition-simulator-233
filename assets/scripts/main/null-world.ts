@@ -158,6 +158,13 @@ export class NullWorld implements GameWorld {
     const nh = h as NullHandle
     if (nh) nh.pos = [pos[0], pos[1], pos[2]]
   }
+  /** setGroupVisible 藏起来的分组（测试看黄线等） */
+  readonly hiddenGroups = new Set<string>()
+  setGroupVisible(group: string, on: boolean): void {
+    this.note('setGroupVisible')
+    if (on) this.hiddenGroups.delete(group); else this.hiddenGroups.add(group)
+  }
+
   setVisible(h: Handle, on: boolean): void {
     this.note('setVisible')
     const nh = h as NullHandle

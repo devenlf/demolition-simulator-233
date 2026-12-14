@@ -27,6 +27,13 @@ export function towerShortName(id: string): string {
   return s && s !== id ? s : (State.toolDef(id)?.name ?? id)
 }
 
+/** 工具栏格子上的字（≈ Hud.lua styleToolSlot：SHORT_TOOL[id] or def.barLabel or def.shortName or def.name；空袭信标 barLabel =「空袭标」） */
+export function towerBarName(id: string): string {
+  if (id === 'tower_hammer') return '破城巨锤'
+  const bar = (State.toolDef(id) as any)?.barLabel
+  return typeof bar === 'string' && bar !== '' ? bar : towerShortName(id)
+}
+
 // ============================================================================ 首页「无限爬塔」
 /** 第二按钮小字 ≈ Home.lua 第 336–344 行 Home.Refresh */
 export function homeTowerSub(): string {
@@ -60,7 +67,7 @@ export function towerToolbarView(curTool: string, allowBlast: boolean): ToolSlot
     if (!def) continue
     const usable = (def.blastOnly === true && allowBlast) || Tower.canEquip(id)
     const active = usable && curTool === id
-    out.push({ id, name: towerShortName(id), state: active ? 'active' : usable ? 'usable' : 'locked', price: null, canBuy: false, trial: false })
+    out.push({ id, name: towerBarName(id), state: active ? 'active' : usable ? 'usable' : 'locked', price: null, canBuy: false, trial: false })
   }
   return out
 }

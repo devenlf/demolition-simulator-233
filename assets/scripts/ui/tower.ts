@@ -242,7 +242,7 @@ export class TowerLayer {
     W.earned.id = 'tower_win_earned'
     W.earned.style.fontSize = pt(13)
     W.bossFreeBadge = tag('Boss 通关赠送：免费升级 +1', C.good, wb)
-    W.adStrip = div('row tw-w100', wb)
+    W.adStrip = div('row tw-w100 tw-btnrow', wb) // 原版 TowerCards.lua 第 257 行 gap = 8
     W.starterBtn = adButton('保留巨锤(1/3)', 'sm', card('winStarter'), W.adStrip, 'grow')
     W.starterBtn.root.id = 'tower_win_starter'
     W.weaponBtn = adButton('解锁武器', 'sm', card('winWeapon'), W.adStrip, 'grow')
@@ -338,7 +338,7 @@ export class TowerLayer {
     B.cards = [0, 1, 2].map(i => {
       const c = div('col grow tw-buffcard', cardsRow)
       const title = div('b tw-c', c)
-      title.style.fontSize = '15px'
+      title.style.fontSize = pt(15) // 原版 TowerCards.lua 第 492 行 fontSize = 15（pt）
       const tg = div('b tw-c', c)
       tg.style.fontSize = pt(11)
       const desc = div('tw-c', c)

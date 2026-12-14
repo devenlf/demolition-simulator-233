@@ -158,7 +158,8 @@ export class UiGlue {
     h.contractMini = Prefs.hudMini
     // 主动技能（原版 2bf27d7：带 skill 的武器；电脑上出按钮，触控面板启用时由面板的「技能」键负责）
     const skill = g.skillStatus()
-    h.ult = skill && !g.isMobile ? { cd: skill.cd, cdMax: skill.cdMax, name: skill.name } : null
+    // 原版 Hud.lua 第 2085 行：有弹窗时藏起来
+    h.ult = skill && !g.isMobile && !modal ? { cd: skill.cd, cdMax: skill.cdMax, name: skill.name } : null
     h.banner = g.ui.banner ? { kind: g.ui.banner.kind, text: g.ui.banner.text, remain: g.ui.banner.remain ?? null, total: g.ui.banner.total ?? null } : null
     h.boost = g.ui.boost && !g.ui.cratesModal ? V.boostCardView(g.ui.boost, g.ui.boostLeft) : null
     g.hud.combo = g.combo   // 飘字要让开准星旁的连击字
@@ -312,6 +313,7 @@ export class UiGlue {
         click('daily_crate')
         // 今日首单补给牌 = 点主按钮
         const hv = V.homeView(g.ui.daily)
+        click('main_' + hv.mainMode) // 原版补给牌走 PressMain，再记一条 main_<模式>
         if (hv.mainMode === 'continue') { g.popups.close('home'); g.popups.resumePlay() } else go(g.requestStart(hv.contractId || CONTRACT_ORDER[0]))
       },
       onHomeTutorialAnswer: yes => go(g.answerTutorial(yes)),
@@ -359,7 +361,8 @@ export class UiGlue {
       onBriefBack: () => g.briefBack(),
       onBriefSupply: () => go(AdOffers.trigger('start_supply')),
       // ---- 验收单
-      onResultBoard: () => { hideResult(); g.openBoard() },
+      // 原版 onBoard = toggleBoard：收起验收单 / 超时救援、清超武特效、清爬塔冷却、合同工具冷却复位（以前少了后两步）、本单广告次数复位、开合同板
+      onResultBoard: () => { if (g.popups.isOpen('board')) hideResult(); else g.toggleBoard() },
       onTrainingNext: () => { g.popups.close('result'); go(g.requestStart(CONTRACT_ORDER[0])) },
       onResultRestart: () => go(g.restartContract()),
       onResultHome: () => { g.popups.close('result'); g.popups.close('overtime'); AdOffers.resetContract(); g.openHome() },
@@ -378,7 +381,7 @@ export class UiGlue {
       onShopTool: id => {
         const wasOwned = State.owned[id] === true
         if (State.owned[id]) g.equip(id)
-        else if (Flow.buyFromShop(id)) g.equip(id)
+        else if (Flow.buyFromShop(id)) { /* 换上在 Flow.buyFromShop 里（onShopBought，提示之前） */ }
         else if (State.hasTool(id)) g.equip(id)
         if (V.shopFocusDone(g.ui.shop.focus, id, wasOwned)) {
           // 从工具栏点进来买的：买到就回去干活
@@ -389,6 +392,7 @@ export class UiGlue {
         g.ui.shop.select = id
         g.ui.shop.rev++
       },
+      onShopTab: () => { g.ui.shop.focus = null },
       onShopLevelUp: id => {
         const [ok, why] = Flow.buyToolLevel(id)
         if (!ok && why) g.hud.showToast(why, 'warn', 1.8)
@@ -405,8 +409,7 @@ export class UiGlue {
       onShopFreeUpgrade: id => go(AdOffers.watchUpgradeMax(id).then(() => { g.ui.shop.tab = 'up'; g.ui.shop.rev++ })),
       // 详情里「看视频直接拥有」（tool_free）：拿到换上；从工具栏点进来的拿到就回去干活（≈ Shop.FreeTool）
       onShopFreeTool: id => go(Flow.watchFreeTool(id).then(got => {
-        if (!got) return
-        g.afterBarBuyEquip(id)
+        if (!got) return // 换上在 Flow.afterBarBuy 里
         if (g.ui.shop.focus === id) {
           g.popups.close('shop')
           g.popups.back('shop')
@@ -467,15 +470,16 @@ export class UiGlue {
         if (!id) return
         go(Flow.watchShort(id).then(got => {
           if (!got) return
-          g.popups.close('short')
-          g.afterBarBuyEquip(id)
+          g.popups.close('short') // 已在 onBarBought 里关过；换上也在那里
         }))
       },
       // 底部按钮：钱够「花 X 买下」（和工具栏点一下一样），不够「知道了」（≈ ShortPanel.Ok）
       onShortOk: () => {
         const id = g.ui.shortId
+        // 原版 ShortPanel.Ok：只有打开时就钱够（按钮是「花 X 买下」）才买；打开时是「知道了」、开着时钱凑够了也只关掉
+        const affordable = !!(this.shortInfo && this.shortInfo.id === id && this.shortInfo.affordable)
         g.popups.close('short')
-        if (id && State.toolShortfall(id)[0] === undefined && !State.owned[id] && Flow.buyDirect(id)) g.afterBarBuyEquip(id)
+        if (affordable && id && State.toolShortfall(id)[1] === undefined && !State.owned[id]) Flow.buyDirect(id) // 换上在 Flow.afterBarBuy 里
       },
       // 广告按钮加载中再点（≈ Theme.OnAdBusyTap）/ 有没有请求在进行（≈ Theme.AdBusy）
       onAdBusyTap: () => g.hud.showToast(AdService.failText(null, 'busy') || '视频正在加载…', 'white', 1.8),

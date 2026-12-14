@@ -72,6 +72,19 @@ assets/scripts/
 | P7 | 爬塔「拆遍全城」（原版 1.0.23 起，基线 2bf27d7 → 1c2e7b6）：方案 `docs/port/TOWER-PLAN.md`，按原版 M1 → M5 分阶段 | M0（数据 + 纯逻辑 + Wall 字段 + 方案）完成（port/tower）；M1 骨架完成（port/tower-m1）：首页进塔、1–20 层、整备 / 四张卡 / 顶栏 / 右上方块 / 搬运中、7 个广告位、塔存档 / 钱包、爬塔最高层成绩；**M2 武器与升级完成（port/tower-m2）**：破城巨锤 .glb 模型 / 三段 / 无冷却 / 点按缓冲 / 冲击波 / 震裂区 / 打击特效、TowerFx、Lv1–30 与 9 技能接进手感、三把档位、技能键 / 攻击键倒计时、超武入口和面板、爬塔称号 13 个；**M3 区段与规则完成（port/tower-m3）**：21–40 层大地块、41–80 层整图（同区段不重载、光柱 / 直达下一栋、过图不计时）、Boss 四规则、词缀、黄金屋 / 极脆层、三选一换一批、结构疲软、夜间层；**M5 前半完成（port/tower-m5）**：81–120 层全城加固 + 4 个 Boss、121 层起无限层（循环 81–120、耐久 ×2.5^圈、存档只留两圈）整局打通，T06–T09 按真实楼层、成绩页写圈数，8 个 tower_* 埋点核对，node 全流程测试 1–240 层 + 真拆压测，整图分画质性能；**M4a 超武框架 + 5 把单发超武完成（port/tower-m4a）**：Wall 只读支撑分析器、分帧塌落队列（每帧 3000 格 / 配额来源 / Boss 60%）、ctx 公共接口、出错停用、爬塔塌落改分帧，链锤 / 集束枪 / 链枷 / 轨道炮 / 打桩机能解锁 / 装备 / 试用；**M4b 双模清屏超武完成（port/tower-m4b），M4 完成、9 把超级武器齐了**：黑洞 / 空袭 / 龙卷风 / 核爆（普攻 + 大招、持续体、Lv10 / 20 / 30、Boss 60%、.glb 模型）、碎渣球形吸附、解锁 / 试用 / Boss 卡 / 超武面板 9 把打通；**同步原版 1c2e7b6（1.0.29，port/sync129）**：M3 词缀互斥 / lot 空壳预算、M4a / M4b 大体素尺度缩放 / 地震桩动态锚点 / ctx.HpScale / TargetCellInfo、大招冷却跨层保留 + m:ss、M5tune 数值全部跟上；M5 后半（原版再改时出包前再同步、真机性能、提交预览）待做 |
 ## 4. 进度记录
 
+- 2026-12-14（port/parity，从 master d2c4886）：**逐项对拍原版 1.0.30 的细节差异**（三路只读审计：爬塔、合同 / 界面、画面 / 音效），修了：
+  · 爬塔：脉冲双束 / 穿透走 recordCellsUsed + queueTowerSettle、主击中记格数；工具栏槽名用 barLabel（空袭标）；增益卡标题字号、通关卡广告条排版。
+  · 合同：contract_timeout 只在超时救援 / 结算超时报；Esc 不关验收单 / 超时救援；补差价「知道了」只在打开时买得起才买；买到提示在换工具之后（Flow.onBarBought / onShopBought）；
+    回合同板复位、切商店页清焦点、弹窗时藏技能键、每日箱埋点、账本 10 行、worldToScreen 近平面下限；「连续」按住模式。新测试 game-parity-contract。
+  · 音效音高：Sfx 照 SoundPlayer 变速（opts.pitch × (1 ± pitchJitter)，夹 0.25–4，声部时长 ÷ 速率）；Cocos AudioSource 没有速率接口，给网页播放器原型 _startSourceNode 打补丁设
+    AudioBufferSourceNode.playbackRate（依赖构建 mangleProperties: false；DOM 播放器设 audio.playbackRate）。
+  · 巨锤顿帧夹 0.03–0.06；爬塔跳过倒料 / 粉碎机处理，粉碎机藏起停空转声，旁边黄线单独一组跟着藏（新测试 game-tower-street）。
+  · 玻璃格子墙粗糙度 0.1（slotStyleMaterial ≈ Wall.lua slotStyle；碎渣 / 塌落块仍 Mat.Alpha 的 1；新测试 mat-style）。
+  · 233 带 ¥4.9 免广告卡（用户 2026-12-14 定）：publish.json revenueTypes [1, 2]；入口仍要作品建好后填 Iap.ts 的 appKey / cpId 才出。
+  · game-tower-m2「换层清 TowerFx」改成换层那一刻查（爬塔不跑粉碎机后随机数序列变了，换层后接着落下的那一锤照常拉拖尾，原版换层也不打断挥锤）。
+  · 轨道炮落空 / 收尾的 cutter_loop：原版 Sfx.Play 当一次性播一遍（1 秒），233 以前遇到循环声名字直接不播，现在照播。
+  没修（有意）：合同道具缺模型时的碎片兜底、设置页版本号（233 自己的版本号）；金属环境高光多瓣拟合待用户定（见第 6 节）。
+
 - 2026-12-14（port/sync130，从 master 0a2cfb6）：**同步到原版 `1a36961`（origin/main = Maker 1.0.30），合同模式 + 爬塔**（原版 1c2e7b6..1a36961：10 个代码文件，其余是 Dev 测试 / 探针 / 设计报告）。
   逐文件处理：
   · Data/TowerTune.lua（9b803ae / 5552bc6）：数值重导——慢楼型限时倍率按 cs^0.5 收回（cooling / highrise / hotel3 → 1.00、supertall 3.30 → 1.15、assembly 2.0 → 1.35、

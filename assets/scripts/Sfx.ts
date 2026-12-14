@@ -10,7 +10,10 @@
 //   - 增益 = opts.gain × REG.gain × (1 − 随机 0..gainJitter) × 总音量。
 //   - 循环声（电锤 drill_loop / 风镐 jack_loop / 切割机 cutter_loop / 吸渣机 drill_loop·engine_loop / 引擎 engine_loop /
 //     粉碎机 grinder_loop）：从随机位置开始，音量按 6/s 平滑淡入；stop(fade) 线性淡出（默认 0.18 秒）后停。
-//   - **音高忽略**：Cocos AudioSource 没有音高 / 播放速率接口，opts.pitch 和 REG 的 pitchJitter（拾取声 ±12%、其余 ±3.5%）都不生效。
+//   - 音高（SoundPlayer Start 第 472 行）：opts.pitch × (1 ± 随机 pitchJitter)（拾取声 ±12%、其余 ±3.5%），夹在 0.25–4，按播放速率变（同原版改 frequency，
+//     时长跟着变）。Cocos AudioSource 没有公开接口：给网页播放器（pal/audio/web AudioPlayerWeb）原型的 _startSourceNode 打补丁，
+//     每次新建 AudioBufferSourceNode 后设 playbackRate；声部换了 clip、播放器还在异步加载时，速率按 url 排队，加载好真正开播时取走。
+//     循环声不设（恒 1，原版循环声也没传 pitch）。DOM 播放器（不支持 WebAudio 时）直接设 audio.playbackRate。
 //
 // H5 音频解锁：浏览器在第一次用户手势前不让 AudioContext 出声。Cocos 自己只在 GameCanvas 上等 touchend / mouseup，
 // 而本作的按钮都是盖在画布上的 DOM（ui/DomUi），点按钮碰不到画布。这里在 window 上（捕获阶段）听
@@ -56,7 +59,7 @@ interface Reg {
   max: number
   priority: number
   gain: number
-  /** 原版的音高抖动（这里不生效，留着对照） */
+  /** 一次性音效的音高抖动（SoundPlayer 默认 0.035） */
   pitchJitter: number
   gainJitter: number
 }
@@ -109,8 +112,55 @@ export interface SfxPlayOpts {
   gain?: number
   /** 同名最小间隔（秒），默认 0.03 */
   minGap?: number
-  /** 音高倍数：Cocos AudioSource 没有音高接口，忽略 */
+  /** 音高倍数（× 随机抖动，按播放速率变） */
   pitch?: number
+}
+
+/** SoundPlayer MIN_PITCH / MAX_PITCH */
+const MIN_PITCH = 0.25
+const MAX_PITCH = 4
+/** 声部换 clip 后播放器还在加载：url → 待用的速率（先进先出） */
+const pendingRates = new Map<string, number[]>()
+let ratePatched = false
+
+/** 给网页播放器原型打补丁（第一次拿到一个真的播放器实例时打一次；引擎没混淆属性名，build.mjs mangleProperties: false） */
+function patchRatePlayer(inner: any): void {
+  if (ratePatched || !inner) return
+  const proto = Object.getPrototypeOf(inner)
+  if (!proto || typeof proto._startSourceNode !== 'function') return
+  const orig = proto._startSourceNode
+  proto._startSourceNode = function (this: any, ...a: unknown[]) {
+    const r = orig.apply(this, a)
+    let rate: number | undefined = this.__sfxRate
+    this.__sfxRate = undefined
+    if (rate === undefined && typeof this._src === 'string') {
+      const q = pendingRates.get(this._src)
+      if (q && q.length) rate = q.shift()
+    }
+    const node = this._sourceNode
+    if (node && node.playbackRate) node.playbackRate.value = rate ?? 1
+    return r
+  }
+  ratePatched = true
+}
+
+/** 这一次播放用的速率：播放器已经就绪就挂在它身上，不然按 url 排队 */
+function setPlayRate(src: AudioSource, clip: AudioClip, rate: number): void {
+  const inner = (src as any)._player?._player
+  if (inner) {
+    patchRatePlayer(inner)
+    if (inner._domAudio) {
+      try { inner._domAudio.preservesPitch = false; inner._domAudio.playbackRate = rate } catch { /* 老浏览器不支持就算了 */ }
+      return
+    }
+    if ((src as any)._isLoaded !== false) { inner.__sfxRate = rate; return }
+  }
+  const url: string | undefined = (clip as any)?._nativeAsset?.url
+  if (!url || Math.abs(rate - 1) < 1e-4) return
+  let q = pendingRates.get(url)
+  if (!q) { q = []; pendingRates.set(url, q) }
+  q.push(rate)
+  if (q.length > 8) q.shift()
 }
 
 export interface SfxLoopHandle {
@@ -237,7 +287,8 @@ export class Sfx {
   play(name: string, opts?: SfxPlayOpts): void {
     if (!this.ready) return
     const reg = REG[name]
-    if (!reg || SFX_LIST[name]?.loop) return
+    // 循环声的名字也能当一次性播一遍（原版 SoundPlayer.Play 不分；轨道炮 railgun.lua 第 288 / 431 行 Play("cutter_loop")，片子 1 秒）
+    if (!reg) return
     const t = now()
     const gap = typeof opts?.minGap === 'number' && opts.minGap >= 0 ? opts.minGap : DEFAULT_MIN_GAP
     const last = this.lastPlay.get(name)
@@ -255,14 +306,18 @@ export class Sfx {
     const allowFree = busy < Math.max(4, MAX_CHANNELS - this.loops.size - 2)
     const voice = this.pickVoice(this.voices[reg.bus], name, reg.max, reg.priority, t, clip, allowFree)
     if (!voice) return
+    const p0 = typeof opts?.pitch === 'number' && opts.pitch > 0 ? opts.pitch : 1
+    const rate = Math.min(MAX_PITCH, Math.max(MIN_PITCH, p0 * (1 + (Math.random() * 2 - 1) * reg.pitchJitter)))
     let dur = 1
     try { dur = clip.getDuration() || 1 } catch { dur = 1 }
+    dur /= rate
     try {
       const src = voice.src
       if (voice.end > t) src.stop() // 抢占：先停掉这个声部上还在响的
       if (src.clip !== clip) src.clip = clip
       src.loop = false
       src.volume = gain
+      setPlayRate(src, clip, rate)
       src.play()
     } catch {
       return

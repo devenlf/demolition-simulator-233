@@ -200,8 +200,8 @@ export function streetBuild(): SceneSpec {
   part(sp(-0.8, 1.5, 1.21), [1.4, 0.8, 0.04], win, 'shed')
   part(sp(0, 2.85, 1.25), [2.6, 0.5, 0.06], matColor(0.95, 0.75, 0.15, 0.6), 'shed')
   add(SHED_POS.x - 4.2 * 0.5, SHED_POS.z - 2.6 * 0.5, SHED_POS.x + 4.2 * 0.5, SHED_POS.z + 2.6 * 0.5)
-  // 粉碎机旁的黄线
-  part([GRINDER_POS.x + 2.6, 0.015, GRINDER_POS.z], [0.12, 0.01, 4.0], yellow)
+  // 粉碎机旁的黄线（Street.lua 第 225 行 GrinderLine 单独一个节点：爬塔里 Street.SetTowerMode 藏起来，这里单独一组 'grinder_line'）
+  part([GRINDER_POS.x + 2.6, 0.015, GRINDER_POS.z], [0.12, 0.01, 4.0], yellow, 'grinder_line')
   return s
 }
 

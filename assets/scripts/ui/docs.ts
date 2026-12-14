@@ -497,6 +497,7 @@ export class ResultLayer {
   }
 
   private addLine(text: string, emph: boolean) {
+    if (this.lines.length >= 10) return // 原版 Hud.lua 第 1108 行：验收单账目最多 10 行
     const l = div('ledger' + (emph ? ' emph' : ''), this.ledger, text)
     this.lines.push(l)
   }

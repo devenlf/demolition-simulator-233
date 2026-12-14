@@ -240,7 +240,8 @@ export class World implements GameWorld {
     if (!canvas) return null
     const rect = canvas.getBoundingClientRect()
     const aspect = canvas.width / Math.max(1, canvas.height)
-    const s = projectToScreen(this.pose, aspect, x, y, z, this.cam.near)
+    // 原版 Hud.Project：相机前方不到 0.2 米的不画（贴着镜头的飘字 / 标签会被放得很大）
+    const s = projectToScreen(this.pose, aspect, x, y, z, Math.max(0.2, this.cam.near))
     if (!s) return null
     return { x: rect.left + s.x * rect.width, y: rect.top + s.y * rect.height }
   }
