@@ -60,6 +60,8 @@ export interface DistrictWall {
   elevated?: boolean
   attach?: AttachRef[]
   attachProbe?: (a: AttachRef) => boolean
+  /** 开局钉住的悬空格（0 基下标 → 1 / 2；爬塔冻结重唤醒复原用） */
+  anchors?: Map<number, number>
   /** 开局钉住悬空装饰（≈ Wall:AnchorLoose） */
   anchorLoose(): unknown
   /** anchorLoose 的分帧版（wall.ts 有；生成器，每 yield 一次是一步，结果和 anchorLoose 一样）；没有就用 anchorLoose 一步做完 */
@@ -174,6 +176,21 @@ export interface DistrictSlot {
   destroyed?: number[] | null
   /** （爬塔，原版 s.emptyDone；2bf27d7 只在整图，1c2e7b6 起整个 towerMode）冻结时已经拆空：不再复建、不再唤醒 */
   emptyDone?: boolean | null
+  /** （爬塔 1.0.30，原版 3f29302 s.frozenAttachMeta）宿主冻结时保留已拆下标与蓝图尺寸，供架空从属楼探针判断支撑 */
+  frozenAttachMeta?: {
+    ox: number
+    oy: number
+    oz: number
+    cell: number
+    nx: number
+    ny: number
+    nz: number
+    cellb: { [i: number]: number; length: number }
+    dead: Set<number>
+  } | null
+  /** （爬塔 1.0.30，原版 3f29302 s.anchors / s.anchorsInit）按完好蓝图锁定的开局钉子，重唤醒不再重新 AnchorLoose */
+  anchors?: Map<number, number> | null
+  anchorsInit?: boolean
   lastTouch: number
   activeSince: number
   dist: number
@@ -454,12 +471,30 @@ export class District {
     const w = s.wall
     if (s.state !== 'active' || !w) return
     const list: number[] = []
+    let deadSet: Set<number> | null = null
+    const trackHost = this.towerMode && s.dependents != null && s.dependents.length > 0 && w.solid > 0
     const cb = w.cellb, hp = w.hp
-    for (let i = 0; i < cb.length; i++) if (cb[i] >= 4 && hp[i] <= 0) list.push(i)
+    for (let i = 0; i < cb.length; i++) {
+      if (cb[i] >= 4 && hp[i] <= 0) {
+        list.push(i)
+        if (trackHost) {
+          if (!deadSet) deadSet = new Set<number>()
+          deadSet.add(i)
+        }
+      }
+    }
     // 原版 1c2e7b6 这里爬塔拆空的楼先 RebuildDirty 再冻结（冻结外观别留着拆之前的块）：233 的 freezeWall 本来就先把脏块画上（World.freezeWall v.sync()）
     s.destroyed = list
     // 原版 1c2e7b6（e2deba7）：爬塔里拆空了的楼冻结后不再复建（`towerMode and (solid <= 0) or nil`；2bf27d7 只在整图）
     s.emptyDone = this.towerMode && w.solid <= 0 ? true : null
+    if (trackHost && deadSet) {
+      s.frozenAttachMeta = {
+        ox: w.ox, oy: w.oy, oz: w.oz, cell: w.cell,
+        nx: w.nx, ny: w.ny, nz: w.nz, cellb: cb, dead: deadSet,
+      }
+    } else {
+      s.frozenAttachMeta = null
+    }
     this.removeWall(w)
     if (this.leanFreeze && this.towerWholeWorld && (list.length === 0 || s.emptyDone)) {
       // 233 版省内存（见 leanFreeze）：没拆过的退回代理，拆空的什么都不留
@@ -640,12 +675,35 @@ export class District {
     if (s) s.lastTouch = this.clock_
   }
 
-  /** 世界坐标这一点落在哪栋楼的外接框里（除了 self） */
+  /** 世界坐标这一点落在哪栋楼的外接框里（除了 self；原版 1.0.30 3f29302：只挂地面或更低楼层形成 DAG，防同高互挂环） */
   private hostAt(self: DistrictSlot, x: number, y: number, z: number): DistrictSlot | null {
+    const sy = self.origin ? self.origin.y : 0.0
     for (const h of this.slots_) {
-      if (h !== self && x >= h.x0 && x <= h.x1 && z >= h.z0 && z <= h.z1 && y >= h.y0 - 0.01 && y <= h.y1 + 0.01) return h
+      const hy = h.origin ? h.origin.y : 0.0
+      if (h !== self && (hy <= 0.01 || hy < sy - 0.01)
+        && x >= h.x0 && x <= h.x1 && z >= h.z0 && z <= h.z1 && y >= h.y0 - 0.01 && y <= h.y1 + 0.01) return h
     }
     return null
+  }
+
+  /** 查宿主槽在世界坐标处是否还有实心格（活着查 solidAt；爬塔冻结/拆平时按 frozenAttachMeta / emptyDone 判定 ≈ 原版 3f29302 slotSolidAt） */
+  private slotSolidAt(host: DistrictSlot, wx: number, wy: number, wz: number): boolean {
+    const hw = host.wall
+    if (hw) return hw.solidAt(wx, wy, wz)
+    if (this.towerMode) {
+      if (host.emptyDone) return false
+      const fm = host.frozenAttachMeta
+      if (fm) {
+        const c = fm.cell
+        const x = Math.floor((wx - fm.ox) / c)
+        const y = Math.floor((wy - fm.oy) / c)
+        const z = Math.floor((wz - fm.oz) / c)
+        if (x < 0 || y < 0 || z < 0 || x >= fm.nx || y >= fm.ny || z >= fm.nz) return false
+        const i = x + fm.nx * (y + fm.ny * z)
+        return !fm.dead.has(i) && fm.cellb[i] >= 4
+      }
+    }
+    return true
   }
 
   /** 架空的楼（连廊、桥面、站在裙楼上的塔楼）：找出贴着别的楼的那一圈格子，挂上去（跨楼支撑） */
@@ -694,15 +752,26 @@ export class District {
     }
     w.elevated = true
     w.attach = list
-    // 对面那栋：活着就查这一点往里 1 米内有没有实心格；还没激活 / 冻结的按完好算
+    // 对面那栋：活着直接查 solidAt；爬塔冻结/拆平时也按实心记录/空壳判断，不再误当完好（原版 1.0.30 3f29302）
     w.attachProbe = (a: AttachRef) => {
-      const hw = a.host.wall
-      if (!hw) return true
+      const host = a.host
       for (let k = 0; k <= 3; k++) {
-        if (hw.solidAt(a.px + a.dx * 0.25 * k, a.py + a.dy * 0.25 * k, a.pz + a.dz * 0.25 * k)) return true
+        if (this.slotSolidAt(host, a.px + a.dx * 0.25 * k, a.py + a.dy * 0.25 * k, a.pz + a.dz * 0.25 * k)) return true
       }
       return false
     }
+  }
+
+  /** 检查架空楼是否存在宿主已被破坏的外挂点（重唤醒/滞后唤醒时触发坍塌结算 ≈ 原版 3f29302 District.HasDetachedAttach） */
+  hasDetachedAttach(w: DistrictWall | null | undefined): boolean {
+    if (!w || !w.attach || w.attach.length === 0) return false
+    const probe = w.attachProbe
+    if (!probe) return false
+    const hp = w.hp
+    for (const a of w.attach) {
+      if (hp[a.i] > 0 && !probe(a)) return true
+    }
+    return false
   }
 
   /** 挂在这栋楼上的楼（活着的），主流程塌完一栋后跟着重算它们 */
@@ -727,7 +796,7 @@ export class District {
     const bp = host.blueprint(s.model, {
       name: 'd' + s.id, label: s.label, origin: s.origin, contract: s.def.contract !== false,
       seed: 100 + s.id, materials: s.gen ? s.mats : s.def.materials, data, cell: data.cell,
-      protected: s.def.keep || undefined,
+      protected: s.def.keep || undefined, towerMode: this.towerMode,
     })
     yield
     this.step_ = 'wall'
@@ -739,8 +808,24 @@ export class District {
     yield
     this.step_ = 'support'
     if (s.origin.y > 0.01) yield* this.attachElevatedSteps(s, w)
-    if (w.anchorLooseSteps) yield* w.anchorLooseSteps()
-    else w.anchorLoose()
+    if (this.towerMode) {
+      if (!s.anchorsInit) {
+        // 开局钉住只按完好蓝图判定（爬塔架空楼即使宿主先塌，也不得把整栋悬空结构钉死；原版 1.0.30 3f29302）
+        const savedProbe = w.attachProbe
+        if (w.elevated) w.attachProbe = undefined
+        if (w.anchorLooseSteps) yield* w.anchorLooseSteps()
+        else w.anchorLoose()
+        w.attachProbe = savedProbe
+        if (w.anchors && w.anchors.size > 0) s.anchors = new Map(w.anchors)
+        else s.anchors = null
+        s.anchorsInit = true
+      } else if (s.anchors) {
+        w.anchors = new Map(s.anchors)
+      }
+    } else {
+      if (w.anchorLooseSteps) yield* w.anchorLooseSteps()
+      else w.anchorLoose()
+    }
     yield
     this.step_ = 'restore'
     // 复原：把冻结前已拆的格子再拆掉（锚点按完好时的算，和第一次激活一致）
@@ -767,6 +852,7 @@ export class District {
     host.setWallEnabled(w, true)
     if (s.proxy) host.setNodeEnabled(s.proxy, false)
     if (s.frozenNode) { host.removeNode(s.frozenNode); s.frozenNode = null }
+    s.frozenAttachMeta = null
     w.district = s
     s.wall = w
     s.cells = w.total          // 以建出来的格子为准（合同量法、预算都用它）
@@ -999,6 +1085,9 @@ export class District {
         }
         s.destroyed = null
         s.emptyDone = null
+        s.frozenAttachMeta = null
+        s.anchors = null
+        s.anchorsInit = undefined
         s.state = 'proxy'
         s.lastTouch = -1e9
         s.activeSince = -1e9

@@ -541,11 +541,11 @@ export class MainGame {
     this.district.init(this.districtHost(), this.walls as unknown as DistrictWall[])
     // 大地块的楼变成格子楼：合同主楼先摆家具（分帧，跑在按栋激活的后台任务里），再摆开箱（箱子避开家具）≈ 原版 4b7df89 main.lua
     const self = this
-    this.district.onActivate = function* (s, w) {
+    this.district.onActivate = function* (s, w, restored) {
       const wall = w as unknown as Wall
       // 原版 2bf27d7 第 4374–4392 行：爬塔里楼一激活就按本层设墙系数（本层地块的才打折 / 加血 / 极脆，整图里别的地块不折现、保留楼只保本层的），
       // 绘制距离 / 投影按是不是本层；不是本层的不摆家具、不摆箱子
-      if (Tower.active() && !self.towerActivate(s, wall)) return
+      if (Tower.active() && !self.towerActivate(s, wall, restored)) return
       try {
         const n = yield* furnishSlotSteps(s as any, wall as any, new Synty.YieldBatch())
         if (n > 0) self.log(`[Interior] 大地块 ${s.label || wall.skin?.name || s.model} 摆了 ${n} 件室内道具`)
@@ -2726,9 +2726,9 @@ export class MainGame {
   }
 
   /**
-   * District.onActivate 的爬塔那段（≈ 原版 2bf27d7 第 4375–4392 行）：返回 false = 不是本层地块的楼（不摆家具、不摆箱子）
+   * District.onActivate 的爬塔那段（≈ 原版 1a36961 main.lua 第 4562–4587 行）：返回 false = 不是本层地块的楼（不摆家具、不摆箱子）
    */
-  private towerActivate(s: DistrictSlot, w: Wall): boolean {
+  private towerActivate(s: DistrictSlot, w: Wall, restored = false): boolean {
     const f = (Contract.def && (Contract.def as any).towerFloor) || Tower.displayFloor()
     const meta = TowerTune.floorMeta(f)
     const isCurPlot = !(s.def && s.def.floorNo && meta.srcNo != null && s.def.floorNo !== meta.srcNo)
@@ -2742,7 +2742,11 @@ export class MainGame {
       w.setTowerFragile(Tower.isFragile(f))
     }
     this.applyTowerWallDistances(w, isCurPlot)
-    return isCurPlot
+    if (!isCurPlot) return false
+    if (w.solid > 0 && ((w.elevated && this.district.hasDetachedAttach(w as unknown as DistrictWall)) || (restored && s.destroyed && s.destroyed.length > 0))) {
+      this.arsenal.queueTowerSettle(w)
+    }
+    return true
   }
 
   /** ≈ Tower.Init CanSwitchPlot：同一张图里有这块地的楼就能不重载换层 */
