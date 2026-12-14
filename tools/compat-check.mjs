@@ -3,7 +3,7 @@
 //   2. API：grep 基线以上才有的 API（.at(、replaceAll、structuredClone、Object.hasOwn、findLast、Promise.any、WeakRef …）
 //   3. CSS（界面样式写在 JS 字符串里，也查 .css / .html）：flex gap、inset 简写、aspect-ratio、:is / :where / :has、dvh、color-mix …
 //   4. 包结构：没有 .wasm（不用 SIMD）、sourcemap、.ts 源码、Mock SDK 标记（__mock、MOCK_）、非 ASCII 路径
-//   5. TapTap 专有（验收 A4 / D5）：把 \uXXXX 转回汉字后查 TapTap 域名 / 文案、排行榜、兑换码、社群、QQ 群、评论区、好评
+//   5. TapTap 专有（验收 A4 / D5）：把 \uXXXX 转回汉字后查 TapTap 域名 / 文案、兑换码（排行榜 2026-12-14 起走 233DS，不再算 TapTap 专有）、社群、QQ 群、评论区、好评
 // 命中的地方会打印上下文；确认是误报（如 minidom 自己的 CSS 解析表、对象字段名）的写进 ALLOW。
 //   node tools/compat-check.mjs [build/web-mobile]      退出码 0 = 通过
 import { readdir, readFile, stat } from 'node:fs/promises'
@@ -46,7 +46,7 @@ const CSS = [
   ['backdrop-filter（Safari 要 -webkit-）', /(^|[^-])backdrop-filter\s*:/],
 ]
 const MOCK = [['Mock SDK 标记', /__mock|MOCK_/]]
-const TAPTAP = [['TapTap 专有内容', /taptap|tapapis|tapimg|tapdb|排行榜|兑换码|社群|QQ ?群|加群|评论区|好评/i]]
+const TAPTAP = [['TapTap 专有内容', /taptap|tapapis|tapimg|tapdb|兑换码|社群|QQ ?群|加群|评论区|好评/i]]
 
 /** 已确认的误报：[文件后缀, 规则名, 上下文里要出现的字] */
 const ALLOW = [
