@@ -1626,6 +1626,8 @@ export class MainGame {
     this.scatter(wall, destroyed, nx, ny, nz, power01, valueMul)
     this.lootSafes(wall, destroyed)
     Flow.noteCells(nDestroyed * wall.vol)
+    // 原版 1a36961 第 3068–3070 行：爬塔里普通命中打碎的格子也算进每帧 3000 格预算
+    if (towerOn && nDestroyed > 0) this.arsenal.recordCellsUsed(nDestroyed)
     Flow.noteHit(nDestroyed)
     this.hurtProtected(wall, nDestroyed)
     if (State.isTrialTool(tool.id)) {
@@ -1805,7 +1807,9 @@ export class MainGame {
         if (r2.destroyed.length > 0) {
           this.scatter(bestW2, r2.destroyed, h2.nx, h2.ny, h2.nz, power01, valueMul)
           Flow.noteCells(r2.destroyed.length * bestW2.vol)
-          this.pendingSettle.add(bestW2)
+          // 原版 1a36961 第 3113–3117 行：爬塔（脉冲强化只在爬塔走）算进每帧预算、进分帧塌落队列
+          this.arsenal.recordCellsUsed(r2.destroyed.length)
+          this.arsenal.queueTowerSettle(bestW2)
         }
       }
     }
@@ -1824,7 +1828,9 @@ export class MainGame {
         if (r3.destroyed.length > 0) {
           this.scatter(wall, r3.destroyed, nx, ny, nz, power01, valueMul)
           Flow.noteCells(r3.destroyed.length * wall.vol)
-          this.pendingSettle.add(wall)
+          // 原版 1a36961 第 3137–3141 行
+          this.arsenal.recordCellsUsed(r3.destroyed.length)
+          this.arsenal.queueTowerSettle(wall)
         }
       }
     }
