@@ -69,8 +69,21 @@ const HAMMER = [
   ['巨锤金色下颚', px(1900, 520, 1960, 560), null, 'mode'],
   ['巨锤发光菱形', px(1760, 360, 1805, 380), null, 'mode'],
 ]
-REGIONS['08_tower_1_开局手持破城巨锤'] = HAMMER
-REGIONS['08_tower_9_仰视天空与巨锤金属'] = HAMMER.slice(0, 3).concat([HAMMER[5]])
+// port/glowbloom：发光件旁边、光晕落下的暗钢（窄条，取法 'align'：每张图先在锤头那一块找和手机最对得上的平移（待机呼吸每帧位置不同），框跟着挪）
+REGIONS['08_tower_1_开局手持破城巨锤'] = HAMMER.concat([['发光条下暗钢（光晕）', px(1836, 378, 1866, 385), null, 'align']])
+REGIONS['08_tower_9_仰视天空与巨锤金属'] = HAMMER.slice(0, 3).concat([HAMMER[5], ['菱形左下暗钢块（光晕）', px(1704, 403, 1732, 409), null, 'align']])
+/** 锤头那一块（2400×1080 坐标）：'align' 取法用它找平移 */
+const ALIGN_WIN = [1660, 300, 1900, 440]
+function findShift(P, O) {
+  const L = (I, x, y) => { const o = (Math.round(y * I.height / 1080) * I.width + Math.round(x * I.width / 2400)) * 4; return 0.2126 * I.data[o] + 0.7152 * I.data[o + 1] + 0.0722 * I.data[o + 2] }
+  let best = null
+  for (let dy = -16; dy <= 16; dy++) for (let dx = -16; dx <= 16; dx++) {
+    let sad = 0
+    for (let y = ALIGN_WIN[1]; y < ALIGN_WIN[3]; y += 3) for (let x = ALIGN_WIN[0]; x < ALIGN_WIN[2]; x += 3) sad += Math.abs(L(P, x, y) - L(O, x + dx, y + dy))
+    if (!best || sad < best.sad) best = { dx, dy, sad }
+  }
+  return best
+}
 // 11 起爆火球：手机训练场 / 233 小平房，场景不同，只比火球本身（框里最多的颜色，避开飘字）
 REGIONS['11_blast_frame_006'] = [['起爆火球', [0.47, 0.36, 0.53, 0.42], [0.44, 0.515, 0.48, 0.545], 'mode']]
 /** 233 那边的文件名和手机不同的镜头 */
@@ -133,8 +146,14 @@ export function measure(img, box, how) {
 export function compareShot(name, phonePath, oursPath) {
   const P = readPng(phonePath), O = readPng(oursPath)
   const rows = []
+  let shift = null
   for (const [label, box, alt, how] of REGIONS[name] || []) {
-    const a = measure(P, box, how), b = measure(O, alt || box, how)
+    let obox = alt || box
+    if (how === 'align') {
+      shift = shift || findShift(P, O)
+      obox = [box[0] + shift.dx / 2400, box[1] + shift.dy / 1080, box[2] + shift.dx / 2400, box[3] + shift.dy / 1080]
+    }
+    const a = measure(P, box, how), b = measure(O, obox, how)
     rows.push({ label, phone: a.mean, ours: b.mean, d: b.mean.map((v, i) => v - a.mean[i]), dE: deltaE(a.mean, b.mean) })
   }
   return { rows, P, O }

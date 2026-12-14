@@ -1,6 +1,6 @@
 // 3D 场景（≈ 原版 main.lua CreateScene / applyLighting 的渲染部分）：实现 world-api.ts 的 GameWorld。
 // 逻辑都在 game/ 里（原版坐标）；这里只负责「照逻辑的状态摆东西」，坐标换算统一 z 取反（coords.ts）。
-//   相机、天色 / 雾 / 光照（参数表 look.ts；材质 chailou.effect：高 / 中逐像素 PBR + 太阳阴影（泛光默认关、开关在 look.ts），低画质顶点里算烘焙公式）
+//   相机、天色 / 雾 / 光照（参数表 look.ts；材质 chailou.effect：高 / 中逐像素 PBR + 太阳阴影 + 发光件光晕（post.ts，不做全屏泛光），低画质顶点里算烘焙公式）
 //   格子楼（WallView：分块转好按 4×4×4 拼组）、塌落整块（CollapseView）、碎渣（DebrisView，每帧合批）
 //   场景清单 / 城市包摆放 / 整栋外壳（SceneView：静态的按 64 米格子合成大网格）
 //   程序模型（ModelView：节点树 1:1，网格按混合方式合并）、特效实例（FxView：每层每帧合批）
@@ -38,9 +38,9 @@ import { SceneView, NodeHandle } from './SceneView'
 import { ModelInst } from './ModelView'
 import { FxView } from './FxView'
 import { LightWallView } from './LightWallView'
-import { applyLook, currentLook, getMaterial, loadRenderRes, loadRes, materialCount, meshFromMerged, onRenderResReady, refreshRenderers, RenderRes, setRenderDebug, setRenderMode, setShadowFlags } from './meshes'
-import { BLEND, clearColorOf, cloneLook, Look, LOOK_DAY, LOOK_NIGHT, QUALITY, QualityName, sunFromUrhoDir } from './look'
-import { PostChain } from './post'
+import { applyLook, currentLook, getMaterial, loadRenderRes, loadRes, materialCount, meshFromMerged, onRenderResReady, refreshRenderers, RenderRes, setGlowWeaponMetal, setRenderDebug, setRenderMode, setShadowFlags } from './meshes'
+import { BLEND, clearColorOf, cloneLook, GLOW, Look, LOOK_DAY, LOOK_NIGHT, QUALITY, QualityName, sunFromUrhoDir } from './look'
+import { glowEmitterCount, PostChain } from './post'
 import { fromSceneMat } from './light'
 import { BuilderSet, xform } from './merge'
 import { primGeo } from './prims'
@@ -89,7 +89,7 @@ export class World implements GameWorld {
   /** 太阳（只用来出阴影图：方向跟着 look.ts，光照本身在 chailou.effect 里按表算） */
   readonly sunNode: Node
   readonly sun: DirectionalLight
-  /** 泛光 + 合成（Builtin 管线里的自定义 pass） */
+  /** 发光件光晕（Builtin 管线里的自定义 pass，post.ts） */
   readonly post = new PostChain()
   /** 城市包取数据的函数由 World 自己挂（预览模式）；主循环接管后设 false，preload 不再覆盖它的 loader */
   ownLoader = true
@@ -174,7 +174,6 @@ export class World implements GameWorld {
   /** 换一套光照参数（预览调参、手机校色用；立刻生效） */
   applyLook(look: Look) {
     applyLook(look)
-    this.post.pass.exposure = look.exposure
     this.applyClear()
     // 阴影图方向 = 太阳光线前进方向（DirectionalLight 照向节点的 -Z）
     const s = sunFromUrhoDir(look.sunDirUrho)
@@ -186,13 +185,15 @@ export class World implements GameWorld {
   private applyClear() {
     const c = clearColorOf(currentLook())
     this.cam.clearColor = new Color(Math.round(c[0] * 255), Math.round(c[1] * 255), Math.round(c[2] * 255), 255)
+    // 光晕合成时手持模型以外的地方按天色亮度算（post.ts）
+    this.post.pass.skyLum = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
   }
 
   /**
    * 画质 ≈ Prefs.ApplyQuality（look.ts QUALITY）：高 = 逐像素 PBR + 2 级级联阴影（每级 512）；
-   * 中 = 逐像素 PBR + 阴影图减半（1 级 30 米）；低 = 逐顶点光照、无阴影。三档都前向直接上屏（手机校色后泛光默认关，
-   * look.ts QUALITY.*.bloom 改 true 才走离屏 + 泛光，WebGL2 再按 msaa 开多重采样）。
-   * 只换材质 define、阴影和后处理开关，不重建网格。
+   * 中 = 逐像素 PBR + 阴影图减半（1 级 30 米）；低 = 逐顶点光照、无阴影。三档都前向直接上屏（不离屏、画布自带抗锯齿）；
+   * 高 / 中开发光件光晕（QUALITY.glow，画面里有亮着的发光件才多那几个 pass，post.ts）。
+   * 只换材质 define、阴影和光晕开关，不重建网格。
    */
   quality: QualityName = 'high'
   private appliedKey = ''
@@ -226,9 +227,7 @@ export class World implements GameWorld {
     L.shadowSaturation = 1
     L.shadowBias = 0.0005
     L.shadowNormalBias = 0.02
-    const webgl2 = (director.root as any)?.device?.gfxAPI === gfx.API.WEBGL2
-    this.post.pass.levels = t.bloomLevels
-    this.post.configure(t.bloom && !!this.post.pass.material, webgl2 ? t.msaa : 0)
+    this.post.configure(t.glow && !!this.post.pass.material)
     this.applyClear()
     // Builtin 管线只在窗口尺寸变化时读阴影开关 / 阴影图大小、建离屏缓冲：换画质后让它重读
     try { rendering?.forceResizeAllWindows() } catch { /* 管线还没起来：第一帧会自己读 */ }
@@ -343,7 +342,7 @@ export class World implements GameWorld {
 
   addModel(node: ModelNode, parent: 'world' | 'camera' = 'world'): Handle {
     // 第一人称手持模型（挂镜头）不投影（原版同）
-    const m = new ModelInst(parent === 'camera' ? this.camNode : this.root, node, parent !== 'camera')
+    const m = new ModelInst(parent === 'camera' ? this.camNode : this.root, node, parent !== 'camera', parent === 'camera')
     this.models.add(m)
     return m
   }
@@ -494,11 +493,33 @@ export class World implements GameWorld {
     BLEND.addDim = mode === 'old' ? 0 : s.addDim
     if (setRenderDebug(mode === 'raw' || mode === 'refl' ? mode : 'off')) refreshRenderers(this.root)
     this.applyLook(mode === 'raw' || mode === 'refl' ? { ...cloneLook(s.look), exposure: 0 } : s.look)
+    // 叠加原始值 / 反射方向截图不能带光晕
+    this.post.pass.suspended = mode === 'raw' || mode === 'refl'
     if (mode === 'off') this.fxDebugSaved = null
+  }
+
+  /** （校色 / 对比用）手持模型的金属高光也进光晕（look.ts GLOW.weaponMetal，默认关） */
+  glowWeaponMetal(on: boolean) {
+    if (setGlowWeaponMetal(on)) refreshRenderers(this.root)
+  }
+
+  /** 光晕统计（性能面板 / 测试）：开没开、缓冲格式（RGBA16F / RGBA8）、发光件图和各级尺寸、画过 / 跳过的帧、上一帧亮着的发光件、登记了几个 */
+  glowStats() {
+    const p = this.post.pass
+    const format = p.format === gfx.Format.RGBA16F ? 'RGBA16F' : p.format === gfx.Format.RGBA8 ? 'RGBA8' : String(p.format)
+    return { enabled: p.enabled && !!p.material, format, ...p.sizes(), frames: p.frames, skipped: p.skipped, visible: p.visible, emitters: glowEmitterCount() }
+  }
+
+  /** （校色 / 对比用）改了 GLOW.levelPx 以后重建光晕缓冲 */
+  glowResize() {
+    try { rendering?.forceResizeAllWindows() } catch { /* 管线还没起来 */ }
   }
 
   /** 叠加 / 半透明近似的系数（look.ts BLEND；校色工具临时改了以后 applyLook(look) 生效） */
   get blend() { return BLEND }
+
+  /** 发光件光晕参数（look.ts GLOW；校色工具临时改 gain / levels 下一帧就生效，threshold / store / bgRef 要 applyLook(look) 推进材质） */
+  get glow() { return GLOW }
 
   // ---------------------------------------------------------------- 每帧
 

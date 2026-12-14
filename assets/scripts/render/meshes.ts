@@ -9,7 +9,7 @@ import { Color, EffectAsset, Material, Mesh, MeshRenderer, Node, Texture2D, Vec4
 import type { BlendMode } from './light'
 import type { MergedGeo } from './merge'
 import type { GlowChannel } from '../game/art/mat-spec'
-import { Look, LOOK_DAY, lookUniforms } from './look'
+import { GLOW, Look, LOOK_DAY, lookUniforms } from './look'
 
 // ---------------------------------------------------------------- 资源（effect、贴图集）
 
@@ -65,10 +65,19 @@ export function currentLook(): Look { return look_ }
 
 // ---------------------------------------------------------------- 材质
 
+/**
+ * 材质的发光件变体（port/glowbloom，chailou.effect 技术 3 / 4，多一个 chailou-glow 相位的 pass，render/post.ts 只在画面里有发光件的帧画）：
+ *   'vm'    手持模型（挂镜头）的不透明零件：发光件 pass 里只占深度、记亮度（GLOW.weaponMetal 打开时金属高光也按阈值进光晕）；
+ *   'bloom' 够亮的半透明 Mat.Glow（look.ts matGlowBloom）：发光件 pass 里按透明度盖在估的背景上算亮部。
+ * 带自发光通道（glow）的材质自动是发光件（技术 3）。
+ */
+export type GlowVariant = 'vm' | 'bloom'
+
 interface MatEntry {
   key: string; blend: BlendMode; tex: boolean; twoSided: boolean; simple: boolean; mat: Material; custom: boolean; lit: boolean; texture?: Texture2D
   /** 自发光通道（爬塔武器 glow 槽）：这个材质的 emisColor = 通道 rgb × mult，emis 是上次推进去的值 */
   glow?: GlowChannel; emis?: [number, number, number]
+  variant?: GlowVariant
 }
 const mats_ = new Map<string, MatEntry>()
 const glowMats_ = new Map<GlowChannel, MatEntry>()
@@ -87,11 +96,13 @@ function rebuildEntry(e: MatEntry) {
 function initMaterial(e: MatEntry) {
   const custom = !!RenderRes.effect
   const m = e.mat
-  // 技术：0 不透明、1 半透明、2 叠加
-  const technique = e.blend === 'opaque' ? 0 : e.blend === 'alpha' ? 1 : 2
+  // 技术：0 不透明、1 半透明、2 叠加、3 不透明 + 发光件 pass、4 半透明 + 发光件 pass
+  const glowPass = !!e.glow || !!e.variant
+  const technique = e.blend === 'opaque' ? (glowPass ? 3 : 0) : e.blend === 'alpha' ? (glowPass ? 4 : 1) : 2
   let states: any = e.twoSided && e.blend !== 'add' ? { rasterizerState: { cullMode: gfx.CullMode.NONE } } : undefined
   if (custom) {
     const defines: Record<string, boolean> = { CHAILOU_LIT: mode_.lit, USE_TEXTURE: e.tex || e.simple, CHAILOU_SIMPLE: e.simple }
+    if (glowPass) defines.CHAILOU_GLOW_SRC = !!e.glow || e.variant === 'bloom' || (e.variant === 'vm' && GLOW.weaponMetal)
     if (debug_ === 'refl' && !e.simple) defines.CHAILOU_DEBUG_REFL = true
     if (e.blend === 'add' && debug_ === 'raw') {
       // 校色工具：叠加按线性 HDR × 0.75 / 8 直接相加（ONE / ONE），算原版公式的逐像素参照（tools/lookcal/addref.mjs）
@@ -102,7 +113,7 @@ function initMaterial(e: MatEntry) {
     m.initialize({ effectAsset: RenderRes.effect!, technique, defines, states })
   } else {
     // effect 还没读到（只有启动那一下）：先用引擎的不受光材质顶着，网格的顶点格式它不认，画出来是白的
-    m.initialize({ effectName: 'builtin-unlit', technique: Math.min(technique, 1), defines: { USE_TEXTURE: e.tex || e.simple }, states })
+    m.initialize({ effectName: 'builtin-unlit', technique: technique === 3 ? 0 : technique === 4 ? 1 : Math.min(technique, 1), defines: { USE_TEXTURE: e.tex || e.simple }, states })
   }
   e.custom = custom
   e.lit = mode_.lit
@@ -113,13 +124,16 @@ function initMaterial(e: MatEntry) {
 /**
  * 共享材质（顶点格式见 light.ts）。
  * blend：opaque / alpha（半透明，不写深度）/ add（叠加，双面）；tex：乘城市包贴图集；twoSided：不剔背面。
- * glow：自发光通道（game/art/mat-spec opaqueGlow 的段）：每路一个自己的材质，emisColor uniform = 通道 rgb × mult（syncGlow 每帧推）。
+ * glow：自发光通道（game/art/mat-spec opaqueGlow 的段）：每路一个自己的材质，emisColor uniform = 通道 rgb × mult（syncGlow 每帧推）；也是发光件。
+ * variant：发光件变体（见 GlowVariant；只对不透明 'vm' / 半透明 'bloom' 有意义）。
  */
-export function getMaterial(blend: BlendMode, tex = false, twoSided = false, glow?: GlowChannel): Material {
-  const key = `${blend}|${tex ? 't' : ''}|${twoSided ? 'd' : ''}${glow ? '|g:' + glow.key : ''}`
+export function getMaterial(blend: BlendMode, tex = false, twoSided = false, glow?: GlowChannel, variant?: GlowVariant): Material {
+  if (variant === 'vm' && (blend !== 'opaque' || glow)) variant = undefined
+  if (variant === 'bloom' && blend !== 'alpha') variant = undefined
+  const key = `${blend}|${tex ? 't' : ''}|${twoSided ? 'd' : ''}${glow ? '|g:' + glow.key : ''}${variant ? '|' + variant : ''}`
   let e = mats_.get(key)
   if (e) return e.mat
-  e = { key, blend, tex, twoSided, simple: false, mat: new Material(), custom: false, lit: false, glow }
+  e = { key, blend, tex, twoSided, simple: false, mat: new Material(), custom: false, lit: false, glow, variant }
   mats_.set(key, e)
   if (glow) glowMats_.set(glow, e)
   initMaterial(e)
@@ -145,6 +159,14 @@ export function setRenderDebug(mode: 'off' | 'raw' | 'refl'): boolean {
   if (debug_ === mode) return false
   debug_ = mode
   for (const [, e] of mats_) if (e.custom) rebuildEntry(e)
+  return true
+}
+
+/** 手持模型的金属高光进不进光晕（GLOW.weaponMetal，校色 / 给用户看对比用）：换了重编 'vm' 材质，返回 true 时调用方接着 refreshRenderers */
+export function setGlowWeaponMetal(on: boolean): boolean {
+  if (GLOW.weaponMetal === on) return false
+  GLOW.weaponMetal = on
+  for (const [, e] of mats_) if (e.custom && e.variant === 'vm') rebuildEntry(e)
   return true
 }
 

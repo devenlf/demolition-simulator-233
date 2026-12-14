@@ -8,23 +8,26 @@
 // 投影：世界里的模型（粉碎机、箱子、炸药、道具）投影；挂在镜头上的第一人称手持模型不投影（同原版）。
 // 自发光通道（爬塔武器 glow 槽，mat-spec opaqueGlow）：那一段单独一个 MeshRenderer + 这一路自己的材质，update 时把通道的颜色推进 uniform
 // （≈ 原版每帧 SetShaderParameter("MatEmissiveColor")；网格不换）。
+// 光晕（port/glowbloom，render/post.ts）：带自发光通道的渲染器 / 够亮的半透明 Mat.Glow 登记成发光件（画面里有亮着的才跑光晕那几个 pass）；
+// 挂镜头的手持模型（vm）不透明零件用发光件变体材质，发光件 pass 里占深度挡住锤身后面的发光件。
 import { Mesh, MeshRenderer, Node, Quat, Vec3 } from 'cc'
 import type { BuiltMesh, ModelNode } from '../game/art/meshkit'
 import type { GlowChannel, MatSpec } from '../game/art/mat-spec'
 import { getMaterial, meshFromMerged, setShadowFlags, syncGlow } from './meshes'
 import { builtMeshGeos, nodeQuatArr, partGeos, BlendGeo } from './model-geo'
+import { addGlowEmitter, removeGlowEmitter } from './post'
 
-interface CachedMesh { blend: BlendGeo['blend']; mesh: Mesh; glow?: GlowChannel }
+interface CachedMesh { blend: BlendGeo['blend']; mesh: Mesh; glow?: GlowChannel; bloom?: boolean }
 
 const builtCache = new WeakMap<BuiltMesh, CachedMesh[]>()
 const partCache = new Map<string, CachedMesh[]>()
 
 function meshesOf(geos: BlendGeo[]): CachedMesh[] {
-  return geos.map(g => ({ blend: g.blend, mesh: meshFromMerged(g.geo), glow: g.glow }))
+  return geos.map(g => ({ blend: g.blend, mesh: meshFromMerged(g.geo), glow: g.glow, bloom: g.bloom }))
 }
 
-/** 渲染器子节点名：混合方式（+ 自发光通道） */
-const slotName = (cm: CachedMesh) => '#' + cm.blend + (cm.glow ? '~' + cm.glow.key : '')
+/** 渲染器子节点名：混合方式（+ 自发光通道 / 进光晕的半透明） */
+const slotName = (cm: CachedMesh) => '#' + cm.blend + (cm.glow ? '~' + cm.glow.key : cm.bloom ? '~bloom' : '')
 
 function builtMeshes(m: BuiltMesh): CachedMesh[] {
   let c = builtCache.get(m)
@@ -63,8 +66,8 @@ export class ModelInst {
   visible = true
   stats = { nodes: 0, renderers: 0 }
 
-  /** cast：投影（第一人称手持模型 false） */
-  constructor(parent: Node, readonly model: ModelNode, readonly cast = true) {
+  /** cast：投影（第一人称手持模型 false）；vm：挂镜头的手持模型（不透明零件进发光件 pass 占深度） */
+  constructor(parent: Node, readonly model: ModelNode, readonly cast = true, readonly vm = false) {
     this.place = new Node('model_' + model.name)
     this.place.setParent(parent)
     this.bound = this.build(model, this.place)
@@ -103,7 +106,7 @@ export class ModelInst {
       list.forEach((cm, i) => { b.renderers[i].mesh = cm.mesh })
       return
     }
-    for (const r of b.renderers) r.node.destroy()
+    for (const r of b.renderers) { removeGlowEmitter(r); r.node.destroy() }
     b.renderers = []
     for (const cm of list) {
       // 网格挂在子节点上（同一个节点挂多个 MeshRenderer 不稳）；子节点不带变换
@@ -111,8 +114,9 @@ export class ModelInst {
       c.setParent(b.node)
       const r = c.addComponent(MeshRenderer)
       r.mesh = cm.mesh
-      r.material = getMaterial(cm.blend, false, false, cm.glow)
+      r.material = getMaterial(cm.blend, false, false, cm.glow, cm.bloom ? 'bloom' : this.vm ? 'vm' : undefined)
       setShadowFlags(r, this.cast && cm.blend === 'opaque', true)
+      if (cm.glow || cm.bloom) addGlowEmitter(r, cm.glow || null)
       b.renderers.push(r)
       this.stats.renderers++
     }

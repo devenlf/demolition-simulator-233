@@ -11,10 +11,14 @@
 //   顶点格式不变，颜色 / 亮度不量化。
 // 两条路（define CHAILOU_LIT），参数是同一张表（render/look.ts），低画质是高画质的逐顶点简化版：
 //   0 低画质：顶点着色器里算 SH 环境漫反射 + 太阳 N·L/π + 按法线取的环境反射（不随视角、无阴影、无 GGX 高光），
-//     片元只乘贴图（sRGB 三次多项式近似解码）、头灯（乘法近似）、雾，最后 ACES + sRGB；不走离屏、不开泛光。
+//     片元只乘贴图（sRGB 三次多项式近似解码）、头灯（乘法近似）、雾，最后 ACES + sRGB；不走离屏、没有光晕。
 //   1 高 / 中画质：逐像素 PBR（照原版 PBRLitSolid：SH 环境漫反射、SH 近似环境高光、GGX 太阳高光、阴影、头灯、自发光），
-//     雾混在线性 HDR 里，最后 ACES + sRGB 写进 RGBA8（render/post.ts 的泛光再从这张图反推 HDR）。
-// 技术：0 不透明（带投影 pass）、1 半透明、2 叠加（原版 NoTextureAdd：纯叠加、雾色换黑）。
+//     雾混在线性 HDR 里，最后 ACES + sRGB 写进 RGBA8（不做全屏泛光；发光件的光晕另画一张亮部图，见技术 3 / 4）。
+// 技术：0 不透明（带投影 pass）、1 半透明、2 叠加（原版 NoTextureAdd：纯叠加、雾色换黑）、
+//   3 不透明 + 发光件 pass、4 半透明 + 发光件 pass（port/glowbloom 发光件光晕，render/post.ts）：多一个 phase chailou-glow 的 pass（入口 glow），
+//   只在画面里有发光件的帧画进 1/2 分辨率的亮部图：rgb = 原版亮部 HDR × max(L-阈值, 0)/L × store（CHAILOU_GLOW_SRC 的才有，别的只占深度），
+//   a = 这一点出屏的亮度（合成时按它算 screen 系数）。用 3 的：带自发光通道的材质（巨锤 / 超武 glow 槽）、手持模型的不透明零件（只占深度，挡住锤身后的发光件）；
+//   用 4 的：够亮的半透明 Mat.Glow（look.ts matGlowBloom：震裂区圆盘），按透明度盖在估的背景上算亮部（CHAILOU_GLOW_ALPHA）。
 //   原版半透明 / 叠加都是在线性 HDR 缓冲里混合、最后整张 ACES；233 的 RGBA8 里已经是 ACES + sRGB 过的颜色，照搬 α 混合会让
 //   浅色 / 发光的半透明（粉尘、拆除区光墙、玻璃、火球）比原版淡很多。随机颜色 / 透明度 / 背景、1–4 层叠在一起，和「HDR 里混合再 ACES」比：
 //   · 半透明：还是普通 α 混合，但透明度换成 α' = 1 - (1-α)^m，m 随这一层出屏颜色的亮度 L 变：
@@ -59,6 +63,7 @@ CCEffect %{
         envLobeColor:   { value: [0, 0, 0, 0] }
         envGround:      { value: [0.25, 0.19, 0.085, 0.8] }
         emisColor:      { value: [0, 0, 0, 0] }
+        glowParams:     { value: [1, 0.25, 0.3, 0] }
     - &shadow-caster
       vert: shadow-caster-vs:vert
       frag: shadow-caster-fs:frag
@@ -68,7 +73,8 @@ CCEffect %{
         cullMode: front
   - name: transparent
     passes:
-    - vert: world-vs:vert
+    - &transparent-main
+      vert: world-vs:vert
       frag: world-fs:frag
       depthStencilState: &d1
         depthTest: true
@@ -96,6 +102,32 @@ CCEffect %{
           blendSrcAlpha: zero
           blendDstAlpha: one
       properties: *props
+  - name: opaque-glow
+    passes:
+    - vert: world-vs:vert
+      frag: world-fs:frag
+      properties: *props
+    - *shadow-caster
+    - vert: world-vs:vert
+      frag: world-fs:glow
+      phase: chailou-glow
+      propertyIndex: 0
+  - name: transparent-glow
+    passes:
+    - *transparent-main
+    - vert: world-vs:vert
+      frag: world-fs:glow
+      phase: chailou-glow
+      propertyIndex: 0
+      embeddedMacros: { CHAILOU_GLOW_ALPHA: true }
+      depthStencilState: *d1
+      blendState:
+        targets:
+        - blend: true
+          blendSrc: one
+          blendDst: one
+          blendSrcAlpha: one
+          blendDstAlpha: zero
 }%
 
 CCProgram shared-ubo %{
@@ -116,6 +148,7 @@ CCProgram shared-ubo %{
     vec4 envLobeColor;  // rgb: 亮区峰值（线性 HDR，乘环境高光强度前）
     vec4 envGround;     // rgb: 环境高光里地平线以下的地面色（乘环境高光强度前）、w: 从 R.y = 0.4 × 粗糙度往下多宽混过去（look.ts envGround）
     vec4 emisColor;     // rgb: 这个材质的自发光色（线性 HDR，已乘倍数；共享材质 0，见文件头）
+    vec4 glowParams;    // 发光件 pass（look.ts GLOW）：x 阈值、y 亮部写缓冲的系数、z 半透明发光件估的背景（线性 HDR）
   };
 
   #define CH_INV_PI 0.318309886
@@ -311,16 +344,13 @@ CCProgram world-fs %{
     }
   #endif
 
-  vec4 frag () {
-    vec4 o;
-    #if CHAILOU_SIMPLE
-      // ---- 字：mainColor × 贴图，不受光
-      o = mainColor * texture(mainTexture, v_uv);
-      return outColor(mix(fogColor.rgb, o.rgb, fogFactor()), o.a);
-    #elif CHAILOU_LIT
-      // ---- 高 / 中画质：逐像素 PBR
+  #if CHAILOU_LIT && !CHAILOU_SIMPLE
+    // ---- 高 / 中画质的逐像素颜色（线性 HDR，没乘曝光、没混雾）：主 pass（frag）和发光件 pass（glow）共用。
+    // refl：世界反射方向（受光的单位向量、不受光的 0；校色工具 CHAILOU_DEBUG_REFL 用）
+    vec3 litColor (out float alpha, out vec3 refl) {
       vec3 albedo = v_color.rgb * v_color.rgb;
-      float alpha = v_color.a * mainColor.a;
+      alpha = v_color.a * mainColor.a;
+      refl = vec3(0.0);
       #if USE_TEXTURE
         vec4 tex = texture(mainTexture, v_uv);
         albedo *= decodeSrgb(tex.rgb);   // 原版贴图集标了 sRGB（PolygonMinis_Texture_01.xml），PBRDiff 采样时解码
@@ -348,9 +378,7 @@ CCProgram world-fs %{
         // 环境高光：SH 当模糊天空（越光滑一阶 / 二阶越放大，镜面时 = 辐射度的 L2 截断）+ 环境图亮区（球面高斯，按粗糙度展宽、总能量不变），
         // 地平线以下混成地面色（envGround，见 envGround 注释），× 1/(a²+1) × Fresnel(F0 → min(光滑度 + 金属度, 0.02))
         vec3 R = reflect(-V, N);
-        #if CHAILOU_DEBUG_REFL
-          return vec4(R * 0.5 + 0.5, 1.0);   // 校色工具（render/meshes.ts setRenderDebug）：世界反射方向
-        #endif
+        refl = R;
         float gloss = 1.0 - rough;
         vec3 env = shEval(R, mix(1.0, envParams.z, gloss), mix(1.0, envParams.w, gloss));
         float lobeR = 0.5 / max(a * a, 1e-4);                       // GGX 反射瓣的球面高斯锐度近似
@@ -392,13 +420,29 @@ CCProgram world-fs %{
           color += directLight(N, V, Ll, NV, a, diffColor, F0) * lampColor.rgb * (lampParams.x * att);
         }
 
-        // 自发光（HDR，超过 1 的部分在后面泛光）：顶点里的两种 + 材质的自发光色（glow 通道）
+        // 自发光（HDR，超过阈值的部分在发光件 pass 里进光晕）：顶点里的两种 + 材质的自发光色（glow 通道）
         if (kind > 1.5 && kind < 2.5) color += albedo * vec3(1.1, 0.75, 0.3) * emis;
         if (kind > 2.5) color += albedo * emis;
         color += emisColor.rgb;
       }
+      return color;
+    }
+  #endif
+
+  vec4 frag () {
+    vec4 o;
+    #if CHAILOU_SIMPLE
+      // ---- 字：mainColor × 贴图，不受光
+      o = mainColor * texture(mainTexture, v_uv);
+      return outColor(mix(fogColor.rgb, o.rgb, fogFactor()), o.a);
+    #elif CHAILOU_LIT
+      // ---- 高 / 中画质：逐像素 PBR
+      float alpha;
+      vec3 refl;
+      vec3 color = litColor(alpha, refl);
       #if CHAILOU_DEBUG_REFL
-        return vec4(0.0, 0.0, 0.0, 1.0);
+        // 校色工具（render/meshes.ts setRenderDebug）：世界反射方向（不受光的画黑）
+        return dot(refl, refl) > 0.5 ? vec4(refl * 0.5 + 0.5, 1.0) : vec4(0.0, 0.0, 0.0, 1.0);
       #elif CHAILOU_ADD
         return outColor(color * fogFactor(), alpha);   // 叠加：雾色换成黑（越远越淡）
       #else
@@ -428,6 +472,32 @@ CCProgram world-fs %{
       #else
         return outColor(mix(fogColor.rgb, o.rgb, fogFactor()), o.a);
       #endif
+    #endif
+  }
+
+  // ---- 发光件 pass（phase chailou-glow，render/post.ts，只在画面里有发光件的帧画，1/2 分辨率）：
+  //   rgb = 原版亮部 HDR × max(L - 阈值, 0) / L × glowParams.y（CHAILOU_GLOW_SRC：发光件；别的零件 0，只占深度挡住后面的发光件）；
+  //   a = 这一点出屏的亮度（sRGB 0–1，合成 pass 按它算 screen 系数；没画到的地方是清屏时填的天色亮度）。
+  //   半透明发光件（CHAILOU_GLOW_ALPHA）：发光件 pass 里没有背景，按透明度盖在 glowParams.z（估的背景）上再算。
+  vec4 glow () {
+    #if CHAILOU_LIT && !CHAILOU_SIMPLE && !CHAILOU_ADD
+      float alpha;
+      vec3 refl;
+      vec3 color = mix(fogColor.rgb, litColor(alpha, refl), fogFactor());
+      #if CHAILOU_GLOW_ALPHA
+        color = mix(vec3(glowParams.z), color, clamp(alpha, 0.0, 1.0));
+      #endif
+      vec3 ldr = encodeSrgb(acesTone(color * fogColor.w));
+      float d = dot(ldr, vec3(0.2126, 0.7152, 0.0722));
+      #if CHAILOU_GLOW_SRC
+        float L = dot(color, vec3(0.2126, 0.7152, 0.0722));
+        vec3 bright = color * (max(L - glowParams.x, 0.0) / max(L, 1e-4));
+      #else
+        vec3 bright = vec3(0.0);
+      #endif
+      return vec4(bright * glowParams.y, d);
+    #else
+      return vec4(0.0);
     #endif
   }
 }%

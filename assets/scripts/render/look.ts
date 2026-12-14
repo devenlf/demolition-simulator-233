@@ -18,8 +18,9 @@
 //       Unlit shader 本身只是 mix(cFogColor, c, f)，所以叠加特效在远处是变暗而不是变成雾色）；
 //     · 清屏色 = 雾色（也在色调映射之前），所以天空 = ACES(雾色)。
 // 233 的做法（见 render/meshes.ts、resources/effects/chailou.effect、render/post.ts）：
-//   高 / 中：逐像素算上面这套，片元里直接做 ACES + sRGB 写进 RGBA8（不开浮点缓冲，WebGL1 也能跑）；泛光从这张图反推 HDR（ACES 反函数）再做。
-//   低：还是「不受光材质 + 光照在顶点里算」的省法（原来是 CPU 烘进顶点色），公式换成上面这套的逐顶点简化版
+//   高 / 中：逐像素算上面这套，片元里直接做 ACES + sRGB 写进 RGBA8（不开浮点缓冲，WebGL1 也能跑）；不做全屏泛光，
+//      只有发光件另画一张 1/2 分辨率的亮部图按原版泛光算法做光晕（GLOW，用户 2026-12-14 定）。
+//   低：还是「不受光材质 + 光照在顶点里算」的省法（原来是 CPU 烘进顶点色），公式换成上面这套的逐顶点简化版，没有光晕
 //      （SH 环境 + 太阳 N·L/π + 按法线取的环境反射，没有阴影 / GGX 高光 / 随视角的反射），片元里同样 ACES + sRGB。
 //      参数和高画质是同一张表，切画质亮度不跳；原来对着电脑截图手调的那套半球光参数（git 历史 render/light.ts LIGHT_DAY）不再用。
 
@@ -171,31 +172,101 @@ export interface QualityTier {
   /** PCF：0 硬、1 软 2×2（原版手机 PCF 4 次采样） */
   pcf: 0 | 1
   /**
-   * 泛光（原版各档都有，阈值 1.0、权重 0.25）。手机真机上看不出来：起爆火球边上没有光晕、天和地面亮度起爆前后不变（11 号实录），
-   * 白车、天空、金属高光边上也没有外溢；233 开 / 关泛光，羊角锤镀铬面反光那几像素只差 ≤3 级，街景整张平均差 1 级。
-   * 而 233 开泛光要离屏渲染再合成（Cocos JS 渲染图每帧多 1.4 ms 左右 CPU，手机上 ×3–5；离屏缓冲 + 2×MSAA 显存 24 MB）：
-   * 2026-12-13 手机校色后各档都默认关（代码和开关留着：这里改 true 即可，post.ts 按 exposure 换算过阈值 / 权重，和原版「场景 × 0.75 + 泛光 × 0.25」一致）。
+   * 发光件光晕（用户 2026-12-14 定：只给巨锤 / 超级武器这类 HDR 自发光件加，高 / 中开、低不开，不做全屏泛光；做法和参数见下面 GLOW）。
+   * 画面里没有发光件的帧（街边拿羊角锤、合同模式）整段跳过，不多一个 pass；有发光件时前向照旧直接上屏（不离屏、画布抗锯齿照旧），
+   * 多 1 个 1/2 分辨率的发光件 pass（只画发光件和手持模型）+ 6 个小图 pass（第 0 级另开一张时 7 个）+ 1 次全屏合成。
+   * 缓冲 RGBA16F（WebGL2 / 带半浮点扩展的 WebGL1），都没有时 RGBA8（post.ts halfFloatTargets）。
    */
-  bloom: boolean
-  /** 泛光几级（1/4 起每级减半，最多 4 级；原版 5 级） */
-  bloomLevels: number
-  /** WebGL2 上开 MSAA（泛光要离屏渲染，画布自带的抗锯齿用不上了）；0 = 不开，2 / 4 = 采样数 */
-  msaa: 0 | 2 | 4
+  glow: boolean
 }
 
 export const QUALITY: Record<QualityName, QualityTier> = {
-  // 高：阴影 2 级 42 米（同原版）。泛光默认关（见 bloom），不离屏也就不用 MSAA，前向直接上屏用画布自带的抗锯齿；要开泛光时 bloom: true、msaa: 2
-  high: { lit: true, shadows: true, shadowMapSize: 1024, cascades: 2, shadowDistance: 42, shadowOccluderRange: 40, cascadeLambda: 0.75, pcf: 1, bloom: false, bloomLevels: 4, msaa: 0 },
-  // 中：阴影图减半（同原版）；另外只用 1 级、画 30 米（2 级时大地块的格子楼要在两级阴影图里各画一遍）；不开泛光（见 bloom）
-  mid: { lit: true, shadows: true, shadowMapSize: 512, cascades: 1, shadowDistance: 30, shadowOccluderRange: 30, cascadeLambda: 0.75, pcf: 1, bloom: false, bloomLevels: 0, msaa: 0 },
-  low: { lit: false, shadows: false, shadowMapSize: 512, cascades: 1, shadowDistance: 0, shadowOccluderRange: 0, cascadeLambda: 0.75, pcf: 0, bloom: false, bloomLevels: 0, msaa: 0 },
+  // 高：阴影 2 级 42 米（同原版）；前向直接上屏用画布自带的抗锯齿；发光件光晕开
+  high: { lit: true, shadows: true, shadowMapSize: 1024, cascades: 2, shadowDistance: 42, shadowOccluderRange: 40, cascadeLambda: 0.75, pcf: 1, glow: true },
+  // 中：阴影图减半（同原版）；另外只用 1 级、画 30 米（2 级时大地块的格子楼要在两级阴影图里各画一遍）；发光件光晕开
+  mid: { lit: true, shadows: true, shadowMapSize: 512, cascades: 1, shadowDistance: 30, shadowOccluderRange: 30, cascadeLambda: 0.75, pcf: 1, glow: true },
+  // 低：逐顶点光照、无阴影、无光晕
+  low: { lit: false, shadows: false, shadowMapSize: 512, cascades: 1, shadowDistance: 0, shadowOccluderRange: 0, cascadeLambda: 0.75, pcf: 0, glow: false },
 }
 
 /**
- * 泛光（原版 Daytime.xml：Bloom Threshold 1.0、Bloom Weight 0.25；BloomHDR shader：亮度 Rec.709、(L-阈值)/L 软阈值，四级模糊相加；
- * 合成 = 场景 × (1 - 权重) + 泛光 × 权重，场景那一半就是 LOOK_DAY.exposure 的 0.75，post.ts 按 exposure 换算阈值 / 权重）
+ * 发光件光晕（port/glowbloom，用户 2026-12-14 定范围）。原版手机端是全屏泛光 Legacy（Daytime.xml：Bloom Threshold 1.0、Bloom Weight 0.25；
+ * BloomHDR：亮度 Rec.709、亮部 = HDR × max(L - 阈值, 0) / L，1/4 起四级 2× 降采样、从小往大「低一级 ±0.643 纹素 4 点平均 + 本级」相加，
+ * 合成 ACES(场景 × 0.75 + 泛光 × 权重)）。233 只让发光件进泛光（render/post.ts、chailou.effect 的 chailou-glow 相位）：
+ *   · 进光晕的：带自发光通道的材质（mat-spec opaqueGlow：破城巨锤 glow_gold、超级武器 glow 槽、超武挂的不透明 Mat.Glow——新武器只要走 glowChannel 就自动进），
+ *     亮部按原版公式在 shader 里用真的 HDR 算（不再从 8 位颜色反推），所以「超过 1 才泛」和原版一样；
+ *     半透明 Mat.Glow 按 matGlowBloom 判（原版里合成后够亮的才进：只有 Lv30 震裂区圆盘；火球 / 金箱光柱 / 信标 / 气泡 / 光墙原版几乎不过阈值，手机上看不出光晕，不进）。
+ *   · 手持模型（挂镜头的）别的零件也画进发光件 pass，只写深度和亮度（挡住锤身后面的发光件、合成时知道底下多亮），weaponMetal 打开时金属高光也按阈值进（原版 08_tower_9
+ *     金色竖条旁的亮边、右端钢板、08_tower_5 手柄金环的月牙亮边其实是金属反射环境图亮区，不是自发光件——Body_Glow 只在锤头 y 0.82–1.06；用户定的范围不含，默认关）。
+ * 参数：threshold / weight 是原版值；模糊核照 render2 读出来的原版 shader（4 级 2× 降采样、±0.643 纹素 4 点相加）。
+ *   扩散：原版手机原生分辨率渲染、泛光 1/4 屏起（手机截图边缘是 1 像素硬台阶，没缩放），第 0 级按屏幕物理像素定（levelPx）。
+ *   08_tower_9 两处亮源外的光晕剖面（HDR 增量按离亮边 8 像素归一化）和「1/4 屏起」的一维模拟 RMS 0.09–0.18；以前按画布 1/4 起（3 倍屏上 = 1/8 屏）宽一倍、RMS 0.27–0.38
+ *   （tools/lookcal/glowcal.mjs 第一部分）。
+ *   强度：08_tower_1 / 08_tower_9 发光件旁暗钢的提亮（每张按锤头对齐，开 − 停光晕）：手机 11.8 / 7.9 / 3.4 级，233 pulse 1.1 时 gain 0.25 → 11.4 / 8.8 / 2.4、
+ *   0.3 → 13.2 / 10.1 / 3.0。手机的呼吸相位不知道（0.85–1.35，待机时亮部 (L-1)/L 对它非常敏感：同一 gain 下 p0.85 / 1.35 差 5–6 倍），按 1.1 取 gain 0.3（等效权重 0.075）；
+ *   要是手机那两张其实在 1.35 附近，gain 应在 0.15–0.2。标定过程见 PLAN 第 4 节 port/glowbloom。
  */
-export const BLOOM = { threshold: 1.0, weight: 0.25 }
+export const GLOW = {
+  threshold: 1.0,
+  weight: 0.25,
+  /** 总强度标定（乘在 weight 上，见上） */
+  gain: 0.3,
+  /** 模糊几级（原版 1/4、1/8、1/16、1/32 屏幕） */
+  levels: 4,
+  /**
+   * 第 0 级一个纹素占几个屏幕物理像素（原版手机按原生分辨率渲染、泛光从 1/4 起 → 4）。233 手机上画布最多 1.5 倍设备像素，
+   * 3 倍屏的画布只有屏幕一半 → 第 0 级 = 1/2 画布 = 发光件图本身（post.ts）。运行时改了要 World.glowResize() 才生效
+   */
+  levelPx: 4,
+  /** 亮部写进缓冲前乘的系数（RGBA8 时亮部 4 以内不截断；半浮点一样乘，省得分两套） */
+  store: 0.25,
+  /**
+   * 设备支持就用 RGBA16F 缓冲（post.ts halfFloatTargets）。RGBA8 一级 = 0.3 / 255 HDR，在暗钢（40–70 级）上就是 1–1.5 个屏幕色阶，
+   * 光晕的尾巴会截成一圈台阶；false = 一律 RGBA8（测降级用，改了 World.glowResize()）
+   */
+  halfFloat: true,
+  /** 半透明发光件算「合成后的亮度」时估的背景（线性 HDR，≈ 马路 / 墙；发光件 pass 里没有背景） */
+  bgRef: 0.3,
+  /** 半透明 Mat.Glow 进光晕的门槛：朝上的面盖在 bgRef 上、原版合成后亮部系数 (L-1)/L 至少这么多 */
+  matGlowMin: 0.1,
+  /** 手持模型的金属高光也按阈值进光晕（默认关，见上） */
+  weaponMetal: false,
+}
+
+const lum3 = (c: readonly number[]) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+
+/** 原版亮部（BloomHDR Legacy）：HDR × max(L - 阈值, 0) / L */
+export function brightPass(c: readonly number[], threshold = GLOW.threshold): RGB {
+  const L = lum3(c)
+  const k = L > threshold ? (L - threshold) / L : 0
+  return [c[0] * k, c[1] * k, c[2] * k]
+}
+
+/**
+ * 光晕合成（post.ts 合成 pass 的 JS 版）：硬件混合是 screen（out = dst + s × (1 - dst)），s 按底下这一点的亮度 d（0–1，屏幕色）算，
+ * 使得亮度 d 的地方正好 = 原版 ACES(场景 + 泛光 × 权重)：s = (T(T⁻¹(d) + Δ) - d) / (1 - d)，T = ACES → sRGB（场景已乘曝光）。
+ * 用亮度不用逐通道：一张 RGBA8 的 alpha 就装得下；对暗钢 / 天 / 马路 / 红墙逐通道误差 ≤ 5 级（金色这种蓝通道远低于亮度的，蓝通道在亮光晕里差 8–17 级）。
+ */
+export function glowScreen(d: number, delta: readonly number[]): RGB {
+  const dd = Math.min(Math.max(d, 0), 0.999)
+  const x0 = acesInv(decodeSrgb(dd))
+  return [0, 1, 2].map(c => Math.min(1, Math.max(0, (encodeSrgb(aces(x0 + delta[c])) - dd) / (1 - dd)))) as RGB
+}
+
+/**
+ * 半透明 Mat.Glow（自发光 = 底色 ×(1.1, 0.75, 0.3)）进不进光晕：按原版公式算朝上的面（SH 环境 × 环境强度 + 太阳 N·L/π）+ 自发光，
+ * 按透明度盖在 GLOW.bgRef 上，亮部系数 (L-1)/L ≥ matGlowMin 才进。光墙（自定自发光）、不透明的不归这里管。
+ */
+export function matGlowBloom(m: { r: number; g: number; b: number; a: number }, look: Look = LOOK_DAY): boolean {
+  if (!(m.a < 0.999)) return false
+  const E = shEvalPacked(shPacked(), 0, 1, 0)
+  const s = sunFromUrhoDir(look.sunDirUrho)
+  const k = Math.max(0, s[1]) / Math.PI
+  const alb = [m.r, m.g, m.b], em = [m.r * 1.1, m.g * 0.75, m.b * 0.3]
+  const c = alb.map((v, i) => m.a * (v * (E[i] * look.ambientIntensity + look.sunColor[i] * look.sunBrightness * k) + em[i]) + (1 - m.a) * GLOW.bgRef)
+  const L = lum3(c)
+  return L > 1 && (L - 1) / L >= GLOW.matGlowMin
+}
 
 /**
  * 233 在 RGBA8（已经 ACES + sRGB）里混合半透明 / 叠加，近似原版「线性 HDR 里混合、×0.75、最后整张 ACES」（chailou.effect 文件头）：
@@ -348,6 +419,8 @@ export function lookUniforms(l: Look): Record<string, [number, number, number, n
     envLobe: [...envLobeDir(l), l.envLobe.sharpness] as [number, number, number, number],
     envLobeColor: [l.envLobe.color[0], l.envLobe.color[1], l.envLobe.color[2], 0],
     envGround: [l.envGround.color[0], l.envGround.color[1], l.envGround.color[2], l.envGround.width],
+    // 发光件 pass（chailou.effect glow 入口）：阈值、亮部写缓冲的系数、半透明发光件估的背景
+    glowParams: [GLOW.threshold, GLOW.store, GLOW.bgRef, 0],
   }
   const names = ['shRA', 'shRB', 'shRC', 'shGA', 'shGB', 'shGC', 'shBA', 'shBB', 'shBC']
   names.forEach((n, i) => { u[n] = [sh[i * 4], sh[i * 4 + 1], sh[i * 4 + 2], sh[i * 4 + 3]] })
