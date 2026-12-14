@@ -178,6 +178,7 @@ export class Boot extends Component {
       if (modal && typeof document !== 'undefined' && document.pointerLockElement) document.exitPointerLock()
     }
     g.onLoopOff = () => ui.pad.setLoop(false)
+    g.onResetInput = () => ui.pad.resetInput()
     g.hud.measure = (text, px) => ui.measureText(text, px)   // 飘字摆位置按真实字宽（≈ UI.MeasureTextWidth）
     const glue = new UiGlue(g, {
       onTryPad: () => { g.isMobile = true; g.padForced = true },
