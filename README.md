@@ -12,7 +12,7 @@ TapTap Maker 原版（`../TapTap/maker工程`，UrhoX + Lua，只读）在 Cocos
 | `assets/scripts/game/` | 纯逻辑（不 import `cc`，node 里能测）：格子墙、城市包、生成楼、大地块、合同、每单经济、开箱、训练场、成绩称号、中途存档、激励视频规则（`ads.ts`） |
 | `assets/scripts/game/data/` | 从原版 Lua 导出的数据表（`npm run export-lua`），不手抄 |
 | `assets/scripts/main/` | 主循环（≈ 原版 `main.lua`）：`game.ts`、弹窗、界面拼装 `ui-glue.ts` / `views.ts`、偏好；爬塔接线 `tower-glue.ts` / `tower-views.ts` |
-| `assets/scripts/game/tower/` | 爬塔「拆遍全城」纯逻辑（M0，和原版 2bf27d7 对拍）；方案和进度见 `docs/port/TOWER-PLAN.md` |
+| `assets/scripts/game/tower/` | 爬塔「拆遍全城」纯逻辑（和原版 1c2e7b6 对拍，基线 `tools/parity/tower-pin.json`）；方案和进度见 `docs/port/TOWER-PLAN.md` |
 | `assets/scripts/render/` | 3D 渲染（`World.ts` 实现 `world-api.ts`）：墙体分块网格、碎渣、塌落、模型、灯光雾 |
 | `assets/scripts/ui/` | 界面（DOM）：`DomUi.ts` 总入口（含 233 安全区）、HUD、首页、合同书 / 验收单、各面板、触控面板、`FatalScreen.ts` 出错兜底 |
 | `assets/scripts/Ads.ts` `Iap.ts` `Analytics.ts` `PlatformGlue.ts` | 233 平台层：激励视频、永久免广告卡、百度统计、存储 / 前后台 / 震动 |
@@ -30,6 +30,8 @@ npx tsc --noEmit                           # 类型检查（全部）
 npm run check:logic                        # 纯逻辑类型检查（tsconfig.logic.json）
 npx tsc --noEmit -p tsconfig.ui.json       # 界面类型检查
 npm run export-tower [原版提交号]          # 爬塔数据重导（按 tools/parity/tower-pin.json 解原版快照；方案见 docs/port/TOWER-PLAN.md）
+MAKER_REV=<提交> lua tools/export-lua.lua .cache/maker-<提交> assets/scripts/game/data
+                                           # 合同数据重导：从快照导（快照由对拍测试 / export-tower 按 pin 解出来）；npm run export-lua 读的是原版工作区，可能带没进 origin/main 的 WIP
 
 sh tools/locked-build.sh                   # Cocos 构建（串行锁 $W/.locks/cocos-build；别直接 npm run build）
 node tools/compat-check.mjs                # 产物兼容复查：Chrome/WebView 80、iOS 15 语法 / API / CSS，包结构，TapTap 字样
@@ -58,6 +60,7 @@ node tools/acceptance/preview233.mjs       # 预览页里跑 10 个参考机型�
 | `../acceptance/masks.mjs` | C1 C3 C4 | 17 个弹窗（含待领列表、「获取工具」）+ 爬塔 7 个弹层（通关 / 整备武器 / 技能 / 失败 / 巨锤引导 / 三选一 / 搬运中）蒙层铺满整屏、按钮不出屏不被裁不进安全区（爬塔 M2 加超武两页）；首页 / 局内 HUD / 带「待领」的 HUD / 自由拆 HUD / 爬塔 HUD（含「超武」方块不被顶栏压住）的按钮也查安全区（跑 844×390 / 568×320 / 1024×768，`--out .cache/acceptance/masks-<尺寸>`） |
 
 其他：`tools/browser/play.mjs`（自动试玩一圈截图）、`tools/browser/sync127-shots.mjs`（同步原版 2bf27d7 合同模式部分的验收截图，run.mjs 外壳）、
+`tools/browser/sync129-shots.mjs`（同步原版 1c2e7b6 的界面改动：大招冷却 m:ss、超武面板「X 分 Y 秒 CD」、跨层保留）、
 `tools/browser/tower-shots.mjs`（爬塔 M1 / M2 验收截图：首页入口、第 1 层、右上「超武」呼吸、通关 / 失败 / 引导 / 三选一卡、整备、超武两页、第 9 / 20 层、搬运中、成绩页，对照 `资料/超武与首页入口-截图`、`资料/爬塔验收/M1截图`）、
 `tools/browser/tower-m2-shots.mjs`（爬塔 M2 手感截图：破城巨锤待机 / 轻点 / 蓄力 / 蓄满砸中 / 冲击波 / Lv30 震裂区、火箭攻击键倒计时、蓝焰大招冷却，对照 `资料/巨锤手感-截图`、`资料/手机实录-原版/adb/08_tower_*`）、`tools/browser/smoke.mjs`（冒烟测速）、`tools/render-preview/`（渲染对照原版截图）、
 `tools/ui-preview/`（界面预览自检）、`tools/parity/`（原版 Lua 对拍）。

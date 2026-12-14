@@ -1,6 +1,6 @@
 # 爬塔「拆遍全城」移植方案（233 版）
 
-> 原版基线：`../TapTap/maker工程` `2bf27d7`（自测 1.0.27；爬塔规格 `docs/方案-爬塔模式-完整版.md` v3，§12 是实现与方案的差异）。
+> 原版基线：`../TapTap/maker工程` `2bf27d7`（自测 1.0.27；爬塔规格 `docs/方案-爬塔模式-完整版.md` v3，§12 是实现与方案的差异）→ **`1c2e7b6`（origin/main = Maker 1.0.29，port/sync129 同步，接入点见 §2.7）**。
 > 对拍 / 导出基线单独记在 `tools/parity/tower-pin.json`（合同模式的 `maker-pin.json` 由合同补齐那条线改）。
 > 本轮（port/tower，2026-12-13）只做**纯逻辑 + 数据 + 本方案**；主循环、界面、渲染等合同补齐（port/sync127）和画面升级（port/render2）合并后再接。
 > **M1 骨架已完成（port/tower-m1，2026-12-13）**：接入点对照见 §2.1，验收见 PLAN 第 7 节末「爬塔 M1」。
@@ -22,6 +22,9 @@
 > （普攻 + 大招 W.Skill、持续体、Lv10 / 20 / 30、Boss 60%、自建调色板 .glb 模型）、碎渣球形吸附 PullSphere（ctx.PullDebris）、它们自己挂的特效节点并进 TowerFx 合批；
 > 解锁 / 试用 / Boss 卡 / 超武面板 9 把全部打通，「暂未实装」兜底去掉。接入点见 §2.6，验收见 PLAN 第 7 节末「爬塔 M4b」。
 > 原版爬塔数值还在调（M5tune 第四轮、T6 用实测拆速给 9 把新武器定 `WEAPON_TUNE`，M4b 四把 2bf27d7 还是 1.0）：**出包前 `npm run export-tower <新提交>` 重导一次、跑 `npm test`**。
+> **同步原版 1c2e7b6（Maker 1.0.29）已完成（port/sync129，2026-12-14）**：M5tune 定稿数值（WEAPON_TUNE 9 把全量标定、ultCdMul、分段拆速、慢楼型限时、升级价锚点）、M3 词缀互斥 / lot 空壳预算、
+> M4a 大体素尺度缩放 / 地震桩动态锚点 / ctx.HpScale、M4b TargetCellInfo / GridRadius、大招冷却跨层保留 + m:ss；对拍基线 tower-pin / maker-pin 都是 1c2e7b6。接入点见 §2.7，逐提交处理见 PLAN 第 4 节。
+> 原版 feat/tower 上 1c2e7b6 之后还有 WIP（ca7e66b / a69fd74 / 3f29302 …，没进 origin/main）没跟；它们进 origin/main 后再同步。
 
 ## 1. 现状：这一轮做完的
 
@@ -181,6 +184,21 @@ M5 这一轮主要是把它们在主循环里整局打通、补测试和验收�
 | TowerPanel / TowerCards 对 9 把「视频解锁」/「装备」/「解锁<短名>」/「试用<武器>」（M1–M4a 233 拦「暂未实装」） | `tower-glue.ts`：superAction / cardAction / prepAction trial 的拦截去掉 | 完成 |
 | Tools.lua ensureArsenalModel（.glb：black_hole / airstrike / tornado / nuke） | `tower-weapon-model.ts WEAPON_GLB` 加四行，`assets/resources/weapons/<id>.glb`（gltf 导入） | 完成 |
 
+### 2.7 同步原版 1c2e7b6 接入点对照（port/sync129）
+
+| 原版（2bf27d7 → 1c2e7b6） | 233 | 对拍 / 测试 |
+|---|---|---|
+| Data/TowerTune.lua（a2db6be / 61db908 / bb0cc2b / 05830d0 / 7c765dc / 0601053 数值；ExpectedRate 分段系数、TimeLimit ARCH_TIME_MUL / BIG_SITE、WeaponUpCost costAnchorFloor、TuneHash tl 段；e2deba7 FloorAffixes 加固 / 限时互斥） | `npm run export-tower 1c2e7b6` → `data/tower-tune.ts`；`game/tower/tower-tune.ts` | tower-tune（404 层全部公式，TuneHash 42f09a775d128010） |
+| District.lua e2deba7（findDeadActiveVictim、towerMode 拆空 emptyDone、Update 冻结空壳、Request 退避条件、Freeze 前 RebuildDirty） | `game/district.ts`（RebuildDirty 由 World.freezeWall 的 v.sync() 承担） | level-site-tower（整图 + 新加第 22 / 34 层 lot 剧本） |
+| main.lua ensureCtx HpScale（7956a10） | `arsenal/ctx.ts` CtxEnv.hpScale → `main/arsenal-glue.ts hpScale()` | tower-arsenal-m4a（HpScale 1 / 10.4 / 3.4）、game-tower-m4a（第 21 层大地块分支） |
+| main.lua damageWallSelective groundBandHeight / clampToGroundBand（e8fc2ac） | `arsenal/damage.ts` | tower-arsenal-m4a |
+| TowerArsenal.TargetCellInfo（e8fc2ac）、_shared TargetCellInfo / GridRadius / Damage 放宽（ea83b40） | `arsenal/util.ts targetCellInfo`（TowerArsenal.targetCellInfo 再导出）、`arsenal/shared.ts` | tower-arsenal-m4a / m4b（0.5 / 1 米格、架空 14 米的四栋楼剧本） |
+| Arsenal/chain_hammer / cluster_gun / flail / railgun / quake_piler（61db908 / 7956a10 / e8fc2ac） | `game/tower/arsenal/<id>.ts` | tower-arsenal-m4a 5 把 58–103 步 + 原剧本 |
+| Arsenal/airstrike / black_hole / nuke / tornado（ea83b40） | `game/tower/arsenal/<id>.ts` | tower-arsenal-m4b 4 把 185–233 步 + 原剧本 |
+| main.lua ars_.clear(true) 不清大招冷却、onSwitchFloor 加 ars_.clear、冷却只在爬塔暂停菜单 / 看视频时冻结、fireUltimate「冷却中 m:ss」（f0f143e） | `main/game.ts clearTowerSkillCds / switchTowerFloor / 每帧冷却 / fireUltimate`；`game/tower/arsenal-frame.ts` 副本 | game-tower-m2 / m4b、tower-arsenal-frame |
+| Hud.lua 技能按钮 m:ss、TouchPad formatSkillCdLabel（m:ss、字号 0.44）、TowerPanel formatSkillCdSec「X 分 Y 秒」× TowerBuffs.CooldownMul、说明补「· 技能 X CD」（f0f143e） | `ui/hud.ts`、`ui/touchpad.ts`、`main/tower-views.ts towerWeaponRow` | 浏览器 `tools/browser/sync129-shots.mjs`、masks |
+| Wall.lua resolveAnchors（4f66ffd，合同 + 爬塔） | `game/wall.ts` | roof-float（589 栋）、wall、tower-wall-analyze（syn_bungalow） |
+
 ## 3. world-api 要新增的接口（渲染能力）
 
 原版爬塔特效**没有贴图、粒子系统、点光源，也没有泛光**（只有太阳和头灯两盏灯）：全是 Sphere / Cylinder / Box / Cone + 程序圆环（24 段 × 6 边），材质以**叠加 NoTextureAdd**为主，所有特效不投影。
@@ -328,6 +346,8 @@ M5 这一轮主要是把它们在主循环里整局打通、补测试和验收�
 ## 10. 风险
 
 - **原版数值还在变**：`WEAPON_TUNE`（9 把新武器 M4b 四把待标定）、M5tune 第四轮未落地；对拍基线是 2bf27d7，原版再改要重导、重跑对拍（导出器、对拍都按 pin 走，一条命令）。
+  → port/sync129 已同步到 1c2e7b6（1.0.29，9 把全量标定、M5tune 定稿）；feat/tower 上之后的 WIP（3f29302 悬空 / 架空 DAG 修复等）进 origin/main 后再同步。
+  注意 1c2e7b6 的大招冷却很长（黑洞 73.5 / 空袭 163.5 / 龙卷风 288 / 核爆 960 秒）、跨层保留，整局测试按「W.SkillCooldown × ultCdMul」写，不再写死秒数。
 - **和合同线（port/sync127）的冲突点**：
   - `game/wall.ts`：我加了 3 个字段、`applyDamage` 第 11 个参数、`expandPieces` 第 2 个参数、`setTowerHpMul / setTowerSupportLossMul / setTowerFragile / Wall.beginFrame / fragileChain / towerLossTable`（集中在 `applyDamage` 后一段）和 5 处挂钩（构造、`refreshPalette` 裂纹阈值、`fillSlab`、`supportSpread`、外壳块裂纹）。如果合同线整份同步 2bf27d7 的 Wall.lua（同样带这些字段，外加分块 14、分析器、damageSeq），以合同线为准，再把 `tower-wall.test` 跑一遍。
   - `package.json` 只加了一行 `export-tower`；`PLAN.md` 第 4 / 6 节加了条目。
