@@ -1,5 +1,5 @@
 // 爬塔 M3：41–80 整图（level-site.ts levelSiteLoadTowerWorld / levelSiteSwitchTowerPlot / levelSitePlotInfo、district.ts 爬塔模式、
-// art/tower-beacon.ts）对拍原版 2bf27d7 LevelSite.LoadTowerWorld / SwitchTowerPlot / PlotInfo / SetTowerBeacon 和 District 爬塔分支：
+// art/tower-beacon.ts）对拍原版 1c2e7b6 LevelSite.LoadTowerWorld / SwitchTowerPlot / PlotInfo / SetTowerBeacon 和 District 爬塔分支：
 //   1. 整图清单：厂区（第 47 层、已拆平 41 / 42 / 50，换到 49）、小镇（第 61 层、已拆平 62 / 70，换到 68）——大地形零件 / 合批 / 装饰（含树 125、远景 240 米绘制距离）、
 //      本层叠加（黄区 + 警示条，原版 PlotFx 节点下）、光墙、楼列表（含 floorNo）、info（出生点 / 中心 / 整图范围 / 地块）
 //   2. 换层：SwitchTowerPlot 换到别的地块，只重建叠加层和光墙，info 一致
@@ -7,6 +7,8 @@
 //   4. District 爬塔模式（towerMode + towerWholeWorld，假格子墙同 district.test）：WakePlot 本层主楼插队、沿路走 + 预算紧张时的兜底冻结、
 //      拆空的楼 emptyDone 不再复建、FreezeOutside（换栋立刻放预算）、ResetSlotsWhere（重开本层只复原这一块）、MeasurePlot / HasPlotSlots / PlotSlots；
 //      每步每栋的状态、占用、计数一致
+//   5. 大地块层（21–40，towerMode 不带 wholeWorld，原版 1c2e7b6 e2deba7 lot 空壳预算修复）：第 22 / 34 层预算收紧、拆空几栋，
+//      拆空的活楼 0.25 秒后马上冻结（emptyDone、不再复建）、腾预算 / 超预算先冻结空壳、0.5 秒退避只在真腾不出时生效——每步每栋状态一致
 // 另：普通合同的大地块（levelSiteLoad / District 不带 opts）由 level-site.test / district.test 照旧对拍，结果不变。
 import assert from 'node:assert/strict'
 import { loadVoxel } from './_voxel.mjs'
@@ -15,7 +17,7 @@ import { same, luaTable, arr } from './_levels.mjs'
 
 const M = await loadVoxel(['assets/scripts/game/district', 'assets/scripts/game/level-site', 'assets/scripts/game/art/tower-beacon', 'assets/scripts/game/art/meshkit'])
 const { District, levelSiteLoadTowerWorld, levelSiteSwitchTowerPlot, levelSitePlotInfo, levelSitePlotClearedSlab, levelSiteUnload, buildTowerBeacon,
-  LEVEL_BY_NO, flattenParts } = M
+  LEVEL_BY_NO, flattenParts, levelSiteLoad } = M
 
 const CASES = [
   { map: 'park', first: 47, cleared: { lv41: true, lv42: true, lv50: true }, switchTo: 49 },
@@ -23,6 +25,28 @@ const CASES = [
 ]
 const BUDGET = 90000
 const DT = 3.0
+// 大地块层（lot）：预算收紧到装不下整块地，逼出腾预算 / 超预算 / 空壳冻结
+const LOTS = [22, 34]
+const LOT_BUDGET = 45000
+const LOT_DT = 0.6
+/** 大地块层的路线（同 district.test：出生点 → 中心 → 地块四角 → 中心 → 出生点） */
+function lotRoute(no) {
+  const lv = LEVEL_BY_NO[no]
+  const [rx, rz, rw, rd] = lv.region
+  const O = 2000
+  const s = [O + lv.start[0], lv.start[1]]
+  const c = [O + rx + rw / 2, rz + rd / 2]
+  const pts = [s, c, [O + rx, rz], [O + rx + rw, rz], [O + rx + rw, rz + rd], [O + rx, rz + rd], c, s]
+  const out = []
+  for (let i = 0; i < pts.length - 1; i++) {
+    for (let k = 0; k < 3; k++) {
+      const t = k / 3
+      out.push([pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t])
+    }
+  }
+  out.push(s)
+  return out
+}
 
 // ---------------------------------------------------------------- 场景清单比较用的形状（和 _levels.mjs normScene 一样，加装饰的绘制距离）
 const okBox = b => b[3] > b[0] && b[4] > b[1] && b[5] > b[2]
@@ -103,6 +127,22 @@ function chipPlot(d, floorNo) {
     d.touch(w)
   }
 }
+/** 大地块层：活着的楼里前 n 栋整栋拆空，别的每 7 格拆 1 格 */
+function chipLot(d, n) {
+  let k0 = 0
+  for (const s of d.slots()) {
+    const w = s.wall
+    if (!w || s.state !== 'active' || w.solid <= 0) continue
+    const full = k0 < n
+    let k = 0, m = 0
+    for (let i = 0; i < w.hp.length; i++) {
+      if (w.hp[i] > 0) { if (full || k % 7 === 0) { w.hp[i] = 0; m++ } k++ }
+    }
+    w.solid -= m
+    k0++
+    d.touch(w)
+  }
+}
 /** 路线：本层出生点 → 本层中心 → 换层目标中心（过图）→ 目标出生点 */
 function route(c) {
   const a = levelSitePlotInfo(c.first), b = levelSitePlotInfo(c.switchTo)
@@ -176,6 +216,28 @@ for (const c of CASES) {
   ts.push(out)
 }
 levelSiteUnload()
+const tsLots = []
+for (const no of LOTS) {
+  const r = levelSiteLoad(no, {})
+  const d = new District()
+  d.init(host, [])
+  d.budget = LOT_BUDGET
+  d.frameMs = 1e9
+  d.load(r.info.list, 'tower_lot_' + no, { towerMode: true })
+  const steps = [[d.towerMode, d.towerWholeWorld]]
+  d.wakePlot(no)
+  steps.push(snapState(d))
+  lotRoute(no).forEach((p, i) => {
+    d.update(LOT_DT, p[0], p[1])
+    if (i === 3) chipLot(d, 2)
+    if (i === 9) chipLot(d, 3)
+    if (i === 15) chipLot(d, 99)
+    steps.push(snapState(d))
+  })
+  tsLots.push(steps)
+  d.unload()
+  levelSiteUnload()
+}
 
 // ---------------------------------------------------------------- Lua
 const lua = runLua(`
@@ -211,6 +273,7 @@ function MockWall.new(_, bp)
 end
 function MockWall:AnchorLoose() return 0 end
 function MockWall:BuildChunk() end
+function MockWall:RebuildDirty() end   -- 原版 1c2e7b6 District.Freeze：爬塔拆空的楼冻结前重建脏块（只管网格）
 function MockWall:SolidAt(wx, wy, wz)
   local c = self.cell
   local x, y, z = math.floor((wx - self.ox) / c), math.floor((wy - self.oy) / c), math.floor((wz - self.oz) / c)
@@ -367,12 +430,53 @@ for ci, c in ipairs(cases) do
   LevelSite.Unload()
   out[#out + 1] = o
 end
-print(json(out))
+-- 大地块层（lot，towerMode 不带 wholeWorld）
+local lotNos = ${luaTable(LOTS)}
+local lots = {}
+local function chipLot(n)
+  local k0 = 0
+  for _, s in ipairs(District.Slots()) do
+    local w = s.wall
+    if w and s.state == 'active' and w.solid > 0 then
+      local full = k0 < n
+      local k, m = 0, 0
+      for i = 1, #w.hp do
+        if w.hp[i] > 0 then if full or k % 7 == 0 then w.hp[i] = 0; m = m + 1 end; k = k + 1 end
+      end
+      w.solid = w.solid - m
+      k0 = k0 + 1
+      District.Touch(w)
+    end
+  end
+end
+local lotPaths = ${luaTable(LOTS.map(no => lotRoute(no)))}
+for li, no in ipairs(lotNos) do
+  ResetLog()
+  local info = LevelSite.Load(FakeScene(), no, nil, {})
+  District.Init(FakeScene(), {})
+  District.budget = ${LOT_BUDGET}
+  District.frameMs = 1e9
+  District.Load(info.list, 'tower_lot_' .. no, { towerMode = true })
+  local steps = { { District.towerMode, District.towerWholeWorld } }
+  District.WakePlot(no)
+  steps[#steps + 1] = snapState()
+  for i, p in ipairs(lotPaths[li]) do
+    District.Update(${LOT_DT}, p[1], p[2])
+    if i == 4 then chipLot(2) end
+    if i == 10 then chipLot(3) end
+    if i == 16 then chipLot(99) end
+    steps[#steps + 1] = snapState()
+  end
+  lots[#lots + 1] = steps
+  District.Unload()
+  LevelSite.Unload()
+end
+print(json({ out = out, lots = lots }))
 `)
 
 let nParts = 0, nDecor = 0, nSlots = 0, nSteps = 0
 ts.forEach((a, i) => {
-  const b = lua[i]
+  const b = lua.out[i]
   const tag = a.map
   same(a.scene, b.scene, `${tag} 大地形`)
   same(a.overlay, b.overlay, `${tag} 本层叠加（黄区 + 警示条）`)
@@ -404,6 +508,16 @@ ts.forEach((a, i) => {
   nSteps += a.steps.length
   console.log(`  ${tag}：大地形零件 ${a.scene.parts.length} / 合批 ${a.scene.batches.length} / 装饰 ${a.scene.decor.length}（绘制距离 125 / 240：${a.scene.decor.filter(d => d.drawDistance === 125).length} / ${a.scene.decor.filter(d => d.drawDistance === 240).length}）、` +
     `本层叠加 零件 ${a.overlay.parts.length} / 合批 ${a.overlay.batches.length}、换到第 ${CASES[i].switchTo} 块叠加 零件 ${a.sw.overlay.parts.length} / 合批 ${a.sw.overlay.batches.length}、光墙 ${a.sw.lw.length} 圈、楼 ${a.list.length} 栋；District ${a.steps.length} 步（激活 ${last.activations}、冻结 ${last.freezes}、超预算 ${last.overBudget}、FreezeOutside ${a.steps.find(s => s.frozeOutside !== undefined).frozeOutside}、重开复原 ${a.steps.find(s => s.reset !== undefined).reset} 栋）`)
+})
+tsLots.forEach((a, i) => {
+  const b = arr(lua.lots[i])
+  same(a, b, `第 ${LOTS[i]} 层（大地块 lot）District 逐步`)
+  const st = a.filter(s => s.stats)
+  const last = st[st.length - 1].stats
+  assert.ok(a[0][0] === true && a[0][1] === false, `第 ${LOTS[i]} 层 towerMode 开、wholeWorld 关`)
+  assert.ok(st.some(s => s.empty.some(Boolean)), `第 ${LOTS[i]} 层拆空的楼标了 emptyDone（1c2e7b6 起大地块层也标）`)
+  assert.ok(last.freezes > 0, `第 ${LOTS[i]} 层冻结走到了`)
+  console.log(`  第 ${LOTS[i]} 层（大地块 lot，预算 ${LOT_BUDGET}）：${a.length - 1} 步一致（激活 ${last.activations}、冻结 ${last.freezes}、超预算 ${last.overBudget}、拆空不再复建 ${st[st.length - 1].empty.filter(Boolean).length} 栋）`)
 })
 console.log(`level-site-tower 对拍：厂区 + 小镇整图一致（零件 ${nParts}、装饰 ${nDecor}、楼 ${nSlots} 栋、District 爬塔模式 ${nSteps} 步）`)
 console.log('level-site-tower ok')
