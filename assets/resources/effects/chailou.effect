@@ -62,6 +62,36 @@ CCEffect %{
         envLobe:        { value: [0.83, 0.26, 0.48, 24] }
         envLobeColor:   { value: [0, 0, 0, 0] }
         envGround:      { value: [0.25, 0.19, 0.085, 0.8] }
+        envSkyH0:       { value: [1.4, 1.65, 1.8, 0.6] }
+        envSkyH1:       { value: [0, 0, 0, 0.6] }
+        envSkyH2:       { value: [0, 0, 0, 0] }
+        envSkyH3:       { value: [0, 0, 0, 0] }
+        envSkyH4:       { value: [0, 0, 0, 0] }
+        envGndH0:       { value: [0.55, 0.45, 0.25, 1] }
+        envGndH1:       { value: [0, 0, 0, 0] }
+        envGndH2:       { value: [0, 0, 0, 0] }
+        envSkyZ:        { value: [0.7, 0.85, 1.0, 0] }
+        envGndN:        { value: [0.09, 0.07, 0.03, 0] }
+        envAvg:         { value: [0.6, 0.65, 0.65, 0] }
+        envMip0:        { value: [600, 0.02, 0, 0] }
+        envMip1:        { value: [250, 0.03, 0, 0] }
+        envMip2:        { value: [80, 0.06, 0, 0.05] }
+        envMip3:        { value: [30, 0.1, 0, 0.15] }
+        envMip4:        { value: [12, 0.15, 0, 0.3] }
+        envMip5:        { value: [6, 0.2, 0, 0.5] }
+        envMip6:        { value: [3, 0.3, 0, 0.7] }
+        envSgA0:        { value: [0, 1, 0, 10] }
+        envSgC0:        { value: [0, 0, 0, 0] }
+        envSgA1:        { value: [0, 1, 0, 10] }
+        envSgC1:        { value: [0, 0, 0, 0] }
+        envSgA2:        { value: [0, 1, 0, 10] }
+        envSgC2:        { value: [0, 0, 0, 0] }
+        envSgA3:        { value: [0, 1, 0, 10] }
+        envSgC3:        { value: [0, 0, 0, 0] }
+        envSgA4:        { value: [0, 1, 0, 10] }
+        envSgC4:        { value: [0, 0, 0, 0] }
+        envSgA5:        { value: [0, 1, 0, 10] }
+        envSgC5:        { value: [0, 0, 0, 0] }
         emisColor:      { value: [0, 0, 0, 0] }
         glowParams:     { value: [1, 0.25, 0.3, 0] }
         shadowFade:     { value: [1000, 0, 0, 0] }
@@ -149,6 +179,15 @@ CCProgram shared-ubo %{
     vec4 envLobe;       // xyz: 环境图亮区方向（世界坐标）、w: 球面高斯锐度（原版 DaySpecularHDR 地平线上的太阳光晕，render/look.ts）
     vec4 envLobeColor;  // rgb: 亮区峰值（线性 HDR，乘环境高光强度前）
     vec4 envGround;     // rgb: 环境高光里地平线以下的地面色（乘环境高光强度前）、w: 从 R.y = 0.4 × 粗糙度往下多宽混过去（look.ts envGround）
+    // 高 / 中画质的环境高光（envSpec，原版环境图 DaySpecularHDR_QualityLow 拟合，look.ts ENV_SPEC）；低画质还用上面 SH + envGround 那套
+    vec4 envSkyH0; vec4 envSkyH1; vec4 envSkyH2; vec4 envSkyH3; vec4 envSkyH4;  // 天的地平线色按方位：常数、cosφ、sinφ、cos2φ、sin2φ；H0.w 天的仰角指数 ps、H1.w 地的俯角指数 pg
+    vec4 envGndH0; vec4 envGndH1; vec4 envGndH2;  // 地的地平线色按方位：常数、cosφ、sinφ；H0.w / H1.w = 环境角的 cos / sin（世界 → 原版环境坐标的方位）
+    vec4 envSkyZ;       // rgb: 天顶
+    vec4 envGndN;       // rgb: 正下
+    vec4 envAvg;        // rgb: 糊的几级上下趋同到的颜色
+    vec4 envMip0; vec4 envMip1; vec4 envMip2; vec4 envMip3; vec4 envMip4; vec4 envMip5; vec4 envMip6;  // 第 i 级 mip：x 糊的锐度 λb、y 地平线过渡半宽、z 地平线偏移、w 趋同 k
+    vec4 envSgA0; vec4 envSgC0; vec4 envSgA1; vec4 envSgC1; vec4 envSgA2; vec4 envSgC2;   // 亮区（太阳光晕、云）：A.xyz 方向（世界）、A.w 锐度 λ；C.rgb 峰值
+    vec4 envSgA3; vec4 envSgC3; vec4 envSgA4; vec4 envSgC4; vec4 envSgA5; vec4 envSgC5;
     vec4 emisColor;     // rgb: 这个材质的自发光色（线性 HDR，已乘倍数；共享材质 0，见文件头）
     vec4 glowParams;    // 发光件 pass（look.ts GLOW）：x 阈值、y 亮部写缓冲的系数、z 半透明发光件估的背景（线性 HDR）
     vec4 shadowFade;    // 阴影远处淡出（原版 CSM Fade Start 0.8）：x 开始淡出的视深（米）、y 1 / 淡出宽度（render/meshes.ts setRenderMode）
@@ -174,6 +213,37 @@ CCProgram shared-ubo %{
     float t = clamp((0.4 * rough - y) / max(envGround.w, 1e-3), 0.0, 1.0);
     float k = clamp((0.75 - rough) * 3.3333, 0.0, 1.0);
     return mix(env, envGround.rgb, t * t * (3.0 - 2.0 * t) * k);
+  }
+
+  // 一个亮区球面高斯 × 糊（锐度 lb）的卷积：λ' = λ lb / (λ + lb)，峰值按 λ'/λ 降（总能量不变）
+  vec3 envSg (vec3 R, vec4 a, vec4 c, float lb) {
+    float lp = a.w * lb / (a.w + lb);
+    return c.rgb * (lp / a.w) * exp(lp * (dot(R, a.xyz) - 1.0));
+  }
+
+  // 高 / 中画质的环境高光（乘环境高光强度前）：原版 PBRLitSolid 按 mip = 6 r (1.7 − 0.7 r) 取预滤波环境图 DaySpecularHDR_QualityLow，
+  // 这里是对那张图各级 mip 拟合的参数化近似（look.ts ENV_SPEC、tools/lookcal/envspec-fit.mjs；图本身不进包）：
+  // 天 / 地按仰角的分布（地平线色按方位变：天 2 阶、地 1 阶）+ 地平线过渡（越糊越宽）+ 6 个亮区球面高斯（太阳光晕、云），整数级参数按 mip 线性插值（同 GPU 三线性）。
+  vec3 envSpec (vec3 R, float rough) {
+    float m = clamp(6.0 * rough * (1.7 - 0.7 * rough), 0.0, 6.0);
+    vec4 t = envMip0 * clamp(1.0 - m, 0.0, 1.0) + envMip1 * clamp(1.0 - abs(m - 1.0), 0.0, 1.0)
+           + envMip2 * clamp(1.0 - abs(m - 2.0), 0.0, 1.0) + envMip3 * clamp(1.0 - abs(m - 3.0), 0.0, 1.0)
+           + envMip4 * clamp(1.0 - abs(m - 4.0), 0.0, 1.0) + envMip5 * clamp(1.0 - abs(m - 5.0), 0.0, 1.0)
+           + envMip6 * clamp(m - 5.0, 0.0, 1.0);
+    float y = R.y;
+    // 方位（原版环境坐标：方位 0 = +z、90 = +x；世界 → 环境 x' = C x − S z、z' = −S x − C z）
+    vec2 hz = vec2(-envGndH1.w * R.x - envGndH0.w * R.z, envGndH0.w * R.x - envGndH1.w * R.z);  // (cosφ, sinφ) × 水平长度
+    hz /= max(length(hz), 1e-3);
+    vec4 hb = vec4(hz.x, hz.y, hz.x * hz.x - hz.y * hz.y, 2.0 * hz.x * hz.y);
+    vec3 hs = envSkyH0.rgb + envSkyH1.rgb * hb.x + envSkyH2.rgb * hb.y + envSkyH3.rgb * hb.z + envSkyH4.rgb * hb.w;
+    vec3 hg = envGndH0.rgb + envGndH1.rgb * hb.x + envGndH2.rgb * hb.y;
+    vec3 sky = mix(hs, envSkyZ.rgb, pow(max(y, 0.0), envSkyH0.w));
+    vec3 gnd = mix(hg, envGndN.rgb, pow(max(-y, 0.0), envSkyH1.w));
+    float h = clamp((y - t.z + t.y) / (2.0 * t.y), 0.0, 1.0);
+    vec3 env = mix(mix(gnd, sky, h * h * (3.0 - 2.0 * h)), envAvg.rgb, t.w);
+    env += envSg(R, envSgA0, envSgC0, t.x) + envSg(R, envSgA1, envSgC1, t.x) + envSg(R, envSgA2, envSgC2, t.x);
+    env += envSg(R, envSgA3, envSgC3, t.x) + envSg(R, envSgA4, envSgC4, t.x) + envSg(R, envSgA5, envSgC5, t.x);
+    return clamp(env, 0.0, 6.0);   // 原版图是 RGBM × 6，最亮到 6
   }
 }%
 
@@ -378,17 +448,12 @@ CCProgram world-fs %{
         // 环境漫反射（SH L2 × 环境强度）
         color = shEval(N, 1.0, 1.0) * envParams.x * diffColor;
 
-        // 环境高光：SH 当模糊天空（越光滑一阶 / 二阶越放大，镜面时 = 辐射度的 L2 截断）+ 环境图亮区（球面高斯，按粗糙度展宽、总能量不变），
-        // 地平线以下混成地面色（envGround，见 envGround 注释），× 1/(a²+1) × Fresnel(F0 → min(光滑度 + 金属度, 0.02))
-        vec3 R = reflect(-V, N);
+        // 环境高光：原版环境图拟合（envSpec，见上），× 环境高光强度 × 1/(a²+1) × Fresnel(F0 → min(光滑度 + 金属度, 0.02))；
+        // 反射向量同原版 2 sat(N·V) N − V
+        vec3 R = 2.0 * clamp(NVs, 0.0, 1.0) * N - V;
         refl = R;
         float gloss = 1.0 - rough;
-        vec3 env = shEval(R, mix(1.0, envParams.z, gloss), mix(1.0, envParams.w, gloss));
-        float lobeR = 0.5 / max(a * a, 1e-4);                       // GGX 反射瓣的球面高斯锐度近似
-        float lobeS = envLobe.w * lobeR / (envLobe.w + lobeR);      // 两个球面高斯卷积
-        env += envLobeColor.rgb * (lobeS / envLobe.w) * exp(lobeS * (dot(R, envLobe.xyz) - 1.0));
-        env = groundMix(env, R.y, rough);
-        env *= envParams.y;
+        vec3 env = envSpec(R, rough) * envParams.y;
         float grazing = clamp(gloss + metal, 0.0, 0.02);
         float t = 1.0 - NV;
         float t5 = t * t; t5 = t5 * t5 * t;

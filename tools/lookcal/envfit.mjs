@@ -25,7 +25,7 @@ const { sampleEnv } = await import(pathToFileURL(envPath).href)
 
 const args = process.argv.slice(2)
 const opt = (n, d) => { const i = args.indexOf('--' + n); return i >= 0 ? args[i + 1] : d }
-const MIPK = (opt('mipk', '6,9,12')).split(',').map(v => (v === 'm233' ? v : Number(v)))
+const MIPK = (opt('mipk', 'u,6,9,12')).split(',').map(v => (v === 'm233' || v === 'u' ? v : Number(v)))
 const MIRROR = (opt('mirror', '0,1')).split(',').map(Number)
 const SET = opt('set', 'all')
 
@@ -35,7 +35,13 @@ const SH = L.shUniforms()
 const SUN = L.sunFromUrhoDir(LOOK.sunDirUrho)
 const ang = L.DAYTIME_ENV_ANGLE * Math.PI / 180, Sa = Math.sin(ang), Ca = Math.cos(ang)
 /** Cocos 世界方向 → envmap.mjs 坐标（= shEvalUrho 坐标：原版 z 取反后转环境角，同 look.ts shUniforms 的 T） */
-const toEnv = (n, mirror) => { const v = [Ca * n[0] - Sa * n[2], n[1], -Sa * n[0] - Ca * n[2]]; if (mirror) v[2] = -v[2]; return v }
+// --cuberot θ：立方体相对 SH 再绕 y 转 θ 度（原版 shader 里 SH 用 u_SinCosEnvCubeAngle.xy、立方体用 .zw，两个角可以不同：Daytime.xml Env Cube Angle 290 / Follow Angle 63.97）
+const CUBEROT = Number(opt('cuberot', '0')) * Math.PI / 180, Cr = Math.cos(CUBEROT), Sr = Math.sin(CUBEROT)
+const toEnv = (n, mirror) => {
+  const v = [Ca * n[0] - Sa * n[2], n[1], -Sa * n[0] - Ca * n[2]]
+  if (mirror) v[2] = -v[2]
+  return [v[0] * Cr + v[2] * Sr, v[1], -v[0] * Sr + v[2] * Cr]
+}
 
 /** 材质（原版调色板）：底色、粗糙度、金属度、MatSpecColor */
 const MAT = {
@@ -104,13 +110,16 @@ function env233(R, rough, g) {
 export { env233 }
 const G233 = JSON.parse(opt('m233', 'null') || 'null')
 
+/** 原版运行时 shader（shadercache_metal.pak 里 PBRLitSolid 的 Metal 源码）的选级：mip = 6 × r × (1.7 − 0.7 r)（Unity perceptualRoughnessToMipmapLevel，6 级） */
+export const envMip = r => 6 * r * (1.7 - 0.7 * r)
+
 /** 推算一个像素（R：Cocos 世界反射方向；V：指向镜头） → sRGB 0–255；mipK = 'm233' 时按 233 的环境高光模型（G233 覆盖参数） */
 function predict(R, V, m, mipK, mirror) {
   const N = norm([R[0] + V[0], R[1] + V[1], R[2] + V[2]])
   const NV = Math.max(1e-4, dot(N, V))
   const a = Math.max(m.rough * m.rough, 0.002)
   const F0 = m.c.map(c => 0.08 * m.spec + (c - 0.08 * m.spec) * m.metal)
-  const env = mipK === 'm233' ? env233(R, m.rough, G233 || {}) : sampleEnv(toEnv(R, mirror), Math.min(6, m.rough * mipK))
+  const env = mipK === 'm233' ? env233(R, m.rough, G233 || {}) : sampleEnv(toEnv(R, mirror), Math.min(6, mipK === 'u' ? envMip(m.rough) : m.rough * mipK))
   const E = L.shEvalPacked(SH, N[0], N[1], N[2])
   // 太阳（GGX，同 chailou.effect directLight；视角模型里没有阴影）
   const H = norm([V[0] + SUN[0], V[1] + SUN[1], V[2] + SUN[2]])
