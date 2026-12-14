@@ -1,4 +1,4 @@
-// wall.ts 的爬塔字段对拍原版 2bf27d7 的 Wall.lua（tools/parity/tower-pin.json）：towerHpMul（建楼时给 / SetTowerHpMul 中途改，裂纹阈值跟着变）、
+// wall.ts 的爬塔字段对拍原版 1c2e7b6 的 Wall.lua（tools/parity/tower-pin.json）：towerHpMul（建楼时给 / SetTowerHpMul 中途改，裂纹阈值跟着变）、
 // towerSupportLossMul（危楼：横向支撑衰减 / 下挂衰减 × 倍率）、towerFragile（全格 1 血、每格至少 1 点伤害不看硬度、连环脆裂、
 // 每帧全局 420 格预算 Wall.BeginFrame）、SetTowerFragile 开 / 关恢复、ApplyDamage 的 maxCells（0 / 5 / 40 / 不限，碎块也按上限截断）。
 // 每步比：打碎格子（box 楼按顺序比，外壳楼按集合比——原版碎块格子表用 pairs 建，截断时先掉哪几格顺序不定）、damaged、blocked、
@@ -232,4 +232,4 @@ assert.ok(chain > 300, '极脆层连环脆裂确实发生了')
   }
   assert.ok(capped > 5)
 }
-console.log(`tower-wall ok：3 栋楼 towerHpMul / 危楼支撑 / 极脆连环（每帧 420 格）/ maxCells 截断与原版 2bf27d7 一致；打碎 ${total} 格（极脆层 ${chain}）`)
+console.log(`tower-wall ok：3 栋楼 towerHpMul / 危楼支撑 / 极脆连环（每帧 420 格）/ maxCells 截断与原版 1c2e7b6 一致；打碎 ${total} 格（极脆层 ${chain}）`)

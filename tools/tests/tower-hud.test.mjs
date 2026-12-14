@@ -1,4 +1,4 @@
-// 爬塔顶栏一行对拍：把原版 2bf27d7 Hud.lua 里 UpdateContract 爬塔分支算文字 / 刻度 / 紧急 / 脉动的那几行原样抠出来在 lua 里跑，
+// 爬塔顶栏一行对拍：把原版 1c2e7b6 Hud.lua 里 UpdateContract 爬塔分支算文字 / 刻度 / 紧急 / 脉动的那几行原样抠出来在 lua 里跑，
 // 和 game/tower/tower-hud.ts 的 towerHudLine 逐项比（拆平 0.96 按 100% 显示、过图「前往目标」、剩 ≤30 秒警告脉动）；
 // crumbleRestTargets（拆平时一次塌光哪些楼）按 main.lua crumbleTowerRest 的条件单测。
 import assert from 'node:assert/strict'

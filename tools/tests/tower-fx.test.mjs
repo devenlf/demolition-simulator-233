@@ -1,4 +1,4 @@
-// 爬塔武器特效（assets/scripts/game/art/tower-fx.ts ≈ 原版 Game/TowerFx.lua 2bf27d7）：
+// 爬塔武器特效（assets/scripts/game/art/tower-fx.ts ≈ 原版 Game/TowerFx.lua 1c2e7b6）：
 //   1. 和原版逐帧对拍（本机 lua 原样跑 TowerFx.lua，tools/parity/art-urho.lua 提供节点 / 材质 / 四元数）：
 //      程序圆环网格；每帧 spawn 之后、update 之后两个时刻的全部实例（位置 / 旋转 / 缩放 / 模型 / 材质）；
 //      碎屑 / 粉尘调用参数、屏闪、震裂区 onPulse（含回调里再 spawn / clear 的重入）、地面查找参数、计数与 DebugState
